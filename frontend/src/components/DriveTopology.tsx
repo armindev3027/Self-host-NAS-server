@@ -54,8 +54,12 @@ export function DriveTopology({
                   <div key={v.dev_path} className="vol-item">
                     <div style={{ display: "flex", alignItems: "center", gap: "0.45rem", flexWrap: "wrap" }}>
                       {v.is_os && <Cpu size={14} style={{ color: "var(--accent)" }} aria-hidden="true" />}
-                      <code className="mono ltr" style={{ fontSize: "0.82rem", fontWeight: 600 }}>{v.dev_path}</code>
-                      {v.label && <span className="badge badge-neutral ltr">{v.label}</span>}
+                      <strong className={v.label ? "ltr" : "mono ltr"} style={{ fontSize: "0.84rem" }}>
+                        {v.label || v.mountpoint || v.dev_path}
+                      </strong>
+                      {v.type === "lvm" && (
+                        <span className="badge badge-info">{t.storage.flexibleLvmBadge}</span>
+                      )}
                       <span className="stat-meta ltr">{v.size_h}</span>
                       {v.fstype && (
                         <span className={`badge ${v.is_windows_fs ? "badge-warn" : v.is_linux_native ? "badge-neutral" : "badge-info"} ltr`}>
@@ -63,6 +67,9 @@ export function DriveTopology({
                         </span>
                       )}
                       {v.mountpoint && <code className="mono ltr" style={{ fontSize: "0.78rem", color: "var(--accent)" }}>{v.mountpoint}</code>}
+                      {(v.label || v.mountpoint) && (
+                        <code className="mono ltr stat-meta" style={{ fontSize: "0.72rem" }}>{v.dev_path}</code>
+                      )}
                     </div>
 
                     <div className="topbar-group">

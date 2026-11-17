@@ -1,8 +1,8 @@
-import { Check, Copy, ExternalLink, FolderPlus, KeyRound, Lock, Plus, Shield, Trash2, UserPlus, Users } from "lucide-react";
+import { Check, Copy, ExternalLink, FolderCheck, FolderPlus, KeyRound, Shield, Trash2, UserPlus } from "lucide-react";
 import { useEffect, useId, useState } from "react";
 import { apiFetch } from "../api/client";
 import type { ImmichUserItem, SambaShareItem, SambaUserItem } from "../api/types";
-import { SambaUserModal } from "../components/SambaUserModal";
+import { SambaUserModal, type SambaUserModalMode } from "../components/SambaUserModal";
 import { ShareModal } from "../components/ShareModal";
 import { SquircleIcon } from "../components/SquircleIcon";
 import { StatusBadge } from "../components/StatusBadge";
@@ -22,17 +22,18 @@ interface SharesPayload {
   webdav_url: string | null;
 }
 
-type SharesTab = "shares" | "users" | "guide";
+type SharesTab = "users" | "shares" | "guide";
 
 export function SharesPage({ onNotify }: { onNotify?: (msg: string) => void }) {
   const { lang, t } = useI18n();
   const [data, setData] = useState<SharesPayload | null>(null);
-  const [tab, setTab] = useState<SharesTab>("shares");
+  const [tab, setTab] = useState<SharesTab>("users");
   const [copiedId, setCopiedId] = useState("");
   const [shareModalOpen, setShareModalOpen] = useState(false);
   const [editingShare, setEditingShare] = useState<SambaShareItem | null>(null);
   const [userModalOpen, setUserModalOpen] = useState(false);
-  const [passTargetUser, setPassTargetUser] = useState<string | null>(null);
+  const [userModalMode, setUserModalMode] = useState<SambaUserModalMode>("create");
+  const [userModalTarget, setUserModalTarget] = useState<SambaUserItem | null>(null);
   const connCap = useId();
 
   const load = () => {
@@ -48,6 +49,12 @@ export function SharesPage({ onNotify }: { onNotify?: (msg: string) => void }) {
       setCopiedId(id);
       window.setTimeout(() => setCopiedId(""), 1800);
     }).catch(() => undefined);
+  };
+
+  const openUserModal = (mode: SambaUserModalMode, target: SambaUserItem | null) => {
+    setUserModalMode(mode);
+    setUserModalTarget(target);
+    setUserModalOpen(true);
   };
 
   const removeShare = async (name: string) => {
@@ -83,73 +90,52 @@ export function SharesPage({ onNotify }: { onNotify?: (msg: string) => void }) {
           <h1 className="page-title">{t.shares.title}</h1>
           <p className="page-sub">{t.shares.sub}</p>
         </div>
-        <div className="topbar-group">
-          {data.samba_enabled && (
-            <>
-              <button
-                type="button"
-                className="btn btn-sm"
-                onClick={() => {
-                  setPassTargetUser(null);
-                  setUserModalOpen(true);
-                }}
-              >
-                <UserPlus size={14} aria-hidden="true" /> {t.shares.newUserBtn}
-              </button>
-              <button
-                type="button"
-                className="btn btn-primary btn-sm"
-                onClick={() => {
-                  setEditingShare(null);
-                  setShareModalOpen(true);
-                }}
-              >
-                <FolderPlus size={14} aria-hidden="true" /> {t.shares.newShareBtn}
-              </button>
-            </>
-          )}
-        </div>
       </div>
 
-      {/* Clear 3-layer isolation banner */}
-      <section className="card">
-        <div className="card-header">
-          <div style={{ display: "flex", alignItems: "center", gap: "0.65rem" }}>
-            <SquircleIcon kind="samba" size={18} />
+      {/* Clear 2-choice goal selector: Mobile Photos vs LAN PC Folders */}
+      <div className="card-grid" style={{ gridTemplateColumns: "repeat(auto-fit, minmax(310px, 1fr))" }}>
+        <section className="card">
+          <div className="card-header">
+            <div style={{ display: "flex", alignItems: "center", gap: "0.65rem" }}>
+              <SquircleIcon kind="immich" size={18} />
+              <h2 className="card-title">{t.shares.goalImmichTitle}</h2>
+            </div>
+            <Shield size={16} style={{ color: "var(--ok)" }} aria-hidden="true" />
+          </div>
+          <p className="field-hint" style={{ color: "var(--text-secondary)" }}>{t.shares.goalImmichDesc}</p>
+          {data.immich_url && (
             <div>
-              <h2 className="card-title">{t.shares.isolationBannerTitle}</h2>
-              {data.smb_conf_path && <span className="stat-meta mono ltr">{data.smb_conf_path}</span>}
+              <a href={`${data.immich_url}/admin/user-management`} target="_blank" rel="noreferrer" className="btn btn-sm">
+                <ExternalLink size={14} aria-hidden="true" /> {t.shares.openImmichUsers}
+              </a>
+            </div>
+          )}
+        </section>
+
+        <section className="card">
+          <div className="card-header">
+            <div style={{ display: "flex", alignItems: "center", gap: "0.65rem" }}>
+              <SquircleIcon kind="samba" size={18} />
+              <h2 className="card-title">{t.shares.goalSambaTitle}</h2>
             </div>
           </div>
-        </div>
-        <div className="card-grid">
-          <div className="alert-item alert-info">
-            <strong style={{ fontSize: "0.82rem", display: "inline-flex", alignItems: "center", gap: "0.35rem" }}>
-              <Users size={14} /> Samba (445)
-            </strong>
-            <span className="field-hint" style={{ color: "var(--text-primary)" }}>{t.shares.isolationSamba}</span>
-          </div>
-          <div className="alert-item alert-ok">
-            <strong style={{ fontSize: "0.82rem", display: "inline-flex", alignItems: "center", gap: "0.35rem" }}>
-              <Shield size={14} /> Immich (2283)
-            </strong>
-            <span className="field-hint" style={{ color: "var(--text-primary)" }}>{t.shares.isolationImmich}</span>
-          </div>
-          <div className="alert-item alert-info">
-            <strong style={{ fontSize: "0.82rem", display: "inline-flex", alignItems: "center", gap: "0.35rem" }}>
-              <Lock size={14} /> WebDAV (/files)
-            </strong>
-            <span className="field-hint" style={{ color: "var(--text-primary)" }}>{t.shares.isolationFb}</span>
-          </div>
-        </div>
-      </section>
+          <p className="field-hint" style={{ color: "var(--text-secondary)" }}>{t.shares.goalSambaDesc}</p>
+          {data.samba_enabled && (
+            <div>
+              <button type="button" className="btn btn-primary btn-sm" onClick={() => openUserModal("create", null)}>
+                <UserPlus size={14} aria-hidden="true" /> {t.shares.newUserBtn}
+              </button>
+            </div>
+          )}
+        </section>
+      </div>
 
       <div
         role="tablist"
         aria-label={t.shares.title}
         className="tablist"
         onKeyDown={(e) => {
-          const order: SharesTab[] = ["shares", "users", "guide"];
+          const order: SharesTab[] = ["users", "shares", "guide"];
           const idx = order.indexOf(tab);
           const isRtl = document.documentElement.dir === "rtl";
           const nextKey = isRtl ? "ArrowLeft" : "ArrowRight";
@@ -163,18 +149,101 @@ export function SharesPage({ onNotify }: { onNotify?: (msg: string) => void }) {
           }
         }}
       >
-        <button type="button" role="tab" tabIndex={tab === "shares" ? 0 : -1} aria-selected={tab === "shares"} onClick={() => setTab("shares")}>
-          {t.shares.tabShares}
-        </button>
         <button type="button" role="tab" tabIndex={tab === "users" ? 0 : -1} aria-selected={tab === "users"} onClick={() => setTab("users")}>
-          {t.shares.tabUsers}
+          {t.shares.tabUsers} ({users.length})
+        </button>
+        <button type="button" role="tab" tabIndex={tab === "shares" ? 0 : -1} aria-selected={tab === "shares"} onClick={() => setTab("shares")}>
+          {t.shares.tabShares} ({data.shares.length})
         </button>
         <button type="button" role="tab" tabIndex={tab === "guide" ? 0 : -1} aria-selected={tab === "guide"} onClick={() => setTab("guide")}>
           {t.shares.tabGuide}
         </button>
       </div>
 
-      {/* Tab 1: Samba Shares */}
+      {/* Tab 1: Users & Direct Per-User Folder Access */}
+      <div role="tabpanel" hidden={tab !== "users"}>
+        <div style={{ display: "flex", flexDirection: "column", gap: "1rem" }}>
+          {data.samba_enabled && (
+            <section className="card">
+              <div className="card-header">
+                <div style={{ display: "flex", alignItems: "center", gap: "0.65rem" }}>
+                  <SquircleIcon kind="samba" size={18} />
+                  <h2 className="card-title">{t.shares.smbUsersTitle}</h2>
+                </div>
+              </div>
+
+              <div className="card-grid">
+                {users.map((u) => (
+                  <article key={u.username} className="drive-box">
+                    <div className="card-header">
+                      <strong className="mono ltr" style={{ fontSize: "1rem" }}>{u.username}</strong>
+                      {u.is_primary_linux_user && <StatusBadge kind="os" label="Primary Admin" />}
+                    </div>
+                    <div style={{ display: "flex", gap: "0.35rem", flexWrap: "wrap" }}>
+                      {u.allowed_shares.length > 0 ? (
+                        u.allowed_shares.map((sh) => (
+                          <span key={sh.name} className={`badge ${sh.read_only ? "badge-warn" : "badge-ok"} ltr`}>
+                            {sh.name} ({sh.read_only ? "RO" : "R/W"})
+                          </span>
+                        ))
+                      ) : (
+                        <span className="field-hint">
+                          {lang === "fa" ? "بدون دسترسی به پوشه اشتراکی" : "No folders checked yet"}
+                        </span>
+                      )}
+                    </div>
+                    <div className="topbar-group">
+                      <button type="button" className="btn btn-primary btn-sm" onClick={() => openUserModal("access", u)}>
+                        <FolderCheck size={13} aria-hidden="true" /> {t.shares.userAccessBtn}
+                      </button>
+                      <button type="button" className="btn btn-sm" onClick={() => openUserModal("password", u)}>
+                        <KeyRound size={13} aria-hidden="true" /> {t.shares.changePassBtn}
+                      </button>
+                      {!u.is_primary_linux_user && (
+                        <button type="button" className="btn btn-danger btn-sm" onClick={() => removeUser(u.username)}>
+                          <Trash2 size={13} aria-hidden="true" /> {t.shares.revokeUserBtn}
+                        </button>
+                      )}
+                    </div>
+                  </article>
+                ))}
+              </div>
+            </section>
+          )}
+
+          <section className="card">
+            <div className="card-header">
+              <div style={{ display: "flex", alignItems: "center", gap: "0.65rem" }}>
+                <SquircleIcon kind="immich" size={18} />
+                <h2 className="card-title">{t.shares.immichUsersTitle}</h2>
+              </div>
+              {data.immich_url && (
+                <a href={`${data.immich_url}/admin/user-management`} target="_blank" rel="noreferrer" className="btn btn-sm">
+                  <ExternalLink size={14} aria-hidden="true" /> {t.shares.openImmichUsers}
+                </a>
+              )}
+            </div>
+            {immichUsers.length > 0 && (
+              <div className="vol-list">
+                {immichUsers.map((iu) => (
+                  <div key={iu.email} className="vol-item">
+                    <div style={{ display: "flex", alignItems: "center", gap: "0.5rem", flexWrap: "wrap" }}>
+                      <strong>{iu.name}</strong>
+                      <span className="mono stat-meta ltr">{iu.email}</span>
+                    </div>
+                    <StatusBadge
+                      kind={iu.is_admin ? "os" : "ok"}
+                      label={iu.is_admin ? "Immich Admin" : lang === "fa" ? "فقط عکس موبایل" : "Mobile Photos Only"}
+                    />
+                  </div>
+                ))}
+              </div>
+            )}
+          </section>
+        </div>
+      </div>
+
+      {/* Tab 2: Shared Folders */}
       <div role="tabpanel" hidden={tab !== "shares"}>
         {data.samba_enabled && (
           <section className="card">
@@ -182,13 +251,13 @@ export function SharesPage({ onNotify }: { onNotify?: (msg: string) => void }) {
               <h2 className="card-title">{t.shares.smbShares}</h2>
               <button
                 type="button"
-                className="btn btn-sm"
+                className="btn btn-primary btn-sm"
                 onClick={() => {
                   setEditingShare(null);
                   setShareModalOpen(true);
                 }}
               >
-                <Plus size={14} /> {t.shares.newShareBtn}
+                <FolderPlus size={14} aria-hidden="true" /> {t.shares.newShareBtn}
               </button>
             </div>
             <div className="card-grid" style={{ gridTemplateColumns: "repeat(auto-fit, minmax(330px, 1fr))" }}>
@@ -249,201 +318,91 @@ export function SharesPage({ onNotify }: { onNotify?: (msg: string) => void }) {
         )}
       </div>
 
-      {/* Tab 2: Users & Access Matrix */}
-      <div role="tabpanel" hidden={tab !== "users"}>
-        <div style={{ display: "flex", flexDirection: "column", gap: "1rem" }}>
-        {data.samba_enabled && (
-          <section className="card">
-            <div className="card-header">
-              <div style={{ display: "flex", alignItems: "center", gap: "0.65rem" }}>
-                <SquircleIcon kind="samba" size={18} />
-                <h2 className="card-title">{t.shares.smbUsersTitle}</h2>
-              </div>
-              <button
-                type="button"
-                className="btn btn-primary btn-sm"
-                onClick={() => {
-                  setPassTargetUser(null);
-                  setUserModalOpen(true);
-                }}
-              >
-                <UserPlus size={14} /> {t.shares.newUserBtn}
-              </button>
-            </div>
-
-            <div className="card-grid">
-              {users.map((u) => (
-                <article key={u.username} className="drive-box">
-                  <div className="card-header">
-                    <strong className="mono ltr">{u.username}</strong>
-                    {u.is_primary_linux_user && <StatusBadge kind="os" label="Primary UID 1000" />}
-                  </div>
-                  <div style={{ display: "flex", gap: "0.35rem", flexWrap: "wrap" }}>
-                    {u.allowed_shares.length > 0 ? (
-                      u.allowed_shares.map((sh) => (
-                        <span key={sh.name} className={`badge ${sh.read_only ? "badge-warn" : "badge-ok"} ltr`}>
-                          {sh.name} ({sh.read_only ? "RO" : "R/W"})
-                        </span>
-                      ))
-                    ) : (
-                      <span className="field-hint">{lang === "fa" ? "بدون دسترسی به پوشه اشتراکی" : "No share permissions assigned yet"}</span>
-                    )}
-                  </div>
-                  <div className="topbar-group">
-                    <button
-                      type="button"
-                      className="btn btn-sm"
-                      onClick={() => {
-                        setPassTargetUser(u.username);
-                        setUserModalOpen(true);
-                      }}
-                    >
-                      <KeyRound size={13} aria-hidden="true" /> {t.shares.changePassBtn}
-                    </button>
-                    {!u.is_primary_linux_user && (
-                      <button type="button" className="btn btn-danger btn-sm" onClick={() => removeUser(u.username)}>
-                        <Trash2 size={13} aria-hidden="true" /> {t.shares.revokeUserBtn}
-                      </button>
-                    )}
-                  </div>
-                </article>
-              ))}
-            </div>
-          </section>
-        )}
-
-        <section className="card">
-          <div className="card-header">
-            <div style={{ display: "flex", alignItems: "center", gap: "0.65rem" }}>
-              <SquircleIcon kind="immich" size={18} />
-              <h2 className="card-title">{t.shares.immichUsersTitle}</h2>
-            </div>
-            {data.immich_url && (
-              <a href={`${data.immich_url}/admin/user-management`} target="_blank" rel="noreferrer" className="btn btn-sm">
-                <ExternalLink size={14} aria-hidden="true" /> {t.shares.openImmichUsers}
-              </a>
-            )}
-          </div>
-          <p className="field-hint">{t.shares.isolationImmich}</p>
-          {immichUsers.length > 0 && (
-            <div className="vol-list">
-              {immichUsers.map((iu) => (
-                <div key={iu.email} className="vol-item">
-                  <div style={{ display: "flex", alignItems: "center", gap: "0.5rem" }}>
-                    <strong>{iu.name}</strong>
-                    <span className="mono stat-meta ltr">{iu.email}</span>
-                  </div>
-                  <StatusBadge kind={iu.is_admin ? "os" : "ok"} label={iu.is_admin ? "Immich Admin" : "Mobile Photos Only"} />
-                </div>
-              ))}
-            </div>
-          )}
-        </section>
-
-        {data.filebrowser_enabled && data.web_files_url && (
-          <section className="card">
-            <div className="card-header">
-              <div style={{ display: "flex", alignItems: "center", gap: "0.65rem" }}>
-                <SquircleIcon kind="files" size={18} />
-                <h2 className="card-title">{t.shares.webdavTitle}</h2>
-              </div>
-              <a href={`${data.web_files_url}settings/users`} target="_blank" rel="noreferrer" className="btn btn-sm">
-                <ExternalLink size={14} aria-hidden="true" /> {t.shares.openFbUsers}
-              </a>
-            </div>
-            <p className="field-hint">{t.shares.materialHint}</p>
-            {data.webdav_url && (
-              <div className="unc-chip">
-                <code className="unc-code">{data.webdav_url}</code>
-                <button type="button" className="btn btn-sm" onClick={() => copyText("webdav2", data.webdav_url!)}>
-                  {copiedId === "webdav2" ? <Check size={13} /> : <Copy size={13} />}
-                  <span>{copiedId === "webdav2" ? t.common.copied : t.common.copy}</span>
-                </button>
-              </div>
-            )}
-          </section>
-        )}
-        </div>
-      </div>
-
-      {/* Tab 3: Guide & Active Sessions */}
+      {/* Tab 3: Connection Guide, WebDAV & Active Sessions */}
       <div role="tabpanel" hidden={tab !== "guide"}>
         <div style={{ display: "flex", flexDirection: "column", gap: "1rem" }}>
-        <section className="accordion" aria-label={t.shares.tabGuide}>
-          <details open>
-            <summary>{lang === "fa" ? "اتصال در ویندوز (File Explorer)" : "Connect on Windows (File Explorer)"}</summary>
-            <div style={{ paddingBlockEnd: "0.85rem", display: "flex", flexDirection: "column", gap: "0.5rem" }}>
-              <p className="field-hint">
-                {lang === "fa"
-                  ? "در نوار آدرس This PC مسیر شبکه را وارد کنید و با نام کاربری و رمز Samba (مثلاً نام کاربری ساخته‌شده در بخش کاربران) وارد شوید:"
-                  : "Paste the share path in Windows File Explorer address bar and sign in with a Samba account:"}
-              </p>
-              <code className="unc-code" style={{ padding: "0.45rem 0.65rem", background: "var(--bg-subtle)", borderRadius: "var(--radius-sm)" }}>
-                \\{data.host_ip}\PC-Data
-              </code>
-            </div>
-          </details>
-
-          <details>
-            <summary>{lang === "fa" ? "اتصال در مک (Finder) و آیفون (Files)" : "Connect on macOS (Finder) & iOS (Files)"}</summary>
-            <div style={{ paddingBlockEnd: "0.85rem", display: "flex", flexDirection: "column", gap: "0.5rem" }}>
-              <p className="field-hint">
-                {lang === "fa"
-                  ? "در Finder کلید Cmd + K را بزنید یا در اپلیکیشن Files آیفون گزینه Connect to Server را انتخاب کنید:"
-                  : "Press Cmd + K in macOS Finder or Connect to Server in iOS Files:"}
-              </p>
-              <code className="unc-code" style={{ padding: "0.45rem 0.65rem", background: "var(--bg-subtle)", borderRadius: "var(--radius-sm)" }}>
-                smb://{data.host_ip}/
-              </code>
-            </div>
-          </details>
-
-          {data.filebrowser_enabled && data.webdav_url && (
-            <details>
-              <summary>{lang === "fa" ? "اتصال در گوشی اندروید (Material Files WebDAV)" : "Connect on Android (Material Files WebDAV)"}</summary>
+          <section className="accordion" aria-label={t.shares.tabGuide}>
+            <details open>
+              <summary>{lang === "fa" ? "اتصال در ویندوز (File Explorer)" : "Connect on Windows (File Explorer)"}</summary>
               <div style={{ paddingBlockEnd: "0.85rem", display: "flex", flexDirection: "column", gap: "0.5rem" }}>
-                <p className="field-hint">{t.shares.materialHint}</p>
-                <div className="unc-chip">
-                  <code className="unc-code">{data.webdav_url}</code>
-                  <button type="button" className="btn btn-sm" onClick={() => copyText("webdav", data.webdav_url!)}>
-                    {copiedId === "webdav" ? <Check size={13} /> : <Copy size={13} />}
-                    <span>{copiedId === "webdav" ? t.common.copied : t.common.copy}</span>
-                  </button>
-                </div>
+                <p className="field-hint">
+                  {lang === "fa"
+                    ? "در نوار آدرس This PC مسیر شبکه زیر را وارد کنید و با نام کاربری و رمز ساخته‌شده در تب «کاربران» وارد شوید:"
+                    : "Paste this network path in Windows File Explorer and sign in with any LAN user from the Users tab:"}
+                </p>
+                <code className="unc-code" style={{ padding: "0.45rem 0.65rem", background: "var(--bg-subtle)", borderRadius: "var(--radius-sm)" }}>
+                  \\{data.host_ip}\PC-Data
+                </code>
               </div>
             </details>
-          )}
-        </section>
 
-        <section className="card">
-          <h2 id={connCap} className="card-title">{t.shares.activeClients}</h2>
-          {data.connections.length === 0 ? (
-            <p className="stat-meta">{t.shares.noClients}</p>
-          ) : (
-            <div tabIndex={0} role="region" aria-labelledby={connCap} className="table-wrapper">
-              <table className="data-table">
-                <thead>
-                  <tr>
-                    <th scope="col">User</th>
-                    <th scope="col">Group</th>
-                    <th scope="col">Client</th>
-                    <th scope="col">PID</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {data.connections.map((c) => (
-                    <tr key={c.pid}>
-                      <td>{c.user}</td>
-                      <td>{c.group}</td>
-                      <td className="mono">{c.machine}</td>
-                      <td className="mono num">{c.pid}</td>
+            <details>
+              <summary>{lang === "fa" ? "اتصال در مک (Finder) و آیفون (Files)" : "Connect on macOS (Finder) & iOS (Files)"}</summary>
+              <div style={{ paddingBlockEnd: "0.85rem", display: "flex", flexDirection: "column", gap: "0.5rem" }}>
+                <p className="field-hint">
+                  {lang === "fa"
+                    ? "در Finder کلید Cmd + K را بزنید یا در اپلیکیشن Files آیفون گزینه Connect to Server را انتخاب کنید:"
+                    : "Press Cmd + K in macOS Finder or Connect to Server in iOS Files:"}
+                </p>
+                <code className="unc-code" style={{ padding: "0.45rem 0.65rem", background: "var(--bg-subtle)", borderRadius: "var(--radius-sm)" }}>
+                  smb://{data.host_ip}/
+                </code>
+              </div>
+            </details>
+
+            {data.filebrowser_enabled && data.webdav_url && (
+              <details>
+                <summary>{t.shares.webdavTitle}</summary>
+                <div style={{ paddingBlockEnd: "0.85rem", display: "flex", flexDirection: "column", gap: "0.6rem" }}>
+                  <p className="field-hint">{t.shares.materialHint}</p>
+                  <div className="unc-chip">
+                    <code className="unc-code">{data.webdav_url}</code>
+                    <button type="button" className="btn btn-sm" onClick={() => copyText("webdav", data.webdav_url!)}>
+                      {copiedId === "webdav" ? <Check size={13} /> : <Copy size={13} />}
+                      <span>{copiedId === "webdav" ? t.common.copied : t.common.copy}</span>
+                    </button>
+                  </div>
+                  {data.web_files_url && (
+                    <div>
+                      <a href={`${data.web_files_url}settings/users`} target="_blank" rel="noreferrer" className="btn btn-sm">
+                        <ExternalLink size={14} aria-hidden="true" /> {t.shares.openFbUsers}
+                      </a>
+                    </div>
+                  )}
+                </div>
+              </details>
+            )}
+          </section>
+
+          <section className="card">
+            <h2 id={connCap} className="card-title">{t.shares.activeClients}</h2>
+            {data.connections.length === 0 ? (
+              <p className="stat-meta">{t.shares.noClients}</p>
+            ) : (
+              <div tabIndex={0} role="region" aria-labelledby={connCap} className="table-wrapper">
+                <table className="data-table">
+                  <thead>
+                    <tr>
+                      <th scope="col">User</th>
+                      <th scope="col">Group</th>
+                      <th scope="col">Client</th>
+                      <th scope="col">PID</th>
                     </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          )}
-        </section>
+                  </thead>
+                  <tbody>
+                    {data.connections.map((c) => (
+                      <tr key={c.pid}>
+                        <td>{c.user}</td>
+                        <td>{c.group}</td>
+                        <td className="mono">{c.machine}</td>
+                        <td className="mono num">{c.pid}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </section>
         </div>
       </div>
 
@@ -461,7 +420,8 @@ export function SharesPage({ onNotify }: { onNotify?: (msg: string) => void }) {
 
       <SambaUserModal
         open={userModalOpen}
-        passwordTargetUser={passTargetUser}
+        mode={userModalMode}
+        targetUser={userModalTarget}
         existingShares={data.shares}
         onClose={() => setUserModalOpen(false)}
         onSaved={(msg) => {

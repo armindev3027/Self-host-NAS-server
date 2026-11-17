@@ -91,3 +91,14 @@ def test_create_samba_user_validation_and_api(client: TestClient, cfg_env: Path,
     txt = smb_path.read_text(encoding="utf-8")
     assert "[reza]" in txt
     assert "valid users = alex, sara, reza" in txt
+
+    with patch("app.services.samba_manager.run_cmd", return_value=CmdResult(0, "", "")):
+        r_acc = client.put(
+            "/api/shares/users/reza/access",
+            json={"share_names": ["reza"]},
+            headers=CSRF_HEADERS,
+        )
+    assert r_acc.status_code == 200
+    _, updated_shares = parse_smb_conf()
+    assert "reza" not in updated_shares["shared"]["valid_users"]
+    assert updated_shares["reza"]["valid_users"] == ["reza"]

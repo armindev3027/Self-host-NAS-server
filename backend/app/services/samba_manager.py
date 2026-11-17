@@ -216,6 +216,7 @@ def create_samba_user(
     for s in shares.values():
         if s["name"] in selected and uname not in (s.get("valid_users") or []):
             s["valid_users"].append(uname)
+            s["extra_lines"] = _rebuild_share_extra(s.get("extra_lines", []), s["valid_users"])
             changed = True
 
     if create_private_share and cfg.storage.live_path:
@@ -250,6 +251,20 @@ def create_samba_user(
     return True, f"Samba user '{uname}' created"
 
 
+def _rebuild_share_extra(extra_lines: list[str], valid_users: list[str]) -> list[str]:
+    """Normalize mask and ownership lines when a share's valid_users list changes."""
+    extra = [
+        ln for ln in extra_lines
+        if not ln.strip().lower().startswith(("force user", "force group", "create mask", "directory mask"))
+    ]
+    extra.extend(["   create mask = 0775", "   directory mask = 0775"])
+    if len(valid_users) == 1:
+        extra.append(f"   force user = {valid_users[0]}")
+    else:
+        extra.append("   force group = sambashare")
+    return extra
+
+
 def update_samba_password(username: str, new_password: str) -> tuple[bool, str]:
     uname = username.strip()
     if not USERNAME_RE.match(uname):
@@ -260,6 +275,38 @@ def update_samba_password(username: str, new_password: str) -> tuple[bool, str]:
     if res.returncode != 0:
         return False, res.stderr.strip() or "Failed to update password"
     return True, f"Password updated for '{uname}'"
+
+
+def update_samba_user_access(cfg: HubConfig, username: str, share_names: list[str]) -> tuple[bool, str]:
+    """Set which Samba shares an existing user is permitted to access."""
+    uname = username.strip()
+    if not USERNAME_RE.match(uname) or uname in RESERVED_USERS:
+        return False, "Invalid username"
+
+    global_lines, shares = parse_smb_conf()
+    selected = {s.strip() for s in share_names if s.strip()}
+    changed = False
+    for s in shares.values():
+        cur = list(s.get("valid_users") or [])
+        want = s["name"] in selected
+        if want and uname not in cur:
+            cur.append(uname)
+            s["valid_users"] = cur
+            s["extra_lines"] = _rebuild_share_extra(s.get("extra_lines", []), cur)
+            changed = True
+        elif not want and uname in cur:
+            cur = [u for u in cur if u != uname]
+            s["valid_users"] = cur
+            s["extra_lines"] = _rebuild_share_extra(s.get("extra_lines", []), cur)
+            changed = True
+
+    if not changed:
+        return True, f"Access permissions unchanged for '{uname}'"
+    ok, msg = _write_and_reload_smb(global_lines, shares)
+    if not ok:
+        return False, msg
+    _sync_cfg_shares(cfg, shares)
+    return True, f"Updated folder access for '{uname}'"
 
 
 def delete_samba_user(cfg: HubConfig, username: str) -> tuple[bool, str]:
@@ -316,15 +363,8 @@ def upsert_samba_share(
 
     global_lines, shares = parse_smb_conf()
     existing = shares.get(clean_name, {})
-    extra = [
-        ln for ln in existing.get("extra_lines", [])
-        if not ln.strip().lower().startswith(("force user", "create mask", "directory mask"))
-    ]
-    extra.extend(["   create mask = 0775", "   directory mask = 0775"])
-    if len(valid_users) == 1:
-        extra.append(f"   force user = {valid_users[0]}")
-    else:
-        extra.append("   force group = sambashare")
+    clean_users = [u.strip() for u in valid_users if USERNAME_RE.match(u.strip())]
+    extra = _rebuild_share_extra(existing.get("extra_lines", []), clean_users)
 
     shares[clean_name] = {
         "name": clean_name,
@@ -333,7 +373,7 @@ def upsert_samba_share(
         "read_only": read_only,
         "browseable": True,
         "guest_ok": guest_ok,
-        "valid_users": [u.strip() for u in valid_users if USERNAME_RE.match(u.strip())],
+        "valid_users": clean_users,
         "extra_lines": extra,
     }
     ok, msg = _write_and_reload_smb(global_lines, shares)

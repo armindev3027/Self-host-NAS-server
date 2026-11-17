@@ -127,30 +127,38 @@ export function StoragePage({ onNotify }: { onNotify?: (msg: string) => void }) 
       </section>
 
       {data.lvm.lvs.length > 0 && (
-        <section className="card">
-          <h2 id={lvmCapId} className="card-title">{t.storage.lvmPools}</h2>
-          <div tabIndex={0} role="region" aria-labelledby={lvmCapId} className="table-wrapper">
-            <table className="data-table">
-              <thead>
-                <tr>
-                  <th scope="col">Volume</th>
-                  <th scope="col">VG</th>
-                  <th scope="col">Size</th>
-                  <th scope="col">Attr</th>
-                </tr>
-              </thead>
-              <tbody>
-                {data.lvm.lvs.map((lv) => (
-                  <tr key={`${lv.vg_name}-${lv.lv_name}`}>
-                    <th scope="row" className="mono">{lv.lv_name}</th>
-                    <td className="mono">{lv.vg_name}</td>
-                    <td className="num"><span className="ltr">{lv.lv_size}</span></td>
-                    <td><span className="mono ltr">{lv.lv_attr}</span></td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
+        <section className="accordion" aria-label={t.storage.lvmPools}>
+          <details>
+            <summary>
+              <span>{t.storage.lvmAdvancedTitle}</span>
+              <span className="badge badge-neutral ltr">{data.lvm.lvs.length} LVs</span>
+            </summary>
+            <div style={{ paddingBlockEnd: "0.9rem", display: "flex", flexDirection: "column", gap: "0.65rem" }}>
+              <p className="field-hint">{t.storage.lvmExplain}</p>
+              <div tabIndex={0} role="region" aria-labelledby={lvmCapId} className="table-wrapper">
+                <table className="data-table" id={lvmCapId}>
+                  <thead>
+                    <tr>
+                      <th scope="col">Volume</th>
+                      <th scope="col">VG</th>
+                      <th scope="col">Size</th>
+                      <th scope="col">Attr</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {data.lvm.lvs.map((lv) => (
+                      <tr key={`${lv.vg_name}-${lv.lv_name}`}>
+                        <th scope="row" className="mono ltr">{lv.lv_name}</th>
+                        <td className="mono ltr">{lv.vg_name}</td>
+                        <td className="num"><span className="ltr">{lv.lv_size}</span></td>
+                        <td><span className="mono ltr">{lv.lv_attr}</span></td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          </details>
         </section>
       )}
 

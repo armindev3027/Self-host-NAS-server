@@ -238,8 +238,8 @@ export function WizardPage({ onCompleted }: { onCompleted: () => void }) {
             </div>
 
             <div className="alert-item alert-info">
-              <strong style={{ fontSize: "0.84rem", color: "var(--info)" }}>{t.shares.isolationBannerTitle}</strong>
-              <span className="field-hint" style={{ color: "var(--text-primary)" }}>{t.shares.isolationImmich}</span>
+              <strong style={{ fontSize: "0.84rem", color: "var(--info)" }}>{t.shares.goalImmichTitle}</strong>
+              <span className="field-hint" style={{ color: "var(--text-primary)" }}>{t.shares.goalImmichDesc}</span>
             </div>
           </div>
         )}
