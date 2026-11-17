@@ -1,0 +1,66 @@
+@layer theme {
+  :root {
+    color-scheme: light dark;
+
+    &:has(> head > meta[name="color-scheme"][content="dark"]) {
+      color-scheme: dark;
+    }
+
+    &:has(> head > meta[name="color-scheme"][content="light"]) {
+      color-scheme: light;
+    }
+
+    --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "SF Pro Display", "Inter", "Vazirmatn", "Segoe UI", system-ui, sans-serif;
+    --font-mono: ui-monospace, "SF Mono", "JetBrains Mono", Menlo, Consolas, monospace;
+
+    /* Surfaces */
+    --bg-canvas: light-dark(#f5f5f7, #0b0c0e);
+    --bg-surface: light-dark(#ffffff, #15171c);
+    --bg-subtle: light-dark(#eceef2, #1d2026);
+    --bg-chrome: light-dark(rgba(255, 255, 255, 0.78), rgba(21, 23, 28, 0.78));
+    --bg-hover: light-dark(rgba(0, 0, 0, 0.04), rgba(255, 255, 255, 0.06));
+
+    /* Text (4.5:1+ contrast verified) */
+    --text-primary: light-dark(#1d1d1f, #f5f5f7);
+    --text-secondary: light-dark(#52525b, #a1a1aa);
+    --text-muted: light-dark(#6e6e73, #8e8e93);
+
+    /* Hairline borders */
+    --border-hairline: light-dark(rgba(0, 0, 0, 0.09), rgba(255, 255, 255, 0.10));
+    --border-strong: light-dark(rgba(0, 0, 0, 0.18), rgba(255, 255, 255, 0.22));
+
+    /* Apple Cobalt Accent & Semantic Palette */
+    --accent: light-dark(#0071e3, #0a84ff);
+    --accent-hover: light-dark(#0062c4, #409cff);
+    --accent-soft: light-dark(rgba(0, 113, 227, 0.10), rgba(10, 132, 255, 0.16));
+    --accent-text: #ffffff;
+
+    --ok: light-dark(#15803d, #30d158);
+    --ok-soft: light-dark(rgba(21, 128, 61, 0.10), rgba(48, 209, 88, 0.14));
+    --warn: light-dark(#b45309, #ff9f0a);
+    --warn-soft: light-dark(rgba(180, 83, 9, 0.10), rgba(255, 159, 10, 0.15));
+    --danger: light-dark(#dc2626, #ff453a);
+    --danger-soft: light-dark(rgba(220, 38, 38, 0.10), rgba(255, 69, 58, 0.15));
+
+    /* Elevation & Radii */
+    --shadow-card: light-dark(
+      0 1px 2px rgba(0, 0, 0, 0.04),
+      0 1px 0 rgba(255, 255, 255, 0.03) inset
+    ), light-dark(
+      0 8px 24px -14px rgba(0, 0, 0, 0.10),
+      0 12px 28px -14px rgba(0, 0, 0, 0.55)
+    );
+    --shadow-modal: 0 24px 60px -12px rgba(0, 0, 0, 0.45);
+
+    --radius-sm: 8px;
+    --radius-md: 12px;
+    --radius-lg: 16px;
+    --radius-pill: 999px;
+
+    --ease-apple: cubic-bezier(0.22, 1, 0.36, 1);
+    --dur-fast: 150ms;
+
+    accent-color: var(--accent);
+    scrollbar-color: light-dark(#b4b4bc, #3a3d45) transparent;
+  }
+}

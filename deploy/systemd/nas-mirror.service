@@ -1,0 +1,11 @@
+[Unit]
+Description=Self-Host NAS Automated Disk-to-Disk Mirror
+After=network.target docker.service
+
+[Service]
+Type=oneshot
+Environment=SELFHOST_NAS_CONFIG=/etc/selfhost-nas/config.yaml
+ExecStart=/opt/selfhost-nas/.venv/bin/python3 /opt/selfhost-nas/scripts/backup_mirror.py
+
+[Install]
+WantedBy=multi-user.target

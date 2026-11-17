@@ -1,0 +1,16 @@
+[Unit]
+Description=Self-Host NAS Control Plane (FastAPI)
+After=network-online.target docker.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=/opt/selfhost-nas/backend
+EnvironmentFile=/etc/selfhost-nas/.env
+ExecStart=/opt/selfhost-nas/.venv/bin/uvicorn app.main:app --host 127.0.0.1 --port 8090
+Restart=always
+RestartSec=3s
+User=root
+
+[Install]
+WantedBy=multi-user.target

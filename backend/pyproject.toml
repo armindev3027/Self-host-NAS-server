@@ -1,0 +1,9 @@
+[project]
+name = "selfhost-nas-backend"
+version = "1.0.0"
+description = "Modular FastAPI control plane for Self-Host NAS Hub"
+requires-python = ">=3.11"
+
+[tool.pytest.ini_options]
+pythonpath = ["."]
+testpaths = ["tests"]

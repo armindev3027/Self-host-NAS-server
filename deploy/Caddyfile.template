@@ -1,0 +1,30 @@
+:80 {
+    encode gzip zstd
+
+    # Hub Backend API (localhost-bound FastAPI)
+    handle /api/* {
+        reverse_proxy 127.0.0.1:8090 {
+            header_up Host {host}
+            header_up X-Real-IP {remote_host}
+            header_up X-Forwarded-For {remote_host}
+            header_up X-Forwarded-Proto {scheme}
+        }
+    }
+
+    # Optional FileBrowser Quantum subpath (baseURL: /files)
+    handle /files* {
+        reverse_proxy 127.0.0.1:8082 {
+            header_up Host {host}
+            header_up X-Real-IP {remote_host}
+            header_up X-Forwarded-For {remote_host}
+            header_up X-Forwarded-Proto {scheme}
+        }
+    }
+
+    # Hub Frontend SPA (React + TypeScript + Vite)
+    handle {
+        root * /srv/hub
+        try_files {path} /index.html
+        file_server
+    }
+}

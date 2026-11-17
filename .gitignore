@@ -1,0 +1,38 @@
+# Development & Environment
+.env
+.env.*
+!.env.example
+config.yaml
+*.local.yaml
+
+# Python / Backend
+__pycache__/
+*.py[cod]
+*$py.class
+.venv/
+venv/
+.pytest_cache/
+*.egg-info/
+dist/
+build/
+
+# Frontend / Node
+frontend/node_modules/
+frontend/dist/
+frontend/.vite/
+npm-debug.log*
+
+# Runtime data & state
+data/
+logs/
+*.sqlite
+*.sqlite3
+*.db
+*.log
+last_verify.json
+
+# OS & Editors
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/

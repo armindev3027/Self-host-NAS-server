@@ -1,0 +1,16 @@
+name: selfhost-nas-proxy
+services:
+  caddy:
+    image: caddy:2-alpine
+    container_name: selfhost-nas-caddy
+    restart: unless-stopped
+    network_mode: host
+    volumes:
+      - /etc/selfhost-nas/Caddyfile:/etc/caddy/Caddyfile:ro
+      - /opt/selfhost-nas/frontend/dist:/srv/hub:ro
+      - caddy_data:/data
+      - caddy_config:/config
+
+volumes:
+  caddy_data:
+  caddy_config:

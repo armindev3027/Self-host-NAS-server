@@ -1,0 +1,80 @@
+# Example declarative configuration for Self-Host NAS Hub
+# Generated and updated cleanly via the Setup Wizard or Settings UI.
+
+app:
+  name: "Self-Host NAS"
+  language: "en"          # "en" | "fa"
+  theme: "system"         # "system" | "dark" | "light"
+  wizard_completed: false
+
+auth:
+  username: "admin"
+  password_hash: ""       # Populated during first-run Admin Setup GUI
+
+storage:
+  live_path: "/mnt/disk1"
+  pc_data_path: "/mnt/pc_data"
+  backup_path: "/mnt/storage2"
+  archive_path: "/mnt/storage2/Archive_Old"
+  custom_watch_dirs: []   # e.g. [{ name: "Accounting Backup", path: "/mnt/storage2/Archive_Old/..." }]
+
+modules:
+  immich:
+    enabled: true
+    url: ""               # Auto-uses http://<host>:2283 if blank
+    port: 2283
+    upload_subpath: "immich/upload"
+    postgres_container: "immich-postgres"
+    server_container: "immich-server"
+    containers:
+      - "immich-server"
+      - "immich-machine-learning"
+      - "immich-postgres"
+      - "immich-redis"
+  filebrowser:
+    enabled: true
+    base_path: "/files"
+    backend_port: 8082
+    container: "filebrowser"
+    webdav_source: "CloudData"
+  samba:
+    enabled: true
+    shares:
+      - name: "PC-Data"
+        path: "/mnt/pc_data"
+        description: "Dedicated PC storage"
+      - name: "CloudData"
+        path: "/mnt/disk1/CloudData"
+        description: "Shared LAN folders"
+      - name: "Archive-Old"
+        path: "/mnt/storage2/Archive_Old"
+        description: "Organized legacy archive"
+  mirror_backup:
+    enabled: true
+    include_pc_data: false
+    schedule_mode: "5x"   # "5x" | "1x"
+    schedule_times:
+      - "02:00"
+      - "07:00"
+      - "12:00"
+      - "17:00"
+      - "22:00"
+    single_time: "02:00"
+    retention_days: 30
+    db_dumps_keep: 15
+    sys_configs_keep: 7
+    backup_root: "/mnt/storage2/Server_Backups"
+    log_file: "/var/log/nas-mirror.log"
+
+system_units:
+  - "docker.service"
+  - "smbd.service"
+  - "nmbd.service"
+  - "nas-mirror.timer"
+
+custom_apps: []
+# Example custom apps shown in Overview launcher:
+# - name: "Router Admin"
+#   url: "http://192.168.1.1"
+#   description: "Gateway settings"
+#   icon: "router"

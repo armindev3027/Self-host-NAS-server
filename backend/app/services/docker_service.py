@@ -1,0 +1,112 @@
+"""Docker container & systemd unit inspection and bounded control."""
+
+from __future__ import annotations
+
+import json
+import re
+from typing import Any
+
+from ..config import HubConfig
+from .runner import run_cmd
+
+_NAME_RE = re.compile(r"^[a-zA-Z0-9_.-]+$")
+
+
+def list_containers(cfg: HubConfig) -> list[dict[str, Any]]:
+    ps = run_cmd(["docker", "ps", "-a", "--format", "{{json .}}"], timeout=8)
+    if ps.returncode != 0:
+        return []
+
+    stats_map: dict[str, dict[str, str]] = {}
+    st = run_cmd(["docker", "stats", "--no-stream", "--format", "{{json .}}"], timeout=8)
+    if st.returncode == 0:
+        for line in st.stdout.splitlines():
+            if not line.strip():
+                continue
+            try:
+                row = json.loads(line)
+                stats_map[row.get("Name", "")] = row
+            except json.JSONDecodeError:
+                pass
+
+    managed = set()
+    if cfg.modules.immich.enabled:
+        managed.update(cfg.modules.immich.containers)
+    if cfg.modules.filebrowser.enabled:
+        managed.add(cfg.modules.filebrowser.container)
+
+    containers: list[dict[str, Any]] = []
+    for line in ps.stdout.splitlines():
+        if not line.strip():
+            continue
+        try:
+            item = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+        name = item.get("Names", "")
+        stat = stats_map.get(name, {})
+        status_txt = item.get("Status", "")
+        state = item.get("State", "unknown")
+        containers.append({
+            "name": name,
+            "image": item.get("Image", ""),
+            "state": state,
+            "status": status_txt,
+            "healthy": "healthy" in status_txt.lower() or (state == "running" and "unhealthy" not in status_txt.lower()),
+            "ports": item.get("Ports", ""),
+            "cpu": stat.get("CPUPerc", "0%"),
+            "mem": stat.get("MemUsage", "-"),
+            "managed": name in managed or name == "selfhost-nas-caddy",
+        })
+    return containers
+
+
+def control_container(name: str, action: str) -> tuple[bool, str]:
+    if not _NAME_RE.match(name) or action not in ("start", "stop", "restart"):
+        return False, "Invalid container name or action"
+    res = run_cmd(["docker", action, name], timeout=45)
+    if res.returncode == 0:
+        return True, f"Container '{name}' {action} succeeded"
+    return False, (res.stderr or res.stdout or "Docker error").strip()
+
+
+def get_container_logs(name: str, lines: int = 120) -> str:
+    if not _NAME_RE.match(name):
+        return "Invalid container name"
+    n = max(10, min(500, lines))
+    res = run_cmd(["docker", "logs", "--tail", str(n), name], timeout=10)
+    return (res.stdout + "\n" + res.stderr).strip()
+
+
+def list_systemd_units(units: list[str]) -> list[dict[str, Any]]:
+    rows: list[dict[str, Any]] = []
+    for unit in units:
+        if not re.match(r"^[a-zA-Z0-9_.@-]+$", unit):
+            continue
+        active = run_cmd(["systemctl", "is-active", unit], timeout=4).stdout.strip() or "unknown"
+        enabled = run_cmd(["systemctl", "is-enabled", unit], timeout=4).stdout.strip() or "unknown"
+        rows.append({
+            "unit": unit,
+            "active": active == "active",
+            "state": active,
+            "enabled": enabled == "enabled",
+        })
+    return rows
+
+
+def control_systemd_unit(unit: str, action: str, allowlist: list[str]) -> tuple[bool, str]:
+    if unit not in allowlist or action not in ("start", "stop", "restart"):
+        return False, "Unit not allowlisted or invalid action"
+    res = run_cmd(["systemctl", action, unit], timeout=25)
+    if res.returncode == 0:
+        return True, f"Unit '{unit}' {action} succeeded"
+    return False, (res.stderr or "systemctl error").strip()
+
+
+def get_journal_tail(unit: str | None = None, lines: int = 100) -> str:
+    n = max(10, min(300, lines))
+    cmd = ["journalctl", "-n", str(n), "--no-pager"]
+    if unit and re.match(r"^[a-zA-Z0-9_.@-]+$", unit):
+        cmd.extend(["-u", unit])
+    res = run_cmd(cmd, timeout=8)
+    return res.stdout.strip()
