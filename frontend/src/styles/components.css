@@ -83,9 +83,10 @@
   }
 
   .nav-btn[aria-current="page"] {
-    background: var(--accent-soft);
-    color: var(--accent);
+    background: linear-gradient(135deg, var(--accent), var(--accent-hover));
+    color: var(--accent-text);
     font-weight: 600;
+    box-shadow: 0 6px 16px -4px rgba(10, 132, 255, 0.45);
   }
 
   .main-pane {
@@ -155,6 +156,7 @@
 
   .card {
     background: var(--bg-surface);
+    backdrop-filter: blur(18px) saturate(160%);
     border: 1px solid var(--border-hairline);
     border-radius: var(--radius-lg);
     padding: 1.15rem 1.25rem;
@@ -438,15 +440,81 @@
 
   .auth-card {
     inline-size: 100%;
-    max-inline-size: 420px;
+    max-inline-size: 440px;
     background: var(--bg-surface);
-    border: 1px solid var(--border-hairline);
-    border-radius: var(--radius-lg);
-    padding: 1.75rem;
-    box-shadow: var(--shadow-card);
+    backdrop-filter: blur(28px) saturate(180%);
+    border: 1px solid var(--border-strong);
+    border-radius: 22px;
+    padding: 2rem;
+    box-shadow: var(--border-specular), 0 28px 65px -20px rgba(0, 0, 0, 0.55);
     display: flex;
     flex-direction: column;
     gap: 1.15rem;
+  }
+
+  .hero-banner {
+    background: light-dark(
+      linear-gradient(135deg, rgba(0, 113, 227, 0.08), rgba(99, 102, 241, 0.06)),
+      linear-gradient(135deg, rgba(10, 132, 255, 0.16), rgba(99, 102, 241, 0.10) 55%, rgba(48, 209, 88, 0.06))
+    );
+    border: 1px solid color-mix(in srgb, var(--accent) 26%, var(--border-hairline));
+    border-radius: 20px;
+    padding: 1.2rem 1.4rem;
+    box-shadow: var(--shadow-card);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 1rem;
+  }
+
+  .app-tile {
+    position: relative;
+    overflow: hidden;
+    text-decoration: none;
+    color: inherit;
+    justify-content: space-between;
+    gap: 0.75rem;
+  }
+
+  .app-tile-files {
+    background: light-dark(
+      linear-gradient(160deg, rgba(56, 189, 248, 0.08), rgba(255, 255, 255, 0.94) 55%),
+      linear-gradient(160deg, rgba(56, 189, 248, 0.14), rgba(22, 25, 34, 0.90) 60%)
+    );
+  }
+
+  .app-tile-immich {
+    background: light-dark(
+      linear-gradient(160deg, rgba(255, 126, 95, 0.09), rgba(255, 255, 255, 0.94) 55%),
+      linear-gradient(160deg, rgba(255, 126, 95, 0.15), rgba(22, 25, 34, 0.90) 60%)
+    );
+  }
+
+  .app-tile-link {
+    background: light-dark(
+      linear-gradient(160deg, rgba(100, 116, 139, 0.08), rgba(255, 255, 255, 0.94) 55%),
+      linear-gradient(160deg, rgba(100, 116, 139, 0.14), rgba(22, 25, 34, 0.90) 60%)
+    );
+  }
+
+  .launch-pill {
+    display: inline-flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.5rem;
+    padding: 0.42rem 0.75rem;
+    border-radius: var(--radius-sm);
+    background: var(--bg-subtle);
+    font-size: 0.78rem;
+    font-weight: 500;
+    min-inline-size: 0;
+  }
+
+  .launch-pill .unc-code {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    font-size: 0.72rem;
   }
 
   .mobile-menu-btn {

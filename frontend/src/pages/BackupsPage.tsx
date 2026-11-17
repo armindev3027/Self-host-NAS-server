@@ -3,6 +3,7 @@ import { useEffect, useId, useState } from "react";
 import { apiFetch } from "../api/client";
 import type { BackupSummary } from "../api/types";
 import { DialogModal } from "../components/DialogModal";
+import { SquircleIcon } from "../components/SquircleIcon";
 import { StatusBadge } from "../components/StatusBadge";
 import { useI18n } from "../i18n";
 
@@ -109,7 +110,12 @@ export function BackupsPage({ onNotify }: { onNotify: (msg: string) => void }) {
       )}
 
       <section className="card">
-        <h2 id={capId} className="card-title">{t.backups.mirrorMatrix}</h2>
+        <div className="card-header">
+          <div style={{ display: "flex", alignItems: "center", gap: "0.65rem" }}>
+            <SquircleIcon kind="backup" size={18} />
+            <h2 id={capId} className="card-title">{t.backups.mirrorMatrix}</h2>
+          </div>
+        </div>
         <div tabIndex={0} role="region" aria-labelledby={capId} className="table-wrapper">
           <table className="data-table">
             <thead>

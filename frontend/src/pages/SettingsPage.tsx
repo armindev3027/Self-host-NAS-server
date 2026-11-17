@@ -2,6 +2,7 @@ import { Plus, RotateCcw, Trash2 } from "lucide-react";
 import { useEffect, useState, type FormEvent } from "react";
 import { apiFetch } from "../api/client";
 import type { Lang, ThemeMode } from "../api/types";
+import { SquircleIcon } from "../components/SquircleIcon";
 import { useI18n } from "../i18n";
 
 interface SettingsPayload {
@@ -100,7 +101,10 @@ export function SettingsPage({
 
       <form onSubmit={saveConfig} style={{ display: "flex", flexDirection: "column", gap: "1rem" }}>
         <section className="card">
-          <h2 className="card-title">{t.settings.general} & {t.settings.modules}</h2>
+          <div style={{ display: "flex", alignItems: "center", gap: "0.65rem" }}>
+            <SquircleIcon kind="os" size={18} />
+            <h2 className="card-title">{t.settings.general} & {t.settings.modules}</h2>
+          </div>
           <div className="field">
             <label htmlFor="st-name">{t.settings.appName}</label>
             <input id="st-name" className="input" value={cfg.app.name} onChange={(e) => setCfg({ ...cfg, app: { ...cfg.app, name: e.target.value } })} />

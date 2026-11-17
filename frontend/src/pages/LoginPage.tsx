@@ -1,6 +1,7 @@
-import { Eye, EyeOff, Lock, ServerCog } from "lucide-react";
+import { Eye, EyeOff } from "lucide-react";
 import { useState, type FormEvent } from "react";
 import { apiFetch } from "../api/client";
+import { SquircleIcon } from "../components/SquircleIcon";
 import { ThemeLangBar } from "../components/ThemeLangBar";
 import { useI18n } from "../i18n";
 
@@ -51,9 +52,7 @@ export function LoginPage({
       <form className="auth-card" onSubmit={onSubmit}>
         <div className="card-header">
           <div className="brand-row" style={{ paddingInline: 0 }}>
-            <div className="brand-mark" aria-hidden="true">
-              {initialized ? <Lock size={17} /> : <ServerCog size={17} />}
-            </div>
+            <SquircleIcon kind={initialized ? "samba" : "files"} size={21} />
             <div>
               <h1 style={{ fontSize: "1.1rem", fontWeight: 700 }}>
                 {initialized ? t.auth.loginTitle : t.auth.createTitle}

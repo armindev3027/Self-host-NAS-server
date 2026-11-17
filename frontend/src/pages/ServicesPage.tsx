@@ -3,6 +3,7 @@ import { useEffect, useId, useState } from "react";
 import { apiFetch } from "../api/client";
 import type { ContainerInfo, SystemUnit } from "../api/types";
 import { DialogModal } from "../components/DialogModal";
+import { SquircleIcon } from "../components/SquircleIcon";
 import { StatusBadge } from "../components/StatusBadge";
 import { useI18n } from "../i18n";
 
@@ -75,7 +76,13 @@ export function ServicesPage({ onNotify }: { onNotify: (msg: string) => void }) 
       </div>
 
       <section className="card">
-        <h2 id={dockerCap} className="card-title">{t.services.dockerTitle}</h2>
+        <div className="card-header">
+          <div style={{ display: "flex", alignItems: "center", gap: "0.65rem" }}>
+            <SquircleIcon kind="files" size={18} />
+            <h2 id={dockerCap} className="card-title">{t.services.dockerTitle}</h2>
+          </div>
+          <span className="badge badge-info num ltr">{containers.filter((c) => c.state === "running").length}/{containers.length}</span>
+        </div>
         <div tabIndex={0} role="region" aria-labelledby={dockerCap} className="table-wrapper">
           <table className="data-table">
             <thead>

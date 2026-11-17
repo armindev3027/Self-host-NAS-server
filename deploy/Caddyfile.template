@@ -24,6 +24,10 @@
     # Hub Frontend SPA (React + TypeScript + Vite)
     handle {
         root * /srv/hub
+        @assets path /assets/* /fonts/*
+        header @assets Cache-Control "public, max-age=31536000, immutable"
+        @spa not path /assets/* /fonts/*
+        header @spa Cache-Control "no-cache, must-revalidate"
         try_files {path} /index.html
         file_server
     }
