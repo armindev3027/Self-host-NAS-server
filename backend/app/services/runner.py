@@ -13,11 +13,12 @@ class CmdResult:
     stderr: str
 
 
-def run_cmd(args: list[str], timeout: int = 15) -> CmdResult:
+def run_cmd(args: list[str], timeout: int = 15, input_text: str | None = None) -> CmdResult:
     try:
         proc = subprocess.run(
             args,
             shell=False,
+            input=input_text,
             capture_output=True,
             text=True,
             timeout=timeout,

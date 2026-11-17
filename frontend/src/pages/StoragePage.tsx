@@ -1,8 +1,12 @@
 import { RefreshCw } from "lucide-react";
 import { useEffect, useId, useState } from "react";
 import { apiFetch } from "../api/client";
-import type { IsolationReport, MountUsage, SmartDisk } from "../api/types";
+import type { DiskTopology, DiskVolume, IsolationReport, MountUsage, PreflightAlert, SmartDisk } from "../api/types";
+import { DriveTopology } from "../components/DriveTopology";
+import { MountModal } from "../components/MountModal";
+import { PreflightAlerts } from "../components/PreflightAlerts";
 import { ProgressBar } from "../components/ProgressBar";
+import { SquircleIcon } from "../components/SquircleIcon";
 import { StatusBadge } from "../components/StatusBadge";
 import { useI18n } from "../i18n";
 
@@ -11,11 +15,14 @@ interface StoragePayload {
   smart: SmartDisk[];
   lvm: { lvs: Record<string, string>[]; vgs: Record<string, string>[] };
   isolation: IsolationReport;
+  topology?: DiskTopology;
+  alerts?: PreflightAlert[];
 }
 
-export function StoragePage() {
+export function StoragePage({ onNotify }: { onNotify?: (msg: string) => void }) {
   const { t } = useI18n();
   const [data, setData] = useState<StoragePayload | null>(null);
+  const [mountTarget, setMountTarget] = useState<DiskVolume | null>(null);
   const smartCapId = useId();
   const lvmCapId = useId();
 
@@ -44,17 +51,25 @@ export function StoragePage() {
 
       <section className="card">
         <div className="card-header">
-          <h2 className="card-title">{t.storage.redundancy}</h2>
+          <div style={{ display: "flex", alignItems: "center", gap: "0.65rem" }}>
+            <SquircleIcon kind="os" size={18} />
+            <div>
+              <h2 className="card-title">{t.storage.topologyTitle}</h2>
+              <p className="stat-meta">{t.storage.topologySub}</p>
+            </div>
+          </div>
           <StatusBadge
             kind={data.isolation.isolated ? "ok" : "warn"}
             label={data.isolation.isolated ? t.wizard.isolatedOk : t.wizard.sameDiskWarn}
           />
         </div>
-        <div className="mono stat-meta">
-          <span className="ltr">
-            Live disks: [{data.isolation.live_disks.join(", ") || "—"}] · Backup disks: [{data.isolation.backup_disks.join(", ") || "—"}]
-          </span>
-        </div>
+
+        {Boolean(data.alerts?.length) && <PreflightAlerts alerts={data.alerts!} />}
+
+        <DriveTopology
+          topology={data.topology}
+          onRequestMount={(vol) => setMountTarget(vol)}
+        />
       </section>
 
       <section className="card">
@@ -63,8 +78,11 @@ export function StoragePage() {
           {data.mounts.map((m) => (
             <div key={m.path} style={{ display: "flex", flexDirection: "column", gap: "0.45rem" }}>
               <div className="card-header">
-                <span style={{ fontWeight: 600 }}>{m.label}</span>
-                <StatusBadge kind={m.mounted ? "ok" : "danger"} label={m.mounted ? t.common.healthy : t.common.offline} />
+                <span style={{ display: "inline-flex", alignItems: "center", gap: "0.4rem", fontWeight: 600 }}>
+                  {m.label}
+                  {m.role === "os" && <StatusBadge kind="os" label={t.storage.osBadge} />}
+                </span>
+                <StatusBadge kind={m.mounted ? "ok" : "danger"} label={m.mounted ? t.common.healthy : t.common.offline} pulse />
               </div>
               <ProgressBar pct={m.pct} />
               <div className="stat-meta num">
@@ -122,12 +140,12 @@ export function StoragePage() {
                 </tr>
               </thead>
               <tbody>
-                {data.lvm.lvs.map((lv, i) => (
-                  <tr key={i}>
+                {data.lvm.lvs.map((lv) => (
+                  <tr key={`${lv.vg_name}-${lv.lv_name}`}>
                     <th scope="row" className="mono">{lv.lv_name}</th>
                     <td className="mono">{lv.vg_name}</td>
-                    <td className="num mono">{lv.lv_size}</td>
-                    <td className="mono">{lv.lv_attr}</td>
+                    <td className="num"><span className="ltr">{lv.lv_size}</span></td>
+                    <td><span className="mono ltr">{lv.lv_attr}</span></td>
                   </tr>
                 ))}
               </tbody>
@@ -135,6 +153,15 @@ export function StoragePage() {
           </div>
         </section>
       )}
+
+      <MountModal
+        volume={mountTarget}
+        onClose={() => setMountTarget(null)}
+        onMounted={(_, msg) => {
+          onNotify?.(msg);
+          load(true);
+        }}
+      />
     </>
   );
 }

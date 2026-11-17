@@ -51,6 +51,8 @@
   body {
     min-block-size: 100dvh;
     background-color: var(--bg-canvas);
+    background-image: var(--bg-mesh);
+    background-attachment: fixed;
     text-align: start;
   }
 
@@ -80,6 +82,28 @@
   :where(a, button, input, select, textarea, summary, [tabindex]):focus-visible {
     outline: 2px solid var(--accent);
     outline-offset: 2px;
+  }
+
+  /* Post-interaction form validation per validate-input-after-interaction */
+  .input:is(:user-invalid, .user-invalid-fallback),
+  .select:is(:user-invalid, .user-invalid-fallback) {
+    border-color: var(--danger);
+    background-color: var(--danger-soft);
+  }
+
+  .input:user-valid {
+    border-color: var(--ok);
+  }
+
+  .error-msg {
+    display: none;
+    color: var(--danger);
+    font-size: 0.78rem;
+    font-weight: 500;
+  }
+
+  .input:is(:user-invalid, .user-invalid-fallback) + .error-msg {
+    display: block;
   }
 
   @media (forced-colors: active) {

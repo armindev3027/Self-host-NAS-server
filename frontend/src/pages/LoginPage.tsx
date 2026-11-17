@@ -1,4 +1,4 @@
-import { Lock, ServerCog } from "lucide-react";
+import { Eye, EyeOff, Lock, ServerCog } from "lucide-react";
 import { useState, type FormEvent } from "react";
 import { apiFetch } from "../api/client";
 import { ThemeLangBar } from "../components/ThemeLangBar";
@@ -17,6 +17,7 @@ export function LoginPage({
   const [username, setUsername] = useState("admin");
   const [password, setPassword] = useState("");
   const [confirm, setConfirm] = useState("");
+  const [showPass, setShowPass] = useState(false);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
 
@@ -70,8 +71,12 @@ export function LoginPage({
           <label htmlFor="auth-user">{t.auth.username}</label>
           <input
             id="auth-user"
+            dir="ltr"
             className="input"
             autoComplete="username"
+            autoCorrect="off"
+            autoCapitalize="none"
+            spellCheck={false}
             required
             value={username}
             onChange={(e) => setUsername(e.target.value)}
@@ -80,15 +85,28 @@ export function LoginPage({
 
         <div className="field">
           <label htmlFor="auth-pass">{t.auth.password}</label>
-          <input
-            id="auth-pass"
-            type="password"
-            className="input"
-            autoComplete={initialized ? "current-password" : "new-password"}
-            required
-            value={password}
-            onChange={(e) => setPassword(e.target.value)}
-          />
+          {!initialized && <span className="field-hint">{t.auth.minLen}</span>}
+          <div className="pass-wrap">
+            <input
+              id="auth-pass"
+              type={showPass ? "text" : "password"}
+              className="input"
+              autoComplete={initialized ? "current-password" : "new-password"}
+              required
+              minLength={initialized ? undefined : 6}
+              value={password}
+              onChange={(e) => setPassword(e.target.value)}
+            />
+            <button
+              type="button"
+              className="pass-eye"
+              aria-pressed={showPass}
+              aria-label={showPass ? "Hide password" : "Show password"}
+              onClick={() => setShowPass((v) => !v)}
+            >
+              {showPass ? <EyeOff size={16} aria-hidden="true" /> : <Eye size={16} aria-hidden="true" />}
+            </button>
+          </div>
         </div>
 
         {!initialized && (
@@ -96,10 +114,11 @@ export function LoginPage({
             <label htmlFor="auth-confirm">{t.auth.confirmPassword}</label>
             <input
               id="auth-confirm"
-              type="password"
+              type={showPass ? "text" : "password"}
               className="input"
               autoComplete="new-password"
               required
+              minLength={6}
               value={confirm}
               onChange={(e) => setConfirm(e.target.value)}
             />

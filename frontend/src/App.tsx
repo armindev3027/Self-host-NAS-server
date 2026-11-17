@@ -127,10 +127,10 @@ function HubRoot() {
       showShares={true}
     >
       {page === "overview" && (overview ? <OverviewPage data={overview} onRefresh={loadOverview} onNavigate={setPage} /> : <div className="card">{t.common.loading}</div>)}
-      {page === "storage" && <StoragePage />}
+      {page === "storage" && <StoragePage onNotify={notify} />}
       {page === "services" && <ServicesPage onNotify={notify} />}
       {page === "backups" && <BackupsPage onNotify={notify} />}
-      {page === "shares" && <SharesPage />}
+      {page === "shares" && <SharesPage onNotify={notify} />}
       {page === "settings" && <SettingsPage onSaved={() => { refreshAuth(); loadOverview(); }} onRerunWizard={() => refreshAuth()} onNotify={notify} />}
 
       <CommandPalette open={paletteOpen} onClose={() => setPaletteOpen(false)} items={paletteItems} onSelectPage={setPage} />

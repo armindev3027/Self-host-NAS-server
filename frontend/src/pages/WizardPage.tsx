@@ -1,8 +1,11 @@
 import { HardDrive, Layers, ShieldCheck } from "lucide-react";
 import { useEffect, useState } from "react";
 import { apiFetch } from "../api/client";
-import type { CandidateMount, IsolationReport } from "../api/types";
-import { StatusBadge } from "../components/StatusBadge";
+import type { CandidateMount, DiskTopology, DiskVolume, IsolationReport, PreflightAlert } from "../api/types";
+import { DriveTopology } from "../components/DriveTopology";
+import { MountModal } from "../components/MountModal";
+import { PreflightAlerts } from "../components/PreflightAlerts";
+import { SquircleIcon } from "../components/SquircleIcon";
 import { ThemeLangBar } from "../components/ThemeLangBar";
 import { useI18n } from "../i18n";
 import { useThemeMode } from "../utils/theme";
@@ -20,6 +23,8 @@ interface WizardStatePayload {
   };
   candidate_mounts: CandidateMount[];
   isolation: IsolationReport;
+  topology?: DiskTopology;
+  alerts?: PreflightAlert[];
 }
 
 export function WizardPage({ onCompleted }: { onCompleted: () => void }) {
@@ -27,7 +32,10 @@ export function WizardPage({ onCompleted }: { onCompleted: () => void }) {
   const { theme } = useThemeMode();
   const [step, setStep] = useState(1);
   const [mounts, setMounts] = useState<CandidateMount[]>([]);
-  const [isolation, setIsolation] = useState<IsolationReport | null>(null);
+  const [topology, setTopology] = useState<DiskTopology | null>(null);
+  const [alerts, setAlerts] = useState<PreflightAlert[]>([]);
+  const [mountTarget, setMountTarget] = useState<DiskVolume | null>(null);
+
   const [appName, setAppName] = useState("Self-Host NAS");
   const [livePath, setLivePath] = useState("/mnt/disk1");
   const [pcPath, setPcPath] = useState("");
@@ -42,30 +50,42 @@ export function WizardPage({ onCompleted }: { onCompleted: () => void }) {
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
 
+  const loadWizardState = () => {
+    apiFetch<WizardStatePayload>("/api/wizard/state")
+      .then((data) => {
+        setMounts(data.candidate_mounts);
+        setTopology(data.topology ?? null);
+        setAlerts(data.alerts ?? []);
+        setAppName(data.config.app.name);
+        setLivePath(data.config.storage.live_path);
+        setPcPath(data.config.storage.pc_data_path);
+        setBackupPath(data.config.storage.backup_path);
+        setImmichOn(data.config.modules.immich.enabled);
+        setFbOn(data.config.modules.filebrowser.enabled);
+        setSambaOn(data.config.modules.samba.enabled);
+        setMirrorOn(data.config.modules.mirror_backup.enabled);
+        setIncludePc(data.config.modules.mirror_backup.include_pc_data);
+        setSchedMode(data.config.modules.mirror_backup.schedule_mode);
+        setSingleTime(data.config.modules.mirror_backup.single_time);
+      })
+      .catch(() => undefined);
+  };
+
   useEffect(() => {
-    apiFetch<WizardStatePayload>("/api/wizard/state").then((data) => {
-      setMounts(data.candidate_mounts);
-      setIsolation(data.isolation);
-      setAppName(data.config.app.name);
-      setLivePath(data.config.storage.live_path);
-      setPcPath(data.config.storage.pc_data_path);
-      setBackupPath(data.config.storage.backup_path);
-      setImmichOn(data.config.modules.immich.enabled);
-      setFbOn(data.config.modules.filebrowser.enabled);
-      setSambaOn(data.config.modules.samba.enabled);
-      setMirrorOn(data.config.modules.mirror_backup.enabled);
-      setIncludePc(data.config.modules.mirror_backup.include_pc_data);
-      setSchedMode(data.config.modules.mirror_backup.schedule_mode);
-      setSingleTime(data.config.modules.mirror_backup.single_time);
-    }).catch(() => undefined);
+    loadWizardState();
   }, []);
 
   useEffect(() => {
     if (!livePath) return;
-    apiFetch<{ isolation: IsolationReport }>("/api/wizard/validate-storage", {
+    apiFetch<{ topology: DiskTopology; alerts: PreflightAlert[] }>("/api/wizard/validate-storage", {
       method: "POST",
       body: JSON.stringify({ live_path: livePath, pc_data_path: pcPath, backup_path: backupPath }),
-    }).then((r) => setIsolation(r.isolation)).catch(() => undefined);
+    })
+      .then((r) => {
+        if (r.topology) setTopology(r.topology);
+        if (r.alerts) setAlerts(r.alerts);
+      })
+      .catch(() => undefined);
   }, [livePath, pcPath, backupPath]);
 
   const applySetup = async () => {
@@ -98,98 +118,129 @@ export function WizardPage({ onCompleted }: { onCompleted: () => void }) {
     }
   };
 
+  const assignRole = (mp: string, role: "live" | "pc" | "backup") => {
+    if (role === "live") setLivePath(mp);
+    else if (role === "pc") setPcPath(mp);
+    else setBackupPath(mp);
+  };
+
   return (
     <div className="auth-stage">
-      <div className="auth-card" style={{ maxInlineSize: "680px" }}>
+      <div className="auth-card" style={{ maxInlineSize: "840px" }}>
         <div className="card-header">
-          <div>
-            <h1 style={{ fontSize: "1.25rem", fontWeight: 700 }}>{t.wizard.title}</h1>
-            <p className="page-sub">{t.wizard.sub}</p>
+          <div style={{ display: "flex", alignItems: "center", gap: "0.75rem" }}>
+            <SquircleIcon kind="os" size={20} />
+            <div>
+              <h1 style={{ fontSize: "1.22rem", fontWeight: 700 }}>{t.wizard.title}</h1>
+              <p className="page-sub">{t.wizard.sub}</p>
+            </div>
           </div>
           <ThemeLangBar />
         </div>
 
-        <div className="segmented" style={{ inlineSize: "100%", justifyContent: "space-between" }}>
-          <button type="button" style={{ flex: 1 }} aria-pressed={step === 1} onClick={() => setStep(1)}>{t.wizard.step1}</button>
-          <button type="button" style={{ flex: 1 }} aria-pressed={step === 2} onClick={() => setStep(2)}>{t.wizard.step2}</button>
-          <button type="button" style={{ flex: 1 }} aria-pressed={step === 3} onClick={() => setStep(3)}>{t.wizard.step3}</button>
-        </div>
+        <nav aria-label="Setup steps">
+          <ol className="progress-tracker">
+            <li aria-current={step === 1 ? "step" : undefined}>
+              <button type="button" onClick={() => setStep(1)}>{t.wizard.step1}</button>
+            </li>
+            <li aria-current={step === 2 ? "step" : undefined}>
+              <button type="button" onClick={() => setStep(2)}>{t.wizard.step2}</button>
+            </li>
+            <li aria-current={step === 3 ? "step" : undefined}>
+              <button type="button" onClick={() => setStep(3)}>{t.wizard.step3}</button>
+            </li>
+          </ol>
+        </nav>
 
         {step === 1 && (
-          <div style={{ display: "flex", flexDirection: "column", gap: "0.9rem" }}>
+          <div style={{ display: "flex", flexDirection: "column", gap: "0.95rem" }}>
             <div className="field">
               <label htmlFor="wiz-name">{t.settings.appName}</label>
               <input id="wiz-name" className="input" value={appName} onChange={(e) => setAppName(e.target.value)} />
             </div>
 
-            <div className="field">
-              <label htmlFor="wiz-live">{t.wizard.livePath}</label>
-              <select id="wiz-live" className="select" value={livePath} onChange={(e) => setLivePath(e.target.value)}>
-                {mounts.map((m) => (
-                  <option key={m.target} value={m.target}>
-                    {`\u2066${m.target} — ${m.size_h} (${m.avail_h} free · ${m.physical_disks.join(", ")})\u2069`}
-                  </option>
-                ))}
-                {!mounts.some((m) => m.target === livePath) && <option value={livePath}>{livePath}</option>}
-              </select>
-            </div>
-
-            <div className="field">
-              <label htmlFor="wiz-pc">{t.wizard.pcPath}</label>
-              <select id="wiz-pc" className="select" value={pcPath} onChange={(e) => setPcPath(e.target.value)}>
-                <option value="">{t.wizard.noneOption}</option>
-                {mounts.map((m) => (
-                  <option key={m.target} value={m.target}>
-                    {`\u2066${m.target} — ${m.size_h} (${m.avail_h} free · ${m.physical_disks.join(", ")})\u2069`}
-                  </option>
-                ))}
-                {pcPath && !mounts.some((m) => m.target === pcPath) && <option value={pcPath}>{pcPath}</option>}
-              </select>
-            </div>
-
-            <div className="field">
-              <label htmlFor="wiz-bk">{t.wizard.backupPath}</label>
-              <select id="wiz-bk" className="select" value={backupPath} onChange={(e) => setBackupPath(e.target.value)}>
-                <option value="">{t.wizard.noneOption}</option>
-                {mounts.map((m) => (
-                  <option key={m.target} value={m.target}>
-                    {`\u2066${m.target} — ${m.size_h} (${m.avail_h} free · ${m.physical_disks.join(", ")})\u2069`}
-                  </option>
-                ))}
-                {backupPath && !mounts.some((m) => m.target === backupPath) && <option value={backupPath}>{backupPath}</option>}
-              </select>
-            </div>
-
-            {backupPath && isolation && (
-              <div style={{ padding: "0.75rem", borderRadius: "var(--radius-sm)", background: isolation.isolated ? "var(--ok-soft)" : "var(--warn-soft)" }}>
-                <StatusBadge kind={isolation.isolated ? "ok" : "warn"} label={isolation.isolated ? t.wizard.isolatedOk : t.wizard.sameDiskWarn} />
+            <div className="card-grid">
+              <div className="field">
+                <label htmlFor="wiz-live">{t.wizard.livePath}</label>
+                <select id="wiz-live" dir={livePath ? "ltr" : undefined} className="select" value={livePath} onChange={(e) => setLivePath(e.target.value)}>
+                  {mounts.map((m) => (
+                    <option key={m.target} value={m.target}>
+                      {`\u2066${m.target} — ${m.size_h} (${m.avail_h} free · ${m.physical_disks.join(", ")})\u2069`}
+                    </option>
+                  ))}
+                  {!mounts.some((m) => m.target === livePath) && <option value={livePath}>{livePath}</option>}
+                </select>
               </div>
-            )}
+
+              <div className="field">
+                <label htmlFor="wiz-pc">{t.wizard.pcPath}</label>
+                <select id="wiz-pc" dir={pcPath ? "ltr" : undefined} className="select" value={pcPath} onChange={(e) => setPcPath(e.target.value)}>
+                  <option value="">{t.wizard.noneOption}</option>
+                  {mounts.map((m) => (
+                    <option key={m.target} value={m.target}>
+                      {`\u2066${m.target} — ${m.size_h} (${m.avail_h} free · ${m.physical_disks.join(", ")})\u2069`}
+                    </option>
+                  ))}
+                  {pcPath && !mounts.some((m) => m.target === pcPath) && <option value={pcPath}>{pcPath}</option>}
+                </select>
+              </div>
+
+              <div className="field">
+                <label htmlFor="wiz-bk">{t.wizard.backupPath}</label>
+                <select id="wiz-bk" dir={backupPath ? "ltr" : undefined} className="select" value={backupPath} onChange={(e) => setBackupPath(e.target.value)}>
+                  <option value="">{t.wizard.noneOption}</option>
+                  {mounts.map((m) => (
+                    <option key={m.target} value={m.target}>
+                      {`\u2066${m.target} — ${m.size_h} (${m.avail_h} free · ${m.physical_disks.join(", ")})\u2069`}
+                    </option>
+                  ))}
+                  {backupPath && !mounts.some((m) => m.target === backupPath) && <option value={backupPath}>{backupPath}</option>}
+                </select>
+              </div>
+            </div>
+
+            <PreflightAlerts alerts={alerts} />
+
+            <div style={{ display: "flex", flexDirection: "column", gap: "0.45rem" }}>
+              <span style={{ fontSize: "0.84rem", fontWeight: 600 }}>{t.storage.topologyTitle}</span>
+              <DriveTopology
+                topology={topology}
+                livePath={livePath}
+                pcPath={pcPath}
+                backupPath={backupPath}
+                onAssignRole={assignRole}
+                onRequestMount={(vol) => setMountTarget(vol)}
+              />
+            </div>
           </div>
         )}
 
         {step === 2 && (
-          <div className="card-grid">
-            {[
-              { id: "m-im", icon: HardDrive, checked: immichOn, set: setImmichOn, title: t.wizard.immichTitle, desc: t.wizard.immichDesc },
-              { id: "m-fb", icon: Layers, checked: fbOn, set: setFbOn, title: t.wizard.fbTitle, desc: t.wizard.fbDesc },
-              { id: "m-smb", icon: HardDrive, checked: sambaOn, set: setSambaOn, title: t.wizard.sambaTitle, desc: t.wizard.sambaDesc },
-              { id: "m-bk", icon: ShieldCheck, checked: mirrorOn, set: setMirrorOn, title: t.wizard.mirrorTitle, desc: t.wizard.mirrorDesc },
-            ].map((item) => {
-              const Icon = item.icon;
-              return (
-                <label key={item.id} htmlFor={item.id} className="card" style={{ cursor: "pointer", padding: "0.9rem" }}>
+          <div style={{ display: "flex", flexDirection: "column", gap: "0.85rem" }}>
+            <div className="card-grid">
+              {[
+                { id: "m-im", icon: HardDrive, checked: immichOn, set: setImmichOn, title: t.wizard.immichTitle, desc: t.wizard.immichDesc, kind: "immich" as const },
+                { id: "m-fb", icon: Layers, checked: fbOn, set: setFbOn, title: t.wizard.fbTitle, desc: t.wizard.fbDesc, kind: "files" as const },
+                { id: "m-smb", icon: HardDrive, checked: sambaOn, set: setSambaOn, title: t.wizard.sambaTitle, desc: t.wizard.sambaDesc, kind: "samba" as const },
+                { id: "m-bk", icon: ShieldCheck, checked: mirrorOn, set: setMirrorOn, title: t.wizard.mirrorTitle, desc: t.wizard.mirrorDesc, kind: "backup" as const },
+              ].map((item) => (
+                <label key={item.id} htmlFor={item.id} className="card card-interactive" style={{ cursor: "pointer", padding: "0.95rem" }}>
                   <div className="card-header">
-                    <span style={{ display: "inline-flex", alignItems: "center", gap: "0.5rem", fontWeight: 600 }}>
-                      <Icon size={16} aria-hidden="true" />
+                    <span style={{ display: "inline-flex", alignItems: "center", gap: "0.6rem", fontWeight: 600 }}>
+                      <SquircleIcon kind={item.kind} size={17} />
                       {item.title}
                     </span>
                     <input id={item.id} type="checkbox" checked={item.checked} onChange={(e) => item.set(e.target.checked)} />
                   </div>
                   <span className="field-hint">{item.desc}</span>
                 </label>
-              );
-            })}
+              ))}
+            </div>
+
+            <div className="alert-item alert-info">
+              <strong style={{ fontSize: "0.84rem", color: "var(--info)" }}>{t.shares.isolationBannerTitle}</strong>
+              <span className="field-hint" style={{ color: "var(--text-primary)" }}>{t.shares.isolationImmich}</span>
+            </div>
           </div>
         )}
 
@@ -220,7 +271,7 @@ export function WizardPage({ onCompleted }: { onCompleted: () => void }) {
             )}
 
             <div className="card" style={{ background: "var(--bg-subtle)", boxShadow: "none" }}>
-              <div className="mono" style={{ fontSize: "0.8rem", display: "grid", gap: "0.3rem" }}>
+              <div className="mono ltr" style={{ fontSize: "0.82rem", display: "grid", gap: "0.35rem" }}>
                 <div>Live: {livePath}</div>
                 <div>PC-Data: {pcPath || "—"}</div>
                 <div>Backup HDD: {backupPath || "—"}</div>
@@ -245,6 +296,15 @@ export function WizardPage({ onCompleted }: { onCompleted: () => void }) {
           )}
         </div>
       </div>
+
+      <MountModal
+        volume={mountTarget}
+        onClose={() => setMountTarget(null)}
+        onMounted={(target) => {
+          loadWizardState();
+          if (!backupPath && target) setBackupPath(target);
+        }}
+      />
     </div>
   );
 }

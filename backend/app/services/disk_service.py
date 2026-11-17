@@ -59,7 +59,7 @@ def get_mount_usage(path_str: str, label: str = "", role: str = "") -> dict[str,
 
 
 def list_block_devices() -> list[dict[str, Any]]:
-    res = run_cmd(["lsblk", "-J", "-b", "-o", "NAME,KNAME,TYPE,SIZE,FSTYPE,LABEL,MODEL,MOUNTPOINT,PKNAME"], timeout=8)
+    res = run_cmd(["lsblk", "-J", "-b", "-o", "NAME,KNAME,TYPE,SIZE,FSTYPE,LABEL,UUID,MOUNTPOINT,PKNAME,MODEL,TRAN"], timeout=8)
     if res.returncode != 0 or not res.stdout.strip():
         return []
     try:

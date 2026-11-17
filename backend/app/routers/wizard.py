@@ -13,6 +13,7 @@ from ..deps import require_auth, require_csrf
 from ..services.disk_service import check_backup_isolation, list_candidate_mounts
 from ..services.docker_service import list_containers
 from ..services.stack_generator import ensure_mount_guards, write_and_reload_caddy
+from ..services.storage_preflight import analyze_storage_preflight
 
 router = APIRouter(prefix="/api/wizard", tags=["wizard"], dependencies=[Depends(require_auth)])
 
@@ -47,27 +48,32 @@ def get_wizard_state() -> dict:
     cfg = load_config()
     mounts = list_candidate_mounts()
     containers = [c["name"] for c in list_containers(cfg)]
+    preflight = analyze_storage_preflight(cfg)
     return {
         "config": cfg.model_dump(exclude={"auth"}),
         "candidate_mounts": mounts,
         "detected_containers": containers,
-        "isolation": check_backup_isolation(cfg.storage.live_path, cfg.storage.backup_path),
+        "isolation": preflight["isolation"],
+        "topology": preflight["topology"],
+        "alerts": preflight["alerts"],
     }
 
 
 @router.post("/validate-storage", dependencies=[Depends(require_csrf)])
 def validate_storage(body: ValidateStorageRequest) -> dict:
+    cfg = load_config()
     checks = {
         "live_exists": os.path.isdir(body.live_path),
         "pc_data_exists": os.path.isdir(body.pc_data_path) if body.pc_data_path else True,
         "backup_exists": os.path.isdir(body.backup_path) if body.backup_path else True,
     }
-    isolation = (
-        check_backup_isolation(body.live_path, body.backup_path)
-        if body.backup_path
-        else {"isolated": False, "overlap": [], "live_disks": [], "backup_disks": []}
-    )
-    return {"checks": checks, "isolation": isolation}
+    preflight = analyze_storage_preflight(cfg, body.live_path, body.pc_data_path, body.backup_path)
+    return {
+        "checks": checks,
+        "isolation": preflight["isolation"],
+        "topology": preflight["topology"],
+        "alerts": preflight["alerts"],
+    }
 
 
 @router.post("/apply", dependencies=[Depends(require_csrf)])

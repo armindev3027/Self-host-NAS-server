@@ -143,3 +143,82 @@ export interface IsolationReport {
   isolated: boolean;
   overlap: string[];
 }
+
+export interface DiskVolume {
+  name: string;
+  dev_path: string;
+  type: string;
+  fstype: string | null;
+  label: string | null;
+  uuid: string | null;
+  size: number;
+  size_h: string;
+  mountpoint: string | null;
+  parent_disk: string;
+  tran: string;
+  is_os: boolean;
+  is_swap: boolean;
+  is_lvm_pv: boolean;
+  is_unmounted: boolean;
+  is_windows_fs: boolean;
+  is_linux_native: boolean;
+  is_usb: boolean;
+}
+
+export interface PhysicalDrive {
+  name: string;
+  dev_path: string;
+  model: string;
+  size: number;
+  size_h: string;
+  tran: string;
+  hosts_os: boolean;
+  is_raw: boolean;
+  smart_passed: boolean | null;
+  temp_c: number | null;
+  volumes: DiskVolume[];
+}
+
+export interface DiskTopology {
+  drives: PhysicalDrive[];
+  volumes: DiskVolume[];
+}
+
+export interface PreflightAlert {
+  code: string;
+  severity: "error" | "warn" | "info" | "ok";
+  title_en: string;
+  title_fa: string;
+  detail_en: string;
+  detail_fa: string;
+  command_hint: string;
+}
+
+export interface SambaShareItem {
+  name: string;
+  path: string;
+  description: string;
+  unc: string;
+  exists: boolean;
+  free_h: string;
+  total_h: string;
+  pct: number;
+  read_only: boolean;
+  guest_ok: boolean;
+  valid_users: string[];
+  in_smb_conf: boolean;
+}
+
+export interface SambaUserItem {
+  username: string;
+  uid: number | null;
+  is_primary_linux_user: boolean;
+  allowed_shares: { name: string; read_only: boolean }[];
+}
+
+export interface ImmichUserItem {
+  name: string;
+  email: string;
+  is_admin: boolean;
+}
+

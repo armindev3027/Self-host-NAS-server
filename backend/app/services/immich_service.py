@@ -48,3 +48,39 @@ def get_immich_stats(cfg: HubConfig, request_host: str = "") -> dict[str, Any]:
             res["users"] = int(parts[2] or 0)
             res["latest_asset"] = parts[3] or None
     return res
+
+
+def list_immich_users(cfg: HubConfig) -> list[dict[str, Any]]:
+    """Return read-only list of Immich mobile/photo accounts for access clarity."""
+    mod = cfg.modules.immich
+    if not mod.enabled:
+        return []
+    q = run_cmd(
+        [
+            "docker",
+            "exec",
+            mod.postgres_container,
+            "psql",
+            "-U",
+            "postgres",
+            "-d",
+            "immich",
+            "-t",
+            "-A",
+            "-c",
+            'SELECT name, email, "isAdmin" FROM "user" ORDER BY "createdAt";',
+        ],
+        timeout=5,
+    )
+    if q.returncode != 0:
+        return []
+    users: list[dict[str, Any]] = []
+    for line in q.stdout.splitlines():
+        parts = line.split("|")
+        if len(parts) >= 3:
+            users.append({
+                "name": parts[0].strip(),
+                "email": parts[1].strip(),
+                "is_admin": parts[2].strip().lower() in ("t", "true", "1"),
+            })
+    return users
