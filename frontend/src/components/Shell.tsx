@@ -1,6 +1,5 @@
 import {
   Activity,
-  FolderKanban,
   HardDrive,
   LayoutGrid,
   LogOut,
@@ -9,6 +8,7 @@ import {
   ServerCog,
   Settings,
   ShieldCheck,
+  Users,
 } from "lucide-react";
 import { useEffect, useState, type ReactNode } from "react";
 import type { PageKey } from "../api/types";
@@ -51,7 +51,7 @@ export function Shell({
     { key: "storage", label: t.nav.storage, icon: HardDrive, show: true },
     { key: "services", label: t.nav.services, icon: Activity, show: true },
     { key: "backups", label: t.nav.backups, icon: ShieldCheck, show: showBackups },
-    { key: "shares", label: t.nav.shares, icon: FolderKanban, show: showShares },
+    { key: "shares", label: t.nav.shares, icon: Users, show: showShares },
     { key: "settings", label: t.nav.settings, icon: Settings, show: true },
   ];
 

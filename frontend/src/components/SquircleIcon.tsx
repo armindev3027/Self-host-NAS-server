@@ -1,6 +1,6 @@
-import { Cpu, FolderOpen, HardDrive, Images, Link2, ShieldCheck, Users } from "lucide-react";
+import { Cpu, FolderOpen, HardDrive, Images, KeyRound, Link2, ShieldCheck, Users } from "lucide-react";
 
-type SquircleKind = "files" | "immich" | "samba" | "backup" | "os" | "link";
+type SquircleKind = "files" | "immich" | "samba" | "backup" | "os" | "link" | "lock";
 
 const GRADS: Record<SquircleKind, string> = {
   files: "var(--grad-files)",
@@ -9,6 +9,7 @@ const GRADS: Record<SquircleKind, string> = {
   backup: "var(--grad-backup)",
   os: "var(--grad-os)",
   link: "var(--grad-os)",
+  lock: "var(--grad-os)",
 };
 
 export function SquircleIcon({ kind, size = 19 }: { kind: SquircleKind; size?: number }) {
@@ -25,7 +26,9 @@ export function SquircleIcon({ kind, size = 19 }: { kind: SquircleKind; size?: n
               ? Cpu
               : kind === "link"
                 ? Link2
-                : HardDrive;
+                : kind === "lock"
+                  ? KeyRound
+                  : HardDrive;
 
   return (
     <span className="squircle" style={{ background: GRADS[kind] }} aria-hidden="true">

@@ -131,7 +131,15 @@ function HubRoot() {
       {page === "services" && <ServicesPage onNotify={notify} />}
       {page === "backups" && <BackupsPage onNotify={notify} />}
       {page === "shares" && <SharesPage onNotify={notify} />}
-      {page === "settings" && <SettingsPage onSaved={() => { refreshAuth(); loadOverview(); }} onRerunWizard={() => refreshAuth()} onNotify={notify} />}
+      {page === "settings" && (
+        <SettingsPage
+          hubUsername={auth.username}
+          onNavigate={setPage}
+          onSaved={() => { refreshAuth(); loadOverview(); }}
+          onRerunWizard={() => refreshAuth()}
+          onNotify={notify}
+        />
+      )}
 
       <CommandPalette open={paletteOpen} onClose={() => setPaletteOpen(false)} items={paletteItems} onSelectPage={setPage} />
       {toast && <div role="status" aria-live="polite" className="toast-region">{toast}</div>}

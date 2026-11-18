@@ -1,7 +1,7 @@
-import { Eye, EyeOff, Plus, RotateCcw, Trash2 } from "lucide-react";
+import { ArrowUpRight, Eye, EyeOff, Plus, RotateCcw, Trash2 } from "lucide-react";
 import { useEffect, useState, type FormEvent } from "react";
 import { apiFetch } from "../api/client";
-import type { Lang, ThemeMode } from "../api/types";
+import type { Lang, PageKey, ThemeMode } from "../api/types";
 import { SquircleIcon } from "../components/SquircleIcon";
 import { useI18n } from "../i18n";
 
@@ -18,10 +18,14 @@ interface SettingsPayload {
 }
 
 export function SettingsPage({
+  hubUsername,
+  onNavigate,
   onSaved,
   onRerunWizard,
   onNotify,
 }: {
+  hubUsername?: string;
+  onNavigate?: (p: PageKey) => void;
   onSaved: () => void;
   onRerunWizard: () => void;
   onNotify: (msg: string) => void;
@@ -101,6 +105,22 @@ export function SettingsPage({
         </button>
       </div>
 
+      {onNavigate && (
+        <section className="card" style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", gap: "0.85rem" }}>
+          <div style={{ display: "flex", alignItems: "center", gap: "0.75rem", minWidth: 0, flex: "1 1 320px" }}>
+            <SquircleIcon kind="samba" size={18} />
+            <div style={{ display: "flex", flexDirection: "column", gap: "0.2rem" }}>
+              <h2 className="card-title">{t.settings.usersShortcutTitle}</h2>
+              <p className="field-hint" style={{ color: "var(--text-secondary)" }}>{t.settings.usersShortcutDesc}</p>
+            </div>
+          </div>
+          <button type="button" className="btn btn-sm" onClick={() => onNavigate("shares")}>
+            <span>{t.settings.openUsersPage}</span>
+            <ArrowUpRight size={14} aria-hidden="true" />
+          </button>
+        </section>
+      )}
+
       <form onSubmit={saveConfig} style={{ display: "flex", flexDirection: "column", gap: "1rem" }}>
         <section className="card">
           <div style={{ display: "flex", alignItems: "center", gap: "0.65rem" }}>
@@ -111,7 +131,7 @@ export function SettingsPage({
             <label htmlFor="st-name">{t.settings.appName}</label>
             <input id="st-name" className="input" value={cfg.app.name} onChange={(e) => setCfg({ ...cfg, app: { ...cfg.app, name: e.target.value } })} />
           </div>
-          <div className="card-grid" style={{ gridTemplateColumns: "repeat(auto-fit, minmax(250px, 1fr))" }}>
+          <div className="card-grid" style={{ gridTemplateColumns: "repeat(auto-fit, minmax(280px, 1fr))" }}>
             <label className="drive-box" style={{ flexDirection: "row", gap: "0.65rem", alignItems: "flex-start", cursor: "pointer" }}>
               <input type="checkbox" style={{ marginBlockStart: "0.25rem", flexShrink: 0 }} checked={cfg.modules.immich.enabled} onChange={(e) => setCfg({ ...cfg, modules: { ...cfg.modules, immich: { ...cfg.modules.immich, enabled: e.target.checked } } })} />
               <span style={{ display: "flex", flexDirection: "column", gap: "0.15rem" }}>
@@ -140,14 +160,32 @@ export function SettingsPage({
                 <span className="field-hint">{t.settings.modMirrorDesc}</span>
               </span>
             </label>
-            <label className="drive-box" style={{ flexDirection: "row", gap: "0.65rem", alignItems: "flex-start", cursor: "pointer" }}>
-              <input type="checkbox" style={{ marginBlockStart: "0.25rem", flexShrink: 0 }} checked={cfg.modules.mirror_backup.include_pc_data} onChange={(e) => setCfg({ ...cfg, modules: { ...cfg.modules, mirror_backup: { ...cfg.modules.mirror_backup, include_pc_data: e.target.checked } } })} />
-              <span style={{ display: "flex", flexDirection: "column", gap: "0.15rem" }}>
-                <strong>{t.settings.modIncludePcTitle}</strong>
-                <span className="field-hint">{t.settings.modIncludePcDesc}</span>
-              </span>
-            </label>
           </div>
+          <label
+            className="drive-box"
+            style={{
+              flexDirection: "row",
+              gap: "0.65rem",
+              alignItems: "center",
+              cursor: cfg.modules.mirror_backup.enabled ? "pointer" : "not-allowed",
+              opacity: cfg.modules.mirror_backup.enabled ? 1 : 0.55,
+            }}
+          >
+            <input
+              type="checkbox"
+              style={{ flexShrink: 0 }}
+              disabled={!cfg.modules.mirror_backup.enabled}
+              checked={cfg.modules.mirror_backup.include_pc_data}
+              onChange={(e) => setCfg({ ...cfg, modules: { ...cfg.modules, mirror_backup: { ...cfg.modules.mirror_backup, include_pc_data: e.target.checked } } })}
+            />
+            <span style={{ display: "flex", flexDirection: "column", gap: "0.15rem" }}>
+              <span style={{ display: "flex", alignItems: "center", gap: "0.45rem", flexWrap: "wrap" }}>
+                <strong>{t.settings.modIncludePcTitle}</strong>
+                <span className="badge badge-neutral">{t.settings.modIncludePcSub}</span>
+              </span>
+              <span className="field-hint">{t.settings.modIncludePcDesc}</span>
+            </span>
+          </label>
         </section>
 
         <section className="card">
@@ -160,24 +198,28 @@ export function SettingsPage({
               <Plus size={14} aria-hidden="true" /> {t.settings.addRow}
             </button>
           </div>
-          {cfg.custom_apps.length > 0 && (
-            <div style={{ display: "grid", gridTemplateColumns: "1fr 1.4fr 1fr auto", gap: "0.5rem" }}>
-              <span className="field-hint">{t.settings.colAppName}</span>
-              <span className="field-hint">{t.settings.colAppUrl}</span>
-              <span className="field-hint">{t.settings.colAppDesc}</span>
-              <span style={{ width: "2rem" }} aria-hidden="true" />
-            </div>
+          {cfg.custom_apps.length === 0 ? (
+            <p className="field-hint">{t.settings.noCustomApps}</p>
+          ) : (
+            <>
+              <div style={{ display: "grid", gridTemplateColumns: "1fr 1.4fr 1fr auto", gap: "0.5rem" }}>
+                <span className="field-hint">{t.settings.colAppName}</span>
+                <span className="field-hint">{t.settings.colAppUrl}</span>
+                <span className="field-hint">{t.settings.colAppDesc}</span>
+                <span style={{ width: "2rem" }} aria-hidden="true" />
+              </div>
+              {cfg.custom_apps.map((app, idx) => (
+                <div key={idx} style={{ display: "grid", gridTemplateColumns: "1fr 1.4fr 1fr auto", gap: "0.5rem" }}>
+                  <input className="input" aria-label={t.settings.colAppName} placeholder={t.settings.colAppName} value={app.name} onChange={(e) => { const next = [...cfg.custom_apps]; next[idx] = { ...app, name: e.target.value }; setCfg({ ...cfg, custom_apps: next }); }} />
+                  <input dir="ltr" className="input mono" autoComplete="off" autoCorrect="off" autoCapitalize="none" spellCheck={false} aria-label={t.settings.colAppUrl} placeholder="http://..." value={app.url} onChange={(e) => { const next = [...cfg.custom_apps]; next[idx] = { ...app, url: e.target.value }; setCfg({ ...cfg, custom_apps: next }); }} />
+                  <input className="input" aria-label={t.settings.colAppDesc} placeholder={t.settings.colAppDesc} value={app.description} onChange={(e) => { const next = [...cfg.custom_apps]; next[idx] = { ...app, description: e.target.value }; setCfg({ ...cfg, custom_apps: next }); }} />
+                  <button type="button" className="btn btn-danger btn-sm" aria-label="Remove" onClick={() => setCfg({ ...cfg, custom_apps: cfg.custom_apps.filter((_, i) => i !== idx) })}>
+                    <Trash2 size={14} />
+                  </button>
+                </div>
+              ))}
+            </>
           )}
-          {cfg.custom_apps.map((app, idx) => (
-            <div key={idx} style={{ display: "grid", gridTemplateColumns: "1fr 1.4fr 1fr auto", gap: "0.5rem" }}>
-              <input className="input" aria-label={t.settings.colAppName} placeholder={t.settings.colAppName} value={app.name} onChange={(e) => { const next = [...cfg.custom_apps]; next[idx] = { ...app, name: e.target.value }; setCfg({ ...cfg, custom_apps: next }); }} />
-              <input dir="ltr" className="input mono" aria-label={t.settings.colAppUrl} placeholder="http://..." value={app.url} onChange={(e) => { const next = [...cfg.custom_apps]; next[idx] = { ...app, url: e.target.value }; setCfg({ ...cfg, custom_apps: next }); }} />
-              <input className="input" aria-label={t.settings.colAppDesc} placeholder={t.settings.colAppDesc} value={app.description} onChange={(e) => { const next = [...cfg.custom_apps]; next[idx] = { ...app, description: e.target.value }; setCfg({ ...cfg, custom_apps: next }); }} />
-              <button type="button" className="btn btn-danger btn-sm" aria-label="Remove" onClick={() => setCfg({ ...cfg, custom_apps: cfg.custom_apps.filter((_, i) => i !== idx) })}>
-                <Trash2 size={14} />
-              </button>
-            </div>
-          ))}
         </section>
 
         <section className="card">
@@ -190,39 +232,52 @@ export function SettingsPage({
               <Plus size={14} aria-hidden="true" /> {t.settings.addRow}
             </button>
           </div>
-          {cfg.storage.custom_watch_dirs.length > 0 && (
-            <div style={{ display: "grid", gridTemplateColumns: "1fr 2fr auto", gap: "0.5rem" }}>
-              <span className="field-hint">{t.settings.colWatchLabel}</span>
-              <span className="field-hint">{t.settings.colWatchPath}</span>
-              <span style={{ width: "2rem" }} aria-hidden="true" />
-            </div>
+          {cfg.storage.custom_watch_dirs.length === 0 ? (
+            <p className="field-hint">{t.settings.noWatchDirs}</p>
+          ) : (
+            <>
+              <div style={{ display: "grid", gridTemplateColumns: "1fr 2fr auto", gap: "0.5rem" }}>
+                <span className="field-hint">{t.settings.colWatchLabel}</span>
+                <span className="field-hint">{t.settings.colWatchPath}</span>
+                <span style={{ width: "2rem" }} aria-hidden="true" />
+              </div>
+              {cfg.storage.custom_watch_dirs.map((w, idx) => (
+                <div key={idx} style={{ display: "grid", gridTemplateColumns: "1fr 2fr auto", gap: "0.5rem" }}>
+                  <input className="input" aria-label={t.settings.colWatchLabel} placeholder={t.settings.colWatchLabel} value={w.name} onChange={(e) => { const next = [...cfg.storage.custom_watch_dirs]; next[idx] = { ...w, name: e.target.value }; setCfg({ ...cfg, storage: { ...cfg.storage, custom_watch_dirs: next } }); }} />
+                  <input dir="ltr" className="input mono" autoComplete="off" autoCorrect="off" autoCapitalize="none" spellCheck={false} aria-label={t.settings.colWatchPath} placeholder="/mnt/..." value={w.path} onChange={(e) => { const next = [...cfg.storage.custom_watch_dirs]; next[idx] = { ...w, path: e.target.value }; setCfg({ ...cfg, storage: { ...cfg.storage, custom_watch_dirs: next } }); }} />
+                  <button type="button" className="btn btn-danger btn-sm" aria-label="Remove" onClick={() => setCfg({ ...cfg, storage: { ...cfg.storage, custom_watch_dirs: cfg.storage.custom_watch_dirs.filter((_, i) => i !== idx) } })}>
+                    <Trash2 size={14} />
+                  </button>
+                </div>
+              ))}
+            </>
           )}
-          {cfg.storage.custom_watch_dirs.map((w, idx) => (
-            <div key={idx} style={{ display: "grid", gridTemplateColumns: "1fr 2fr auto", gap: "0.5rem" }}>
-              <input className="input" aria-label={t.settings.colWatchLabel} placeholder={t.settings.colWatchLabel} value={w.name} onChange={(e) => { const next = [...cfg.storage.custom_watch_dirs]; next[idx] = { ...w, name: e.target.value }; setCfg({ ...cfg, storage: { ...cfg.storage, custom_watch_dirs: next } }); }} />
-              <input dir="ltr" className="input mono" aria-label={t.settings.colWatchPath} placeholder="/mnt/..." value={w.path} onChange={(e) => { const next = [...cfg.storage.custom_watch_dirs]; next[idx] = { ...w, path: e.target.value }; setCfg({ ...cfg, storage: { ...cfg.storage, custom_watch_dirs: next } }); }} />
-              <button type="button" className="btn btn-danger btn-sm" aria-label="Remove" onClick={() => setCfg({ ...cfg, storage: { ...cfg.storage, custom_watch_dirs: cfg.storage.custom_watch_dirs.filter((_, i) => i !== idx) } })}>
-                <Trash2 size={14} />
-              </button>
-            </div>
-          ))}
         </section>
 
-        <div>
+        <div className="card" style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", gap: "0.75rem" }}>
+          <span className="field-hint">{t.settings.saveBannerHint}</span>
           <button type="submit" className="btn btn-primary">{t.common.save}</button>
         </div>
       </form>
 
       <form className="card" onSubmit={changePassword}>
-        <div style={{ display: "flex", alignItems: "center", gap: "0.65rem" }}>
-          <SquircleIcon kind="samba" size={18} />
-          <h2 className="card-title">{t.settings.security}</h2>
+        <div className="card-header" style={{ flexWrap: "wrap" }}>
+          <div style={{ display: "flex", alignItems: "center", gap: "0.65rem" }}>
+            <SquircleIcon kind="lock" size={18} />
+            <h2 className="card-title">{t.settings.security}</h2>
+          </div>
+          {hubUsername && (
+            <span className="badge badge-os">
+              {t.settings.adminAccountBadge}: <code className="mono ltr" style={{ marginInlineStart: "0.3rem" }}>{hubUsername}</code>
+            </span>
+          )}
         </div>
-        <div className="card-grid" style={{ alignItems: "end" }}>
+        <div className="card-grid" style={{ alignItems: "start" }}>
           <div className="field">
             <label htmlFor="st-cp">{t.settings.curPass}</label>
+            <span id="st-cp-hint" className="field-hint">{t.settings.curPassHint}</span>
             <div className="pass-wrap">
-              <input id="st-cp" type={showCurPass ? "text" : "password"} className="input" required autoComplete="current-password" value={curPass} onChange={(e) => setCurPass(e.target.value)} />
+              <input id="st-cp" type={showCurPass ? "text" : "password"} className="input" required autoComplete="current-password" aria-describedby="st-cp-hint" value={curPass} onChange={(e) => setCurPass(e.target.value)} />
               <button
                 type="button"
                 className="pass-eye"
