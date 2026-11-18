@@ -198,6 +198,7 @@ export function SettingsPage({
               <Plus size={14} aria-hidden="true" /> {t.settings.addRow}
             </button>
           </div>
+          <p className="field-hint">{t.settings.customAppsHint}</p>
           {cfg.custom_apps.length === 0 ? (
             <p className="field-hint">{t.settings.noCustomApps}</p>
           ) : (
@@ -232,6 +233,7 @@ export function SettingsPage({
               <Plus size={14} aria-hidden="true" /> {t.settings.addRow}
             </button>
           </div>
+          <p className="field-hint">{t.settings.watchDirsHint}</p>
           {cfg.storage.custom_watch_dirs.length === 0 ? (
             <p className="field-hint">{t.settings.noWatchDirs}</p>
           ) : (
