@@ -12,6 +12,90 @@ from .runner import run_cmd
 from .samba_manager import get_smb_conf_path, list_samba_users, parse_smb_conf
 
 
+def _path_under(path_str: str, root: str) -> bool:
+    if not path_str or not root:
+        return False
+    p = path_str.replace("\\", "/").rstrip("/")
+    r = root.replace("\\", "/").rstrip("/")
+    return p == r or p.startswith(r + "/")
+
+
+def _share_visibility(path_str: str, cfg: HubConfig) -> tuple[bool, str | None, bool]:
+    """Return (visible_in_filebrowser, web_source_name, covered_by_mirror_backup)."""
+    live_root = cfg.storage.live_path.rstrip("/\\")
+    cloud_root = f"{live_root}/CloudData" if live_root else ""
+    pc_root = cfg.storage.pc_data_path.rstrip("/\\")
+    bk_root = cfg.storage.backup_path.rstrip("/\\")
+
+    web_source: str | None = None
+    if cfg.modules.filebrowser.enabled:
+        if cloud_root and _path_under(path_str, cloud_root):
+            web_source = "CloudData"
+        elif pc_root and _path_under(path_str, pc_root):
+            web_source = "PC_Data"
+        elif bk_root and _path_under(path_str, bk_root):
+            web_source = "Storage2_HDD2"
+
+    mirror = cfg.modules.mirror_backup
+    auto_backed_up = bool(
+        mirror.enabled
+        and bk_root
+        and (
+            (cloud_root and _path_under(path_str, cloud_root))
+            or (mirror.include_pc_data and pc_root and _path_under(path_str, pc_root))
+        )
+    )
+    return web_source is not None, web_source, auto_backed_up
+
+
+def _build_share_locations(cfg: HubConfig) -> list[dict[str, Any]]:
+    """Build ordered recommended storage roots for new Samba shares."""
+    locations: list[dict[str, Any]] = []
+    live_root = cfg.storage.live_path.rstrip("/\\")
+    pc_root = cfg.storage.pc_data_path.rstrip("/\\")
+    bk_root = cfg.storage.backup_path.rstrip("/\\")
+    mirror = cfg.modules.mirror_backup
+    fb_on = cfg.modules.filebrowser.enabled
+
+    if live_root:
+        usage = get_mount_usage(live_root, label="CloudData")
+        locations.append({
+            "key": "cloud",
+            "base_path": f"{live_root}/CloudData",
+            "web_source": "CloudData" if fb_on else None,
+            "web_visible": fb_on,
+            "auto_backed_up": bool(mirror.enabled and bk_root),
+            "recommended": True,
+            "free_h": usage["free_h"],
+            "total_h": usage["total_h"],
+        })
+    if pc_root:
+        usage = get_mount_usage(pc_root, label="PC-Data")
+        locations.append({
+            "key": "pc",
+            "base_path": pc_root,
+            "web_source": "PC_Data" if fb_on else None,
+            "web_visible": fb_on,
+            "auto_backed_up": bool(mirror.enabled and mirror.include_pc_data and bk_root),
+            "recommended": False,
+            "free_h": usage["free_h"],
+            "total_h": usage["total_h"],
+        })
+    if bk_root and bk_root != live_root:
+        usage = get_mount_usage(bk_root, label="HDD2")
+        locations.append({
+            "key": "archive",
+            "base_path": bk_root,
+            "web_source": "Storage2_HDD2" if fb_on else None,
+            "web_visible": fb_on,
+            "auto_backed_up": False,
+            "recommended": False,
+            "free_h": usage["free_h"],
+            "total_h": usage["total_h"],
+        })
+    return locations
+
+
 def get_primary_lan_ip(request_host: str = "") -> str:
     host_only = request_host.split(":")[0].strip()
     if host_only and host_only not in ("localhost", "127.0.0.1"):
@@ -34,6 +118,7 @@ def get_shares_overview(cfg: HubConfig, request_host: str = "") -> dict[str, Any
             seen_names.add(s_name)
             usage = get_mount_usage(meta["path"], label=s_name)
             cfg_match = next((x for x in cfg.modules.samba.shares if x.name == s_name), None)
+            web_visible, web_source, auto_backed_up = _share_visibility(meta["path"], cfg)
             shares.append({
                 "name": s_name,
                 "path": meta["path"],
@@ -47,12 +132,16 @@ def get_shares_overview(cfg: HubConfig, request_host: str = "") -> dict[str, Any
                 "guest_ok": bool(meta.get("guest_ok", False)),
                 "valid_users": list(meta.get("valid_users") or []),
                 "in_smb_conf": True,
+                "web_visible": web_visible,
+                "web_source": web_source,
+                "auto_backed_up": auto_backed_up,
             })
 
         for s in cfg.modules.samba.shares:
             if s.name in seen_names:
                 continue
             usage = get_mount_usage(s.path, label=s.name)
+            web_visible, web_source, auto_backed_up = _share_visibility(s.path, cfg)
             shares.append({
                 "name": s.name,
                 "path": s.path,
@@ -66,6 +155,9 @@ def get_shares_overview(cfg: HubConfig, request_host: str = "") -> dict[str, Any
                 "guest_ok": False,
                 "valid_users": [],
                 "in_smb_conf": False,
+                "web_visible": web_visible,
+                "web_source": web_source,
+                "auto_backed_up": auto_backed_up,
             })
 
     connections: list[dict[str, str]] = []
@@ -103,6 +195,7 @@ def get_shares_overview(cfg: HubConfig, request_host: str = "") -> dict[str, Any
         "samba_enabled": cfg.modules.samba.enabled,
         "smb_conf_path": str(get_smb_conf_path()),
         "shares": shares,
+        "share_locations": _build_share_locations(cfg),
         "users": smb_users,
         "immich_users": immich_users,
         "immich_url": cfg.modules.immich.url or f"http://{ip}:{cfg.modules.immich.port}",

@@ -194,6 +194,17 @@ export interface PreflightAlert {
   command_hint: string;
 }
 
+export interface ShareLocationOption {
+  key: "cloud" | "pc" | "archive";
+  base_path: string;
+  web_source: string | null;
+  web_visible: boolean;
+  auto_backed_up: boolean;
+  recommended: boolean;
+  free_h: string;
+  total_h: string;
+}
+
 export interface SambaShareItem {
   name: string;
   path: string;
@@ -207,6 +218,9 @@ export interface SambaShareItem {
   guest_ok: boolean;
   valid_users: string[];
   in_smb_conf: boolean;
+  web_visible?: boolean;
+  web_source?: string | null;
+  auto_backed_up?: boolean;
 }
 
 export interface SambaUserItem {

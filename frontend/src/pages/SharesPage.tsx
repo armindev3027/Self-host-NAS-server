@@ -1,7 +1,7 @@
 import { Check, Copy, ExternalLink, FolderCheck, FolderPlus, KeyRound, Shield, Trash2, UserPlus } from "lucide-react";
 import { useEffect, useId, useState } from "react";
 import { apiFetch } from "../api/client";
-import type { ImmichUserItem, SambaShareItem, SambaUserItem } from "../api/types";
+import type { ImmichUserItem, SambaShareItem, SambaUserItem, ShareLocationOption } from "../api/types";
 import { SambaUserModal, type SambaUserModalMode } from "../components/SambaUserModal";
 import { ShareModal } from "../components/ShareModal";
 import { SquircleIcon } from "../components/SquircleIcon";
@@ -13,6 +13,7 @@ interface SharesPayload {
   samba_enabled: boolean;
   smb_conf_path?: string;
   shares: SambaShareItem[];
+  share_locations?: ShareLocationOption[];
   users?: SambaUserItem[];
   immich_users?: ImmichUserItem[];
   immich_url?: string;
@@ -274,6 +275,15 @@ export function SharesPage({ onNotify }: { onNotify?: (msg: string) => void }) {
                   <div className="stat-meta mono ltr" style={{ fontSize: "0.75rem" }}>{s.path}</div>
 
                   <div style={{ display: "flex", gap: "0.35rem", flexWrap: "wrap", alignItems: "center" }}>
+                    <span className={`badge ${s.web_visible ? "badge-info" : "badge-neutral"}`}>
+                      {s.web_visible ? t.shares.webVisibleBadge : t.shares.lanOnlyBadge}
+                    </span>
+                    {s.auto_backed_up && (
+                      <span className="badge badge-ok">{t.shares.mirroredBadge}</span>
+                    )}
+                  </div>
+
+                  <div style={{ display: "flex", gap: "0.35rem", flexWrap: "wrap", alignItems: "center" }}>
                     <span className="field-hint">{lang === "fa" ? "مجاز:" : "Access:"}</span>
                     {s.guest_ok ? (
                       <StatusBadge kind="warn" label={t.shares.guestAllowed} />
@@ -410,6 +420,7 @@ export function SharesPage({ onNotify }: { onNotify?: (msg: string) => void }) {
         open={shareModalOpen}
         editing={editingShare}
         allUsers={users}
+        shareLocations={data.share_locations ?? []}
         defaultBasePath={defaultShareRoot}
         onClose={() => setShareModalOpen(false)}
         onSaved={(msg) => {

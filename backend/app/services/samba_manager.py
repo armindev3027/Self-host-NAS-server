@@ -356,6 +356,24 @@ def upsert_samba_share(
     if not any(norm_path == r.replace("\\", "/") or norm_path.startswith(r.replace("\\", "/") + "/") for r in allowed_roots):
         return False, "Share path must be under a configured NAS storage mount (/mnt, /srv, /media, /data)"
 
+    norm_low = norm_path.rstrip("/").lower()
+    protected_prefixes = []
+    if cfg.storage.live_path:
+        lp = cfg.storage.live_path.replace("\\", "/").rstrip("/").lower()
+        protected_prefixes.extend([f"{lp}/immich", f"{lp}/appdata"])
+    if cfg.storage.backup_path:
+        bp = cfg.storage.backup_path.replace("\\", "/").rstrip("/").lower()
+        protected_prefixes.append(f"{bp}/server_backups")
+    if cfg.modules.mirror_backup.backup_root:
+        protected_prefixes.append(cfg.modules.mirror_backup.backup_root.replace("\\", "/").rstrip("/").lower())
+    is_protected = (
+        norm_low.endswith("/lost+found")
+        or "/lost+found/" in norm_low
+        or any(norm_low == p or norm_low.startswith(p + "/") for p in protected_prefixes)
+    )
+    if not read_only and is_protected:
+        return False, "Protected Immich, appdata, or backup directory must be Read-Only (or place new shares under CloudData instead)."
+
     if create_dir and os.path.isdir(os.path.dirname(clean_path.rstrip("/")) or "/"):
         Path(clean_path).mkdir(parents=True, exist_ok=True)
         run_cmd(["chgrp", "sambashare", clean_path], timeout=4)

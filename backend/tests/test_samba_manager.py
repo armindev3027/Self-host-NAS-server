@@ -7,7 +7,7 @@ from unittest.mock import patch
 
 from fastapi.testclient import TestClient
 
-from app.config import HubConfig
+from app.config import HubConfig, load_config
 from app.services.runner import CmdResult
 from app.services.samba_manager import (
     create_samba_user,
@@ -72,7 +72,7 @@ def test_create_samba_user_validation_and_api(client: TestClient, cfg_env: Path,
     smb_path.write_text(INITIAL_SMB, encoding="utf-8")
     client.post("/api/auth/setup", json={"username": "nasadmin", "password": "secret123"}, headers=CSRF_HEADERS)
 
-    cfg = HubConfig()
+    cfg = load_config()
     ok_bad, _ = create_samba_user(cfg, "root", "pass1234", False, [])
     assert ok_bad is False
 
@@ -102,3 +102,36 @@ def test_create_samba_user_validation_and_api(client: TestClient, cfg_env: Path,
     _, updated_shares = parse_smb_conf()
     assert "reza" not in updated_shares["shared"]["valid_users"]
     assert updated_shares["reza"]["valid_users"] == ["reza"]
+
+    with patch("app.services.samba_manager.run_cmd", return_value=CmdResult(0, "", "")):
+        ok_prot_rw, _ = upsert_samba_share(
+            cfg=cfg,
+            name="BadImmichRW",
+            path_str=f"{cfg.storage.live_path}/immich/upload",
+            comment="",
+            valid_users=["alex"],
+            read_only=False,
+            guest_ok=False,
+            create_dir=False,
+        )
+        assert ok_prot_rw is False
+        ok_prot_ro, _ = upsert_samba_share(
+            cfg=cfg,
+            name="PhotosRO",
+            path_str=f"{cfg.storage.backup_path}/Server_Backups/Immich_Mirror_Backup/library",
+            comment="Read only photos",
+            valid_users=["alex"],
+            read_only=True,
+            guest_ok=False,
+            create_dir=False,
+        )
+        assert ok_prot_ro is True
+
+    with patch("app.services.samba_service.run_cmd", return_value=CmdResult(0, "", "")), \
+         patch("app.services.samba_service.list_immich_users", return_value=[]):
+        ov = client.get("/api/shares/overview")
+    assert ov.status_code == 200
+    body = ov.json()
+    assert body["share_locations"][0]["key"] == "cloud"
+    assert body["share_locations"][0]["recommended"] is True
+    assert body["share_locations"][0]["web_visible"] is True
