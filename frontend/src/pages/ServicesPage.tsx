@@ -4,6 +4,7 @@ import { apiFetch } from "../api/client";
 import type { ContainerInfo, DeployStatus, SystemUnit } from "../api/types";
 import { ConfirmModal } from "../components/ConfirmModal";
 import { DialogModal } from "../components/DialogModal";
+import { PageSkeleton } from "../components/Skeleton";
 import { SquircleIcon } from "../components/SquircleIcon";
 import { StatusBadge } from "../components/StatusBadge";
 import { useI18n } from "../i18n";
@@ -47,6 +48,7 @@ export function ServicesPage({ onNotify }: { onNotify: (msg: string) => void }) 
   const { lang, t } = useI18n();
   const [containers, setContainers] = useState<ContainerInfo[]>([]);
   const [units, setUnits] = useState<SystemUnit[]>([]);
+  const [loaded, setLoaded] = useState(false);
   const [deploy, setDeploy] = useState<DeployStatus | null>(null);
   const [logTitle, setLogTitle] = useState("");
   const [logLines, setLogLines] = useState<string[]>([]);
@@ -64,8 +66,9 @@ export function ServicesPage({ onNotify }: { onNotify: (msg: string) => void }) 
         setContainers(d.containers);
         setUnits(d.units);
         if (d.deploy) setDeploy(d.deploy);
+        setLoaded(true);
       })
-      .catch(() => undefined);
+      .catch(() => setLoaded(true));
   };
 
   useEffect(() => {
@@ -159,6 +162,8 @@ export function ServicesPage({ onNotify }: { onNotify: (msg: string) => void }) 
   const caddyRunning = caddy?.state === "running";
   const hostName = typeof window !== "undefined" ? window.location.hostname : "127.0.0.1";
   const fallbackUrl = `http://${hostName}:8090/`;
+
+  if (!loaded) return <PageSkeleton cards={2} rows={5} />;
 
   return (
     <>

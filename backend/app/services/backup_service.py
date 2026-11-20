@@ -18,15 +18,13 @@ from .disk_service import fmt_bytes
 from .runner import run_cmd
 
 _STAT_CACHE: dict[str, tuple[float, dict[str, Any]]] = {}
+_REFRESHING_PATHS: set[str] = set()
 _VERIFY_LOCK = threading.Lock()
 _VERIFY_STATE: dict[str, Any] = {"running": False, "phase": "", "ts": 0.0, "result": None, "error": None}
 
 
-def dir_stats(path_str: str, ttl: float = 20.0) -> dict[str, Any]:
+def _scan_dir_now(path_str: str) -> dict[str, Any]:
     now = time.time()
-    cached = _STAT_CACHE.get(path_str)
-    if cached and (now - cached[0]) < ttl:
-        return cached[1]
     if not path_str or not os.path.isdir(path_str):
         res = {"exists": False, "bytes": 0, "human": "0 B", "files": 0}
         _STAT_CACHE[path_str] = (now, res)
@@ -53,6 +51,28 @@ def dir_stats(path_str: str, ttl: float = 20.0) -> dict[str, Any]:
     res = {"exists": True, "bytes": total_bytes, "human": fmt_bytes(total_bytes), "files": files}
     _STAT_CACHE[path_str] = (now, res)
     return res
+
+
+def dir_stats(path_str: str, ttl: float = 120.0, *, allow_stale: bool = False) -> dict[str, Any]:
+    now = time.time()
+    cached = _STAT_CACHE.get(path_str)
+    if cached and (now - cached[0]) < ttl:
+        return cached[1]
+    if allow_stale:
+        if path_str and path_str not in _REFRESHING_PATHS and not os.environ.get("SELFHOST_NAS_SKIP_BG_DEPLOY"):
+            _REFRESHING_PATHS.add(path_str)
+
+            def _bg() -> None:
+                try:
+                    _scan_dir_now(path_str)
+                finally:
+                    _REFRESHING_PATHS.discard(path_str)
+
+            threading.Thread(target=_bg, daemon=True).start()
+        if cached:
+            return cached[1]
+        return {"exists": bool(path_str and os.path.isdir(path_str)), "bytes": 0, "human": "—", "files": 0, "pending": True}
+    return _scan_dir_now(path_str)
 
 
 def list_files_meta(directory: str, pattern: str, limit: int = 20) -> list[dict[str, Any]]:
@@ -122,19 +142,21 @@ def get_timer_status(cfg: HubConfig) -> dict[str, Any]:
     }
 
 
-def get_backup_summary(cfg: HubConfig) -> dict[str, Any]:
+def get_backup_summary(cfg: HubConfig, *, include_dir_walk: bool = True) -> dict[str, Any]:
     mb = cfg.modules.mirror_backup
     if not mb.enabled:
         return {"enabled": False}
 
     live = Path(cfg.storage.live_path)
     bk_root = Path(mb.backup_root)
+    stale = not include_dir_walk
     pairs: list[dict[str, Any]] = []
 
     if cfg.modules.immich.enabled:
         src = str(live / cfg.modules.immich.upload_subpath)
         dst = str(bk_root / "Immich_Mirror_Backup")
-        s_st, d_st = dir_stats(src), dir_stats(dst)
+        s_st = dir_stats(src, allow_stale=stale)
+        d_st = dir_stats(dst, allow_stale=stale)
         pairs.append({
             "key": "immich",
             "src_path": src,
@@ -148,13 +170,15 @@ def get_backup_summary(cfg: HubConfig) -> dict[str, Any]:
         ("clouddata", str(live / "CloudData"), str(bk_root / "CloudData_Mirror" / "CloudData")),
         ("appdata", str(live / "appdata"), str(bk_root / "CloudData_Mirror" / "appdata")),
     ):
-        s_st, d_st = dir_stats(src_p), dir_stats(dst_p)
+        s_st = dir_stats(src_p, allow_stale=stale)
+        d_st = dir_stats(dst_p, allow_stale=stale)
         synced = (s_st["files"] == d_st["files"] and s_st["bytes"] == d_st["bytes"]) if key == "clouddata" else (s_st["files"] <= d_st["files"])
         pairs.append({"key": key, "src_path": src_p, "dst_path": dst_p, "src": s_st, "dst": d_st, "synced": synced})
 
     if mb.include_pc_data and cfg.storage.pc_data_path:
         dst_pc = str(bk_root / "PC_Data_Mirror")
-        s_st, d_st = dir_stats(cfg.storage.pc_data_path), dir_stats(dst_pc)
+        s_st = dir_stats(cfg.storage.pc_data_path, allow_stale=stale)
+        d_st = dir_stats(dst_pc, allow_stale=stale)
         pairs.append({
             "key": "pc_data",
             "src_path": cfg.storage.pc_data_path,
@@ -165,7 +189,7 @@ def get_backup_summary(cfg: HubConfig) -> dict[str, Any]:
         })
 
     custom_dirs = [
-        {"name": w.name, "path": w.path, "backup_to_mirror": w.backup_to_mirror, **dir_stats(w.path)}
+        {"name": w.name, "path": w.path, "backup_to_mirror": w.backup_to_mirror, **dir_stats(w.path, allow_stale=stale)}
         for w in cfg.storage.custom_watch_dirs
     ]
     with _VERIFY_LOCK:
@@ -177,11 +201,11 @@ def get_backup_summary(cfg: HubConfig) -> dict[str, Any]:
         "timer": get_timer_status(cfg),
         "pairs": pairs,
         "custom_watch_dirs": custom_dirs,
-        "db_dumps": list_files_meta(str(bk_root / "Immich_DB"), "immich-postgres-*.sql.gz"),
-        "sys_tarballs": list_files_meta(str(bk_root / "System_Configs"), "system-configs-*.tar.gz"),
-        "deleted_archive": list_deleted_archive(str(bk_root / "_Deleted_Archive")),
-        "deleted_total": dir_stats(str(bk_root / "_Deleted_Archive")),
-        "logs": read_log_tail(mb.log_file, 80),
+        "db_dumps": list_files_meta(str(bk_root / "Immich_DB"), "immich-postgres-*.sql.gz") if include_dir_walk else [],
+        "sys_tarballs": list_files_meta(str(bk_root / "System_Configs"), "system-configs-*.tar.gz") if include_dir_walk else [],
+        "deleted_archive": list_deleted_archive(str(bk_root / "_Deleted_Archive")) if include_dir_walk else [],
+        "deleted_total": dir_stats(str(bk_root / "_Deleted_Archive"), allow_stale=stale),
+        "logs": read_log_tail(mb.log_file, 20 if stale else 80),
         "verify": verify_copy,
     }
 

@@ -1,11 +1,13 @@
-"""Authentication and initial admin creation routes."""
+"""Authentication, multi-admin accounts, and login security audit routes."""
 
 from __future__ import annotations
+
+import datetime
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from pydantic import BaseModel, Field
 
-from ..config import load_config, save_config
+from ..config import AdminUser, HubConfig, find_admin, get_all_admins, load_config, save_config, sync_primary_auth
 from ..deps import require_auth, require_csrf
 from ..security import (
     SESSION_COOKIE,
@@ -15,11 +17,17 @@ from ..security import (
     verify_password,
     verify_session_token,
 )
+from ..services.notification_center import add_notification
 
 router = APIRouter(prefix="/api/auth", tags=["auth"])
 
 
 class SetupAccountRequest(BaseModel):
+    username: str = Field(min_length=2, max_length=32, pattern=r"^[a-zA-Z0-9_-]+$")
+    password: str = Field(min_length=6, max_length=128)
+
+
+class CreateAdminRequest(BaseModel):
     username: str = Field(min_length=2, max_length=32, pattern=r"^[a-zA-Z0-9_-]+$")
     password: str = Field(min_length=6, max_length=128)
 
@@ -32,6 +40,32 @@ class LoginRequest(BaseModel):
 class ChangePasswordRequest(BaseModel):
     current_password: str = Field(min_length=1, max_length=128)
     new_password: str = Field(min_length=6, max_length=128)
+
+
+class ResetAdminPasswordRequest(BaseModel):
+    new_password: str = Field(min_length=6, max_length=128)
+
+
+def _client_ip(request: Request) -> str:
+    fwd = (request.headers.get("x-forwarded-for") or "").split(",")[0].strip()
+    real_ip = (request.headers.get("x-real-ip") or "").strip()
+    if fwd:
+        return fwd
+    if real_ip:
+        return real_ip
+    return request.client.host if request.client else ""
+
+
+def _ensure_admins_list(cfg: HubConfig) -> None:
+    if not cfg.auth.admins and cfg.auth.password_hash:
+        cfg.auth.admins = [
+            AdminUser(
+                username=cfg.auth.username,
+                password_hash=cfg.auth.password_hash,
+                role="owner",
+                created_at=datetime.datetime.now().strftime("%Y-%m-%d %H:%M"),
+            )
+        ]
 
 
 def _set_session_cookie(response: Response, username: str) -> None:
@@ -49,14 +83,18 @@ def _set_session_cookie(response: Response, username: str) -> None:
 @router.get("/state")
 def get_auth_state(request: Request) -> dict:
     cfg = load_config()
-    initialized = bool(cfg.auth.password_hash)
+    admins = get_all_admins(cfg)
+    initialized = bool(admins)
     token = request.cookies.get(SESSION_COOKIE, "")
     user = verify_session_token(token) if initialized else None
-    authenticated = bool(user and user == cfg.auth.username)
+    matched = find_admin(cfg, user or "") if user else None
+    authenticated = matched is not None
     return {
         "initialized": initialized,
         "authenticated": authenticated,
-        "username": cfg.auth.username if authenticated else "",
+        "username": matched.username if matched else "",
+        "role": matched.role if matched else "",
+        "admins_count": len(admins),
         "wizard_completed": cfg.app.wizard_completed,
         "app_name": cfg.app.name,
         "default_language": cfg.app.language,
@@ -65,29 +103,74 @@ def get_auth_state(request: Request) -> dict:
 
 
 @router.post("/setup", dependencies=[Depends(require_csrf)])
-def setup_admin(body: SetupAccountRequest, response: Response) -> dict:
+def setup_admin(body: SetupAccountRequest, request: Request, response: Response) -> dict:
     cfg = load_config()
-    if cfg.auth.password_hash:
+    if get_all_admins(cfg):
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
             detail="Admin account is already initialized",
         )
-    cfg.auth.username = body.username.strip()
-    cfg.auth.password_hash = hash_password(body.password)
+    uname = body.username.strip()
+    now_str = datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    owner = AdminUser(
+        username=uname,
+        password_hash=hash_password(body.password),
+        role="owner",
+        created_at=now_str,
+        last_login=now_str,
+        last_ip=_client_ip(request),
+    )
+    cfg.auth.admins = [owner]
+    sync_primary_auth(cfg)
     save_config(cfg)
-    _set_session_cookie(response, cfg.auth.username)
-    return {"ok": True, "username": cfg.auth.username, "wizard_completed": cfg.app.wizard_completed}
+    _set_session_cookie(response, uname)
+    return {"ok": True, "username": uname, "wizard_completed": cfg.app.wizard_completed}
 
 
 @router.post("/login", dependencies=[Depends(require_csrf)])
-def login(body: LoginRequest, response: Response) -> dict:
+def login(body: LoginRequest, request: Request, response: Response) -> dict:
     cfg = load_config()
-    if not cfg.auth.password_hash:
+    if not get_all_admins(cfg):
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Setup required")
-    if body.username.strip() != cfg.auth.username or not verify_password(body.password, cfg.auth.password_hash):
+    _ensure_admins_list(cfg)
+    uname = body.username.strip()
+    ip = _client_ip(request)
+    admin = next((a for a in cfg.auth.admins if a.username == uname), None)
+
+    if not admin or not verify_password(body.password, admin.password_hash):
+        add_notification(
+            cfg,
+            category="security",
+            severity="warn",
+            code="auth_login_failed",
+            title_en=f"Failed login attempt for '{uname or '?'}'",
+            title_fa=f"تلاش ناموفق برای ورود با نام کاربری «{uname or '?'}»",
+            detail_en=f"Source IP: {ip or 'unknown'}",
+            detail_fa=f"آدرس IP مبدا: {ip or 'نامشخص'}",
+            source="auth",
+            dispatch_external=True,
+        )
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid credentials")
-    _set_session_cookie(response, cfg.auth.username)
-    return {"ok": True, "username": cfg.auth.username, "wizard_completed": cfg.app.wizard_completed}
+
+    admin.last_login = datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    admin.last_ip = ip
+    sync_primary_auth(cfg)
+    save_config(cfg)
+    _set_session_cookie(response, admin.username)
+
+    add_notification(
+        cfg,
+        category="security",
+        severity="info",
+        code="auth_login_ok",
+        title_en=f"Admin login: {admin.username}",
+        title_fa=f"ورود ادمین به داشبورد: {admin.username}",
+        detail_en=f"IP: {ip or 'LAN'}",
+        detail_fa=f"از آدرس: {ip or 'شبکه داخلی'}",
+        source="auth",
+        dispatch_external=False,
+    )
+    return {"ok": True, "username": admin.username, "wizard_completed": cfg.app.wizard_completed}
 
 
 @router.post("/logout", dependencies=[Depends(require_csrf)])
@@ -96,11 +179,126 @@ def logout(response: Response) -> dict:
     return {"ok": True}
 
 
-@router.post("/password", dependencies=[Depends(require_csrf), Depends(require_auth)])
-def change_password(body: ChangePasswordRequest) -> dict:
+@router.post("/password", dependencies=[Depends(require_csrf)])
+def change_password(body: ChangePasswordRequest, current_user: str = Depends(require_auth)) -> dict:
     cfg = load_config()
-    if not verify_password(body.current_password, cfg.auth.password_hash):
+    _ensure_admins_list(cfg)
+    admin = next((a for a in cfg.auth.admins if a.username == current_user), None)
+    if not admin or not verify_password(body.current_password, admin.password_hash):
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Current password is incorrect")
-    cfg.auth.password_hash = hash_password(body.new_password)
+    admin.password_hash = hash_password(body.new_password)
+    sync_primary_auth(cfg)
     save_config(cfg)
+    return {"ok": True}
+
+
+@router.get("/admins")
+def list_admins(current_user: str = Depends(require_auth)) -> dict:
+    cfg = load_config()
+    admins = get_all_admins(cfg)
+    return {
+        "current_user": current_user,
+        "admins": [
+            {
+                "username": a.username,
+                "role": a.role,
+                "created_at": a.created_at,
+                "last_login": a.last_login,
+                "last_ip": a.last_ip,
+                "is_current": a.username == current_user,
+            }
+            for a in admins
+        ],
+    }
+
+
+@router.post("/admins", dependencies=[Depends(require_csrf)])
+def create_admin(body: CreateAdminRequest, current_user: str = Depends(require_auth)) -> dict:
+    cfg = load_config()
+    _ensure_admins_list(cfg)
+    uname = body.username.strip()
+    if any(a.username == uname for a in cfg.auth.admins):
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Admin username already exists")
+    now_str = datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    cfg.auth.admins.append(
+        AdminUser(
+            username=uname,
+            password_hash=hash_password(body.password),
+            role="admin",
+            created_at=now_str,
+        )
+    )
+    save_config(cfg)
+    add_notification(
+        cfg,
+        category="security",
+        severity="info",
+        code="admin_added",
+        title_en=f"New Hub admin created: {uname}",
+        title_fa=f"ادمین جدید در داشبورد ایجاد شد: {uname}",
+        detail_en=f"Added by {current_user}",
+        detail_fa=f"ایجاد شده توسط {current_user}",
+        source="auth",
+        dispatch_external=True,
+    )
+    return {"ok": True, "username": uname}
+
+
+@router.put("/admins/{username}/password", dependencies=[Depends(require_csrf)])
+def update_admin_password(
+    username: str,
+    body: ResetAdminPasswordRequest,
+    current_user: str = Depends(require_auth),
+) -> dict:
+    cfg = load_config()
+    _ensure_admins_list(cfg)
+    target = next((a for a in cfg.auth.admins if a.username == username), None)
+    if not target:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Admin not found")
+    target.password_hash = hash_password(body.new_password)
+    sync_primary_auth(cfg)
+    save_config(cfg)
+    add_notification(
+        cfg,
+        category="security",
+        severity="info",
+        code="admin_pw_reset",
+        title_en=f"Password updated for admin '{username}'",
+        title_fa=f"رمز عبور ادمین «{username}» تغییر یافت",
+        detail_en=f"Updated by {current_user}",
+        detail_fa=f"توسط {current_user}",
+        source="auth",
+        dispatch_external=False,
+    )
+    return {"ok": True}
+
+
+@router.delete("/admins/{username}", dependencies=[Depends(require_csrf)])
+def remove_admin(username: str, current_user: str = Depends(require_auth)) -> dict:
+    cfg = load_config()
+    _ensure_admins_list(cfg)
+    if username == current_user:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Cannot delete your own active session account")
+    target = next((a for a in cfg.auth.admins if a.username == username), None)
+    if not target:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Admin not found")
+    if target.role == "owner":
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Cannot delete primary owner admin")
+    if len(cfg.auth.admins) <= 1:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="At least one admin must remain")
+    cfg.auth.admins = [a for a in cfg.auth.admins if a.username != username]
+    sync_primary_auth(cfg)
+    save_config(cfg)
+    add_notification(
+        cfg,
+        category="security",
+        severity="warn",
+        code="admin_removed",
+        title_en=f"Hub admin removed: {username}",
+        title_fa=f"دسترسی ادمین حذف شد: {username}",
+        detail_en=f"Removed by {current_user}",
+        detail_fa=f"توسط {current_user}",
+        source="auth",
+        dispatch_external=True,
+    )
     return {"ok": True}

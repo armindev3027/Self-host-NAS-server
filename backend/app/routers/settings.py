@@ -10,6 +10,7 @@ from pydantic import BaseModel, Field
 
 from ..config import CustomApp, CustomWatchDir, NotificationsConfig, SambaShareDef, load_config, save_config
 from ..deps import require_auth, require_csrf
+from ..services.notification_center import add_notification
 from ..services.notifications import send_alert_notification
 from ..services.stack_generator import ensure_mount_guards, write_and_reload_caddy
 from ..services.stack_orchestrator import trigger_reconcile_stacks
@@ -93,10 +94,25 @@ def update_settings(body: SettingsUpdateRequest) -> dict:
 @router.post("/test-notification", dependencies=[Depends(require_csrf)])
 def test_notification() -> dict:
     cfg = load_config()
-    ok, msg = send_alert_notification(
+    fa = cfg.app.language == "fa"
+    title = "تست اعلان سرور" if fa else "Test Notification"
+    msg_body = (
+        "اتصال مرکز اعلان‌ها و ربات تلگرام به درستی برقرار است."
+        if fa
+        else "Alerts and bot delivery are working cleanly from Self-Host NAS Hub."
+    )
+    ok, msg = send_alert_notification(cfg, title, msg_body)
+    add_notification(
         cfg,
-        "Test Notification",
-        "Alerts are working cleanly from Self-Host NAS Hub.",
+        category="services",
+        severity="info" if ok else "warn",
+        code="notif_test",
+        title_en="Test Notification",
+        title_fa="ارسال اعلان آزمایشی",
+        detail_en=msg,
+        detail_fa=msg,
+        source="settings",
+        dispatch_external=False,
     )
     if not ok:
         raise HTTPException(status_code=400, detail=msg)

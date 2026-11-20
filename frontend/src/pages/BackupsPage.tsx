@@ -4,6 +4,7 @@ import { apiFetch } from "../api/client";
 import type { ArchiveFileItem, BackupSummary } from "../api/types";
 import { ConfirmModal } from "../components/ConfirmModal";
 import { DialogModal } from "../components/DialogModal";
+import { PageSkeleton } from "../components/Skeleton";
 import { SquircleIcon } from "../components/SquircleIcon";
 import { StatusBadge } from "../components/StatusBadge";
 import { useI18n } from "../i18n";
@@ -102,7 +103,7 @@ export function BackupsPage({ onNotify }: { onNotify: (msg: string) => void }) {
     }
   };
 
-  if (!data) return <div className="card">{t.common.loading}</div>;
+  if (!data) return <PageSkeleton cards={2} rows={4} />;
   if (!data.enabled) return <div className="card">{t.common.disabled}</div>;
 
   const vRes = data.verify?.result as Record<string, unknown> | null | undefined;
@@ -206,6 +207,7 @@ export function BackupsPage({ onNotify }: { onNotify: (msg: string) => void }) {
           <button
             type="button"
             className="btn btn-primary btn-sm"
+            style={{ alignSelf: "flex-start" }}
             onClick={() =>
               postAction("/api/backups/schedule", {
                 enabled: true,
@@ -232,16 +234,19 @@ export function BackupsPage({ onNotify }: { onNotify: (msg: string) => void }) {
             {t.backups.dbDumps}: {data.db_dumps?.length ?? 0} · {t.backups.sysArchives}: {data.sys_tarballs?.length ?? 0}
           </div>
           {Boolean(data.deleted_archive?.length) && (
-            <div style={{ display: "flex", gap: "0.35rem", flexWrap: "wrap", marginBlockStart: "0.25rem" }}>
+            <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(185px, 1fr))", gap: "0.45rem", marginBlockStart: "0.25rem" }}>
               {data.deleted_archive!.slice(0, 6).map((day) => (
                 <button
                   key={`${day.category}-${day.date}`}
                   type="button"
                   className="btn btn-sm"
+                  style={{ justifyContent: "space-between", paddingInline: "0.65rem" }}
                   onClick={() => openDayArchive(day.category, day.date)}
                 >
-                  <ArchiveRestore size={13} aria-hidden="true" />
-                  <span className="ltr">{day.category} · {day.date} ({day.files})</span>
+                  <ArchiveRestore size={13} aria-hidden="true" style={{ flexShrink: 0 }} />
+                  <span className="ltr" style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                    {day.category} · {day.date} ({day.files})
+                  </span>
                 </button>
               ))}
             </div>
@@ -252,25 +257,25 @@ export function BackupsPage({ onNotify }: { onNotify: (msg: string) => void }) {
       {(Boolean(data.db_dumps?.length) || Boolean(data.sys_tarballs?.length)) && (
         <section className="card">
           <h2 className="card-title">{t.backups.downloadsTitle}</h2>
-          <div className="card-grid" style={{ gridTemplateColumns: "repeat(auto-fit, minmax(260px, 1fr))" }}>
+          <div className="card-grid" style={{ gridTemplateColumns: "repeat(auto-fit, minmax(330px, 1fr))" }}>
             {data.db_dumps?.slice(0, 4).map((f) => (
-              <div key={f.name} className="vol-item">
-                <div style={{ minWidth: 0 }}>
-                  <div className="mono ltr" style={{ fontSize: "0.78rem", overflow: "hidden", textOverflow: "ellipsis" }}>{f.name}</div>
+              <div key={f.name} className="vol-item" style={{ flexWrap: "nowrap" }}>
+                <div style={{ minWidth: 0, flex: 1 }}>
+                  <div className="mono ltr" style={{ fontSize: "0.78rem", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{f.name}</div>
                   <div className="stat-meta ltr">{f.size_h} · {f.mtime}</div>
                 </div>
-                <a className="btn btn-sm" href={`/api/backups/download/db/${encodeURIComponent(f.name)}`} download={f.name}>
+                <a className="btn btn-sm" style={{ flexShrink: 0 }} href={`/api/backups/download/db/${encodeURIComponent(f.name)}`} download={f.name}>
                   <Download size={13} aria-hidden="true" /> {t.backups.downloadBtn}
                 </a>
               </div>
             ))}
             {data.sys_tarballs?.slice(0, 4).map((f) => (
-              <div key={f.name} className="vol-item">
-                <div style={{ minWidth: 0 }}>
-                  <div className="mono ltr" style={{ fontSize: "0.78rem", overflow: "hidden", textOverflow: "ellipsis" }}>{f.name}</div>
+              <div key={f.name} className="vol-item" style={{ flexWrap: "nowrap" }}>
+                <div style={{ minWidth: 0, flex: 1 }}>
+                  <div className="mono ltr" style={{ fontSize: "0.78rem", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{f.name}</div>
                   <div className="stat-meta ltr">{f.size_h} · {f.mtime}</div>
                 </div>
-                <a className="btn btn-sm" href={`/api/backups/download/sys/${encodeURIComponent(f.name)}`} download={f.name}>
+                <a className="btn btn-sm" style={{ flexShrink: 0 }} href={`/api/backups/download/sys/${encodeURIComponent(f.name)}`} download={f.name}>
                   <Download size={13} aria-hidden="true" /> {t.backups.downloadBtn}
                 </a>
               </div>
@@ -290,7 +295,9 @@ export function BackupsPage({ onNotify }: { onNotify: (msg: string) => void }) {
                   {w.backup_to_mirror && <StatusBadge kind="ok" label={t.shares.mirroredBadge} />}
                 </div>
                 <span className="num stat-meta"><span className="ltr">{w.human} ({w.files})</span></span>
-                <div><span className="mono stat-meta ltr">{w.path}</span></div>
+                <div style={{ minWidth: 0, maxInlineSize: "100%" }}>
+                  <span className="mono stat-meta ltr" style={{ display: "block", overflowWrap: "anywhere", whiteSpace: "normal" }}>{w.path}</span>
+                </div>
               </div>
             ))}
           </div>

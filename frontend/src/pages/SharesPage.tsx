@@ -5,6 +5,7 @@ import type { ImmichUserItem, SambaShareItem, SambaUserItem, ShareLocationOption
 import { ConfirmModal } from "../components/ConfirmModal";
 import { SambaUserModal, type SambaUserModalMode } from "../components/SambaUserModal";
 import { ShareModal } from "../components/ShareModal";
+import { PageSkeleton } from "../components/Skeleton";
 import { SquircleIcon } from "../components/SquircleIcon";
 import { StatusBadge } from "../components/StatusBadge";
 import { useI18n } from "../i18n";
@@ -85,7 +86,7 @@ export function SharesPage({ onNotify }: { onNotify?: (msg: string) => void }) {
     }
   };
 
-  if (!data) return <div className="card">{t.common.loading}</div>;
+  if (!data) return <PageSkeleton cards={4} rows={2} />;
 
   const users = data.users ?? [];
   const immichUsers = data.immich_users ?? [];
@@ -280,7 +281,7 @@ export function SharesPage({ onNotify }: { onNotify?: (msg: string) => void }) {
                     </div>
                   </div>
                   {s.description && <span className="stat-meta">{s.description}</span>}
-                  <div className="stat-meta mono ltr" style={{ fontSize: "0.75rem" }}>{s.path}</div>
+                  <div className="stat-meta mono ltr" style={{ fontSize: "0.75rem", overflowWrap: "anywhere", whiteSpace: "normal" }}>{s.path}</div>
 
                   <div style={{ display: "flex", gap: "0.35rem", flexWrap: "wrap", alignItems: "center" }}>
                     <span className={`badge ${s.web_visible ? "badge-info" : "badge-neutral"}`}>
@@ -323,6 +324,17 @@ export function SharesPage({ onNotify }: { onNotify?: (msg: string) => void }) {
                     >
                       {t.shares.editShareBtn}
                     </button>
+                    {s.web_visible && data.web_files_url && (
+                      <a
+                        href={data.web_files_url}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="btn btn-sm"
+                      >
+                        <ExternalLink size={13} aria-hidden="true" />
+                        <span>{lang === "fa" ? "باز کردن در وب" : "Web Files"}</span>
+                      </a>
+                    )}
                     {s.in_smb_conf && (
                       <button type="button" className="btn btn-danger btn-sm" onClick={() => setPendingDelete({ kind: "share", name: s.name })}>
                         <Trash2 size={13} aria-hidden="true" /> {t.shares.deleteShareBtn}

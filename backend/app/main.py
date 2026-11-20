@@ -3,18 +3,31 @@
 from __future__ import annotations
 
 import os
+from contextlib import asynccontextmanager
 from pathlib import Path
 
 from fastapi import FastAPI, HTTPException
 from fastapi.responses import FileResponse
 
-from .routers import auth, backups, services, settings, shares, storage, system, wizard
+from .routers import auth, backups, notifications, services, settings, shares, storage, system, wizard
+from .services.telegram_bot import start_background_guardian, stop_background_guardian
+
+
+@asynccontextmanager
+async def _lifespan(_app: FastAPI):
+    start_background_guardian()
+    try:
+        yield
+    finally:
+        stop_background_guardian()
+
 
 app = FastAPI(
     title="Self-Host NAS Control Plane",
     version="1.0.0",
     docs_url="/api/docs",
     openapi_url="/api/openapi.json",
+    lifespan=_lifespan,
 )
 
 app.include_router(auth.router)
@@ -25,6 +38,7 @@ app.include_router(services.router)
 app.include_router(backups.router)
 app.include_router(shares.router)
 app.include_router(settings.router)
+app.include_router(notifications.router)
 
 
 @app.get("/api/health")

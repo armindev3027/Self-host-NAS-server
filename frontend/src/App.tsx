@@ -6,15 +6,17 @@ import { Shell } from "./components/Shell";
 import { I18nProvider, useI18n } from "./i18n";
 import { BackupsPage } from "./pages/BackupsPage";
 import { LoginPage } from "./pages/LoginPage";
+import { NotificationsPage } from "./pages/NotificationsPage";
 import { OverviewPage } from "./pages/OverviewPage";
 import { ServicesPage } from "./pages/ServicesPage";
 import { SettingsPage } from "./pages/SettingsPage";
 import { SharesPage } from "./pages/SharesPage";
 import { StoragePage } from "./pages/StoragePage";
 import { WizardPage } from "./pages/WizardPage";
+import { PageSkeleton } from "./components/Skeleton";
 import { applyDefaultServerTheme } from "./utils/theme";
 
-const VALID_PAGES: PageKey[] = ["overview", "storage", "services", "backups", "shares", "settings"];
+const VALID_PAGES: PageKey[] = ["overview", "storage", "services", "backups", "shares", "notifications", "settings"];
 
 function readPageFromHash(): PageKey {
   const h = window.location.hash.replace(/^#/, "") as PageKey;
@@ -28,6 +30,7 @@ function HubRoot() {
   const [page, setPageState] = useState<PageKey>(readPageFromHash);
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [toast, setToast] = useState("");
+  const [unreadNotifs, setUnreadNotifs] = useState(0);
 
   const navigate = (next: PageKey) => {
     setPageState(next);
@@ -60,6 +63,7 @@ function HubRoot() {
     try {
       const ov = await apiFetch<OverviewResponse>("/api/system/overview");
       setOverview(ov);
+      setUnreadNotifs(ov.unread_notifications ?? 0);
     } catch (e) {
       if (e instanceof ApiError && e.status === 401) {
         refreshAuth();
@@ -99,7 +103,16 @@ function HubRoot() {
   }, []);
 
   if (!auth) {
-    return <div className="auth-stage">{t.common.loading}</div>;
+    return (
+      <div className="auth-stage">
+        <div className="auth-card" style={{ gap: "0.85rem" }}>
+          <div className="skeleton skeleton-title" style={{ inlineSize: "55%" }} />
+          <div className="skeleton skeleton-text" style={{ inlineSize: "80%" }} />
+          <div className="skeleton skeleton-row" />
+          <div className="skeleton skeleton-row" />
+        </div>
+      </div>
+    );
   }
 
   if (!auth.initialized || !auth.authenticated) {
@@ -133,6 +146,7 @@ function HubRoot() {
     { id: "p-sv", label: t.nav.services, page: "services" },
     { id: "p-bk", label: t.nav.backups, page: "backups" },
     { id: "p-sh", label: t.nav.shares, page: "shares" },
+    { id: "p-nf", label: t.nav.notifications, page: "notifications" },
     { id: "p-cf", label: t.nav.settings, page: "settings" },
     ...(overview?.apps.map((a) => ({ id: a.id, label: `${t.common.open}: ${a.name}`, href: a.url })) ?? []),
   ];
@@ -146,6 +160,7 @@ function HubRoot() {
   return (
     <Shell
       appName={auth.app_name}
+      username={auth.username}
       page={page}
       onNavigate={navigate}
       onOpenPalette={() => setPaletteOpen(true)}
@@ -153,12 +168,14 @@ function HubRoot() {
       showBackups={Boolean(overview?.backup?.enabled ?? true)}
       showShares={true}
       alerts={overview?.alerts ?? []}
+      unreadNotifs={unreadNotifs}
     >
-      {page === "overview" && (overview ? <OverviewPage data={overview} onRefresh={loadOverview} onNavigate={navigate} /> : <div className="card">{t.common.loading}</div>)}
+      {page === "overview" && (overview ? <OverviewPage data={overview} onRefresh={loadOverview} onNavigate={navigate} /> : <PageSkeleton cards={4} rows={3} />)}
       {page === "storage" && <StoragePage onNotify={notify} />}
       {page === "services" && <ServicesPage onNotify={notify} />}
       {page === "backups" && <BackupsPage onNotify={notify} />}
       {page === "shares" && <SharesPage onNotify={notify} />}
+      {page === "notifications" && <NotificationsPage onUnreadChange={setUnreadNotifs} onNotify={notify} />}
       {page === "settings" && (
         <SettingsPage
           hubUsername={auth.username}

@@ -1,15 +1,50 @@
 export type Lang = "en" | "fa";
 export type ThemeMode = "system" | "dark" | "light";
-export type PageKey = "overview" | "storage" | "services" | "backups" | "shares" | "settings";
+export type PageKey = "overview" | "storage" | "services" | "backups" | "shares" | "notifications" | "settings";
 
 export interface AuthState {
   initialized: boolean;
   authenticated: boolean;
   username: string;
+  role?: "owner" | "admin" | "";
+  admins_count?: number;
   wizard_completed: boolean;
   app_name: string;
   default_language: Lang;
   default_theme: ThemeMode;
+}
+
+export interface HubAdminItem {
+  username: string;
+  role: "owner" | "admin";
+  created_at: string;
+  last_login: string;
+  last_ip: string;
+  is_current: boolean;
+}
+
+export type NotifCategory = "backups" | "storage" | "services" | "security";
+export type NotifSeverity = "error" | "warn" | "info" | "resolved";
+
+export interface NotificationItem {
+  id: string;
+  ts: string;
+  category: NotifCategory;
+  severity: NotifSeverity;
+  code: string;
+  title_en: string;
+  title_fa: string;
+  detail_en: string;
+  detail_fa: string;
+  source: string;
+  read: boolean;
+}
+
+export interface NotificationFeedResponse {
+  items: NotificationItem[];
+  total: number;
+  unread_count: number;
+  unread_by_category: Record<NotifCategory, number>;
 }
 
 export interface MountUsage {
@@ -127,6 +162,7 @@ export interface OverviewResponse {
   backup: BackupSummary;
   apps: AppShortcut[];
   alerts?: SystemAlert[];
+  unread_notifications?: number;
   hardware?: HardwareProfile;
 }
 

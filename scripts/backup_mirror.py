@@ -9,6 +9,7 @@ import gzip
 import json
 import os
 import re
+import secrets
 import shutil
 import subprocess
 import sys
@@ -20,6 +21,7 @@ from typing import Any
 import yaml
 
 CONFIG_PATH = os.environ.get("SELFHOST_NAS_CONFIG", "/etc/selfhost-nas/config.yaml")
+NOTIF_FILE = Path(os.environ.get("SELFHOST_NAS_NOTIF_FILE", "/etc/selfhost-nas/notifications.jsonl"))
 LOCK_FILE = "/run/nas-mirror.lock"
 
 
@@ -144,35 +146,84 @@ def prune_deleted_archive(del_root: Path, days: int) -> None:
     subprocess.run(["find", str(del_root), "-mindepth", "2", "-type", "d", "-empty", "-delete"], check=False)
 
 
-def send_failure_alert(cfg: dict[str, Any], message: str) -> None:
+def _append_notif_event(severity: str, title_en: str, title_fa: str, detail: str) -> None:
+    try:
+        NOTIF_FILE.parent.mkdir(parents=True, exist_ok=True)
+        item = {
+            "id": f"n_{int(datetime.datetime.now().timestamp() * 1000)}_{secrets.token_hex(3)}",
+            "ts": datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+            "category": "backups",
+            "severity": severity,
+            "code": f"backup_run_{severity}",
+            "title_en": title_en,
+            "title_fa": title_fa,
+            "detail_en": detail,
+            "detail_fa": detail,
+            "source": "backup_mirror",
+            "read": False,
+        }
+        with NOTIF_FILE.open("a", encoding="utf-8") as fh:
+            fh.write(json.dumps(item, ensure_ascii=False) + "\n")
+    except Exception:
+        pass
+
+
+def _dispatch_external(cfg: dict[str, Any], title: str, message: str) -> None:
     notif = cfg.get("notifications") or {}
-    if not notif.get("notify_on_backup_fail", True):
-        return
     app_name = (cfg.get("app") or {}).get("name", "Self-Host NAS")
-    text = f"🖥 {app_name}\n🚨 Backup Failed\n{message}"
+    text = f"🖥 {app_name}\n🔔 {title}\n{message}"
 
     token = str(notif.get("telegram_bot_token") or "").strip()
     chat_id = str(notif.get("telegram_chat_id") or "").strip()
+    proxy_url = str(notif.get("telegram_proxy_url") or "").strip()
     if token and chat_id:
         try:
-            body = json.dumps({"chat_id": chat_id, "text": text}).encode("utf-8")
+            body = json.dumps({"chat_id": chat_id, "text": text, "disable_web_page_preview": True}).encode("utf-8")
             req = urllib.request.Request(
                 f"https://api.telegram.org/bot{token}/sendMessage",
                 data=body,
                 headers={"Content-Type": "application/json"},
             )
-            urllib.request.urlopen(req, timeout=8)
+            if proxy_url and not proxy_url.lower().startswith("socks"):
+                opener = urllib.request.build_opener(urllib.request.ProxyHandler({"https": proxy_url, "http": proxy_url}))
+                opener.open(req, timeout=10)
+            else:
+                urllib.request.urlopen(req, timeout=10)
         except Exception:
             pass
 
     hook = str(notif.get("webhook_url") or "").strip()
     if hook:
         try:
-            body = json.dumps({"app": app_name, "title": "Backup Failed", "message": message}).encode("utf-8")
+            body = json.dumps({"app": app_name, "title": title, "message": message}).encode("utf-8")
             req = urllib.request.Request(hook, data=body, headers={"Content-Type": "application/json"})
             urllib.request.urlopen(req, timeout=8)
         except Exception:
             pass
+
+
+def send_failure_alert(cfg: dict[str, Any], message: str) -> None:
+    _append_notif_event(
+        "error",
+        "Scheduled mirror backup failed",
+        "اجرای بکاپ آینه‌ای با خطا متوقف شد",
+        message,
+    )
+    notif = cfg.get("notifications") or {}
+    if notif.get("notify_on_backup_fail", True):
+        _dispatch_external(cfg, "🚨 Backup Failed", message)
+
+
+def send_success_alert(cfg: dict[str, Any], message: str) -> None:
+    _append_notif_event(
+        "resolved",
+        "Scheduled mirror backup completed",
+        "بکاپ آینه‌ای با موفقیت کامل شد",
+        message,
+    )
+    notif = cfg.get("notifications") or {}
+    if notif.get("notify_on_backup_success", False):
+        _dispatch_external(cfg, "✅ Backup Completed", message)
 
 
 def main() -> int:
@@ -266,6 +317,7 @@ def main() -> int:
             prune_deleted_archive(del_root, int(mirror.get("retention_days", 30)))
             archive_configs(bk_root / "System_Configs", int(mirror.get("sys_configs_keep", 7)), log_file)
             log("=== Scheduled NAS Backup Run Completed Successfully ===", log_file)
+            send_success_alert(cfg, f"Immich DB + CloudData + Configs synced ({date_tag})")
             return 0
         except Exception as exc:
             err_msg = f"ERROR: {exc}"

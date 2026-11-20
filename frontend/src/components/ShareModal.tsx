@@ -152,11 +152,11 @@ export function ShareModal({
         </div>
 
         {!editing && shareLocations.length > 0 && (
-          <fieldset style={{ border: "1px solid var(--border-hairline)", borderRadius: "var(--radius-sm)", padding: "0.75rem" }}>
+          <fieldset style={{ border: "1px solid var(--border-hairline)", borderRadius: "var(--radius-sm)", padding: "0.65rem" }}>
             <legend style={{ paddingInline: "0.4rem", fontSize: "0.82rem", fontWeight: 600 }}>
               {lang === "fa" ? "کجا ذخیره شود؟ (پیشنهاد هوشمند سیستم)" : "Where should it live? (Smart Placement)"}
             </legend>
-            <div style={{ display: "flex", flexDirection: "column", gap: "0.45rem" }}>
+            <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(235px, 1fr))", gap: "0.45rem" }}>
               {shareLocations.map((loc) => {
                 const selected = locChoice === loc.key;
                 return (
@@ -166,45 +166,46 @@ export function ShareModal({
                       display: "flex",
                       justifyContent: "space-between",
                       alignItems: "flex-start",
-                      gap: "0.6rem",
-                      padding: "0.55rem 0.65rem",
+                      gap: "0.5rem",
+                      padding: "0.5rem 0.65rem",
                       borderRadius: "var(--radius-sm)",
                       border: `1px solid ${selected ? "var(--accent)" : "var(--border-hairline)"}`,
                       background: selected ? "var(--accent-soft)" : "var(--bg-subtle)",
                       cursor: "pointer",
+                      textAlign: "start",
                     }}
                   >
-                    <span style={{ display: "flex", alignItems: "flex-start", gap: "0.5rem", minWidth: 0 }}>
+                    <span style={{ display: "flex", alignItems: "flex-start", gap: "0.45rem", minWidth: 0 }}>
                       <input
                         type="radio"
                         name="sh-loc"
-                        style={{ marginBlockStart: "0.2rem" }}
+                        style={{ marginBlockStart: "0.2rem", flexShrink: 0 }}
                         checked={selected}
                         onChange={() => setLocChoice(loc.key)}
                       />
-                      <span style={{ display: "flex", flexDirection: "column", gap: "0.2rem", minWidth: 0 }}>
-                        <span style={{ display: "flex", alignItems: "center", gap: "0.4rem", flexWrap: "wrap" }}>
-                          <strong style={{ fontSize: "0.84rem" }}>{locTitle(loc.key)}</strong>
+                      <span style={{ display: "flex", flexDirection: "column", gap: "0.18rem", minWidth: 0 }}>
+                        <span style={{ display: "flex", alignItems: "center", gap: "0.35rem", flexWrap: "wrap" }}>
+                          <strong style={{ fontSize: "0.8rem" }}>{locTitle(loc.key)}</strong>
                           {loc.recommended && (
-                            <span className="badge badge-ok">{lang === "fa" ? "پیشنهاد پیش‌فرض" : "Recommended"}</span>
+                            <span className="badge badge-ok">{lang === "fa" ? "پیش‌فرض" : "Recommended"}</span>
                           )}
                         </span>
-                        <code className="mono ltr field-hint" style={{ fontSize: "0.73rem" }}>
+                        <code className="mono ltr field-hint" style={{ fontSize: "0.7rem", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
                           {loc.base_path.replace(/\/+$/, "")}/{folderSlug}
                         </code>
-                        <span style={{ display: "flex", gap: "0.35rem", flexWrap: "wrap" }}>
+                        <span style={{ display: "flex", gap: "0.3rem", flexWrap: "wrap" }}>
                           {loc.web_visible && <span className="badge badge-info">{t.shares.webVisibleBadge}</span>}
                           <span className={`badge ${loc.auto_backed_up ? "badge-ok" : "badge-neutral"}`}>
                             {loc.auto_backed_up
                               ? t.shares.mirroredBadge
                               : lang === "fa"
-                                ? "بدون آینه خودکار"
-                                : "No Auto-Mirror"}
+                                ? "بدون آینه"
+                                : "No Mirror"}
                           </span>
                         </span>
                       </span>
                     </span>
-                    <span className="stat-meta ltr" style={{ whiteSpace: "nowrap" }}>{loc.free_h} free</span>
+                    <span className="stat-meta ltr" style={{ whiteSpace: "nowrap", fontSize: "0.72rem" }}>{loc.free_h}</span>
                   </label>
                 );
               })}
@@ -213,22 +214,29 @@ export function ShareModal({
                 style={{
                   display: "flex",
                   alignItems: "center",
-                  gap: "0.5rem",
-                  padding: "0.45rem 0.65rem",
+                  gap: "0.45rem",
+                  padding: "0.5rem 0.65rem",
                   borderRadius: "var(--radius-sm)",
                   border: `1px solid ${locChoice === "custom" ? "var(--accent)" : "var(--border-hairline)"}`,
                   background: locChoice === "custom" ? "var(--accent-soft)" : "var(--bg-subtle)",
                   cursor: "pointer",
+                  textAlign: "start",
                 }}
               >
                 <input
                   type="radio"
                   name="sh-loc"
+                  style={{ flexShrink: 0 }}
                   checked={locChoice === "custom"}
                   onChange={() => setLocChoice("custom")}
                 />
-                <span style={{ fontSize: "0.82rem", fontWeight: 600 }}>
-                  {lang === "fa" ? "مسیر سفارشی / دستی (پیشرفته)" : "Custom / Manual Path (Advanced)"}
+                <span style={{ display: "flex", flexDirection: "column", gap: "0.1rem" }}>
+                  <span style={{ fontSize: "0.8rem", fontWeight: 600 }}>
+                    {lang === "fa" ? "مسیر سفارشی / دستی" : "Custom / Manual Path"}
+                  </span>
+                  <span className="field-hint" style={{ fontSize: "0.7rem" }}>
+                    {lang === "fa" ? "تعیین دستی مسیر دلخواه روی دیسک" : "Enter any custom mount path"}
+                  </span>
                 </span>
               </label>
             </div>
@@ -332,36 +340,44 @@ export function ShareModal({
             {lang === "fa" ? "دسترسی کاربران و نوع مجوز" : "User Access & Permissions"}
           </legend>
 
-          <div style={{ display: "flex", flexDirection: "column", gap: "0.55rem" }}>
-            <label style={{ display: "flex", alignItems: "center", gap: "0.5rem" }}>
-              <input type="checkbox" checked={readOnly} onChange={(e) => setReadOnly(e.target.checked)} />
-              <span>{t.shares.readOnly} ({lang === "fa" ? "کاربر فقط بتواند ببیند و دانلود کند، نه حذف/تغییر" : "prevent edits/deletes"})</span>
+          <div style={{ display: "flex", flexDirection: "column", gap: "0.6rem" }}>
+            <label style={{ display: "flex", alignItems: "flex-start", gap: "0.5rem", cursor: "pointer" }}>
+              <input type="checkbox" style={{ marginBlockStart: "0.2rem", flexShrink: 0 }} checked={readOnly} onChange={(e) => setReadOnly(e.target.checked)} />
+              <span style={{ fontSize: "0.84rem" }}>{t.shares.readOnly} ({lang === "fa" ? "کاربر فقط بتواند ببیند و دانلود کند، نه حذف/تغییر" : "prevent edits/deletes"})</span>
             </label>
-            <label style={{ display: "flex", alignItems: "center", gap: "0.5rem" }}>
-              <input type="checkbox" checked={guestOk} onChange={(e) => setGuestOk(e.target.checked)} />
-              <span>{t.shares.guestAllowed} ({lang === "fa" ? "باز برای همه دستگاه‌های شبکه بدون رمز" : "open to LAN guests"})</span>
+            <label style={{ display: "flex", alignItems: "flex-start", gap: "0.5rem", cursor: "pointer" }}>
+              <input type="checkbox" style={{ marginBlockStart: "0.2rem", flexShrink: 0 }} checked={guestOk} onChange={(e) => setGuestOk(e.target.checked)} />
+              <span style={{ fontSize: "0.84rem" }}>{t.shares.guestAllowed} ({lang === "fa" ? "باز برای همه دستگاه‌های شبکه بدون رمز" : "open to LAN guests"})</span>
             </label>
 
             {!guestOk && allUsers.length > 0 && (
-              <div style={{ display: "flex", gap: "0.75rem", flexWrap: "wrap", paddingBlockStart: "0.3rem" }}>
-                {allUsers.map((u) => (
-                  <label key={u.username} style={{ display: "inline-flex", alignItems: "center", gap: "0.35rem" }}>
-                    <input
-                      type="checkbox"
-                      checked={validUsers.includes(u.username)}
-                      onChange={() => toggleUser(u.username)}
-                    />
-                    <span className="mono">{u.username}</span>
-                    {readOnly && <StatusBadge kind="warn" label="RO" />}
-                  </label>
-                ))}
+              <div style={{ display: "flex", gap: "0.5rem", flexWrap: "wrap", paddingBlockStart: "0.35rem", borderBlockStart: "1px solid var(--border-hairline)" }}>
+                {allUsers.map((u) => {
+                  const active = validUsers.includes(u.username);
+                  return (
+                    <label key={u.username} className={`pill-check ${active ? "active" : ""}`}>
+                      <input
+                        type="checkbox"
+                        checked={active}
+                        onChange={() => toggleUser(u.username)}
+                      />
+                      <span className="mono">{u.username}</span>
+                      {active && (
+                        <StatusBadge
+                          kind={readOnly ? "warn" : "ok"}
+                          label={readOnly ? "RO" : "R/W"}
+                        />
+                      )}
+                    </label>
+                  );
+                })}
               </div>
             )}
           </div>
         </fieldset>
 
         {err && <div className="badge badge-danger">{err}</div>}
-        <div className="topbar-group">
+        <div className="dialog-foot dialog-foot-sticky">
           <button type="submit" className="btn btn-primary" disabled={busy}>{t.common.save}</button>
           <button type="button" className="btn" onClick={onClose}>{t.common.cancel}</button>
         </div>

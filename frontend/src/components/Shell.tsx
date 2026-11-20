@@ -10,6 +10,7 @@ import {
   ServerCog,
   Settings,
   ShieldCheck,
+  UserCheck,
   Users,
 } from "lucide-react";
 import { useEffect, useState, type ReactNode } from "react";
@@ -19,6 +20,7 @@ import { ThemeLangBar } from "./ThemeLangBar";
 
 export function Shell({
   appName,
+  username,
   page,
   onNavigate,
   onOpenPalette,
@@ -26,9 +28,11 @@ export function Shell({
   showBackups,
   showShares,
   alerts = [],
+  unreadNotifs = 0,
   children,
 }: {
   appName: string;
+  username?: string;
   page: PageKey;
   onNavigate: (p: PageKey) => void;
   onOpenPalette: () => void;
@@ -36,6 +40,7 @@ export function Shell({
   showBackups: boolean;
   showShares: boolean;
   alerts?: SystemAlert[];
+  unreadNotifs?: number;
   children: ReactNode;
 }) {
   const { lang, t } = useI18n();
@@ -51,12 +56,13 @@ export function Shell({
     return () => window.removeEventListener("keydown", onKey);
   }, [mobileNav]);
 
-  const navItems: { key: PageKey; label: string; icon: typeof LayoutGrid; show: boolean }[] = [
+  const navItems: { key: PageKey; label: string; icon: typeof LayoutGrid; show: boolean; badge?: number }[] = [
     { key: "overview", label: t.nav.overview, icon: LayoutGrid, show: true },
     { key: "storage", label: t.nav.storage, icon: HardDrive, show: true },
     { key: "services", label: t.nav.services, icon: Activity, show: true },
     { key: "backups", label: t.nav.backups, icon: ShieldCheck, show: showBackups },
     { key: "shares", label: t.nav.shares, icon: Users, show: showShares },
+    { key: "notifications", label: t.nav.notifications, icon: Bell, show: true, badge: unreadNotifs },
     { key: "settings", label: t.nav.settings, icon: Settings, show: true },
   ];
 
@@ -99,7 +105,12 @@ export function Shell({
                     }}
                   >
                     <Icon size={17} aria-hidden="true" />
-                    <span>{item.label}</span>
+                    <span style={{ flex: 1 }}>{item.label}</span>
+                    {Boolean(item.badge && item.badge > 0) && (
+                      <span className="badge badge-danger" style={{ padding: "0.08rem 0.42rem", fontSize: "0.7rem" }}>
+                        {item.badge}
+                      </span>
+                    )}
                   </button>
                 </li>
               );
@@ -107,7 +118,13 @@ export function Shell({
           </ul>
         </nav>
 
-        <div style={{ marginBlockStart: "auto", paddingTop: "0.75rem", borderBlockStart: "1px solid var(--border-hairline)" }}>
+        <div style={{ marginBlockStart: "auto", paddingTop: "0.75rem", borderBlockStart: "1px solid var(--border-hairline)", display: "flex", flexDirection: "column", gap: "0.4rem" }}>
+          {username && (
+            <div style={{ display: "flex", alignItems: "center", gap: "0.5rem", padding: "0.35rem 0.75rem", fontSize: "0.78rem", color: "var(--text-secondary)" }}>
+              <UserCheck size={14} aria-hidden="true" style={{ color: "var(--accent)", flexShrink: 0 }} />
+              <span className="mono ltr" style={{ overflow: "hidden", textOverflow: "ellipsis" }}>{username}</span>
+            </div>
+          )}
           <button type="button" className="nav-btn" onClick={onLogout}>
             <LogOut size={16} aria-hidden="true" />
             <span>{t.common.signOut}</span>
@@ -130,11 +147,25 @@ export function Shell({
             <button type="button" className="btn btn-sm" onClick={onOpenPalette}>
               <Search size={14} aria-hidden="true" />
               <span>{t.common.quickJump}</span>
-              <kbd className="mono" style={{ fontSize: "0.72rem", opacity: 0.7 }}>Ctrl K</kbd>
+              <kbd className="mono hide-mobile" style={{ fontSize: "0.72rem", opacity: 0.7 }}>Ctrl K</kbd>
             </button>
           </div>
 
           <div className="topbar-group">
+            <button
+              type="button"
+              className="btn btn-sm"
+              aria-label={t.nav.notifications}
+              onClick={() => onNavigate("notifications")}
+              style={{ color: unreadNotifs > 0 ? "var(--accent)" : undefined }}
+            >
+              <Bell size={14} aria-hidden="true" />
+              {unreadNotifs > 0 && (
+                <span className="badge badge-danger" style={{ padding: "0.05rem 0.4rem", fontSize: "0.7rem" }}>
+                  {unreadNotifs}
+                </span>
+              )}
+            </button>
             {alerts.length > 0 && (
               <button
                 type="button"
@@ -143,7 +174,7 @@ export function Shell({
                 onClick={() => setAlertsOpen((v) => !v)}
                 style={{ color: alerts.some((a) => a.severity === "error") ? "var(--danger)" : "var(--warn)" }}
               >
-                <Bell size={14} aria-hidden="true" />
+                <AlertTriangle size={14} aria-hidden="true" />
                 <span>{alerts.length} {t.alerts.issuesBadge}</span>
               </button>
             )}

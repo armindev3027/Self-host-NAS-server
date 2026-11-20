@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import datetime
 import os
+import platform
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any
 
@@ -13,10 +15,11 @@ from ..config import HubConfig, load_config
 from ..deps import require_auth
 from ..services.backup_service import get_backup_summary
 from ..services.disk_service import fmt_bytes, get_mount_usage, get_smart_disks
-from ..services.docker_service import get_journal_tail, list_containers
+from ..services.docker_service import list_containers
 from ..services.hardware_profiler import get_hardware_profile
 from ..services.health_monitor import collect_system_alerts
 from ..services.immich_service import get_immich_stats
+from ..services.notification_center import get_unread_count
 from ..services.samba_service import get_primary_lan_ip
 
 router = APIRouter(prefix="/api/system", tags=["system"], dependencies=[Depends(require_auth)])
@@ -35,7 +38,7 @@ def _collect_pool_mounts(cfg: HubConfig) -> list[dict[str, Any]]:
 
 
 def _read_host_metrics() -> dict[str, Any]:
-    load_1, load_5, load_15 = os.getloadavg()
+    load_1, load_5, load_15 = os.getloadavg() if hasattr(os, "getloadavg") else (0.0, 0.0, 0.0)
     uptime_sec = 0
     try:
         uptime_sec = int(float(Path("/proc/uptime").read_text().split()[0]))
@@ -56,7 +59,7 @@ def _read_host_metrics() -> dict[str, Any]:
     hours, rem = divmod(rem, 3600)
     mins = rem // 60
     return {
-        "hostname": os.uname().nodename,
+        "hostname": platform.node(),
         "now": f"{datetime.datetime.now():%Y-%m-%d %H:%M:%S}",
         "uptime_sec": uptime_sec,
         "uptime_human": f"{days}d {hours}h {mins}m" if days else f"{hours}h {mins}m",
@@ -72,11 +75,17 @@ def get_overview(request: Request) -> dict[str, Any]:
     cfg = load_config()
     host_hdr = request.headers.get("host", "")
     ip = get_primary_lan_ip(host_hdr)
-    mounts = _collect_pool_mounts(cfg)
-    smart = get_smart_disks()
-    containers = list_containers(cfg)
-    immich = get_immich_stats(cfg, host_hdr)
-    backup = get_backup_summary(cfg)
+    with ThreadPoolExecutor(max_workers=5) as pool:
+        f_mounts = pool.submit(_collect_pool_mounts, cfg)
+        f_smart = pool.submit(get_smart_disks)
+        f_cont = pool.submit(list_containers, cfg)
+        f_immich = pool.submit(get_immich_stats, cfg, host_hdr)
+        f_backup = pool.submit(get_backup_summary, cfg, include_dir_walk=False)
+        mounts = f_mounts.result()
+        smart = f_smart.result()
+        containers = f_cont.result()
+        immich = f_immich.result()
+        backup = f_backup.result()
     alerts = collect_system_alerts(cfg, mounts, smart, containers)
 
     apps: list[dict[str, Any]] = []
@@ -126,6 +135,7 @@ def get_overview(request: Request) -> dict[str, Any]:
         "backup": backup,
         "apps": apps,
         "alerts": alerts,
+        "unread_notifications": get_unread_count(),
         "hardware": get_hardware_profile(),
         "modules": cfg.modules.model_dump(),
     }

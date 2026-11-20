@@ -20,9 +20,19 @@ class AppMeta(BaseModel):
     wizard_completed: bool = False
 
 
+class AdminUser(BaseModel):
+    username: str
+    password_hash: str
+    role: Literal["owner", "admin"] = "admin"
+    created_at: str = ""
+    last_login: str = ""
+    last_ip: str = ""
+
+
 class AuthConfig(BaseModel):
     username: str = "admin"
     password_hash: str = ""
+    admins: list[AdminUser] = Field(default_factory=list)
 
 
 class CustomWatchDir(BaseModel):
@@ -103,9 +113,15 @@ class MirrorBackupModule(BaseModel):
 class NotificationsConfig(BaseModel):
     telegram_bot_token: str = ""
     telegram_chat_id: str = ""
+    telegram_bot_enabled: bool = False
+    telegram_proxy_url: str = ""
     webhook_url: str = ""
     notify_on_backup_fail: bool = True
+    notify_on_backup_success: bool = False
     notify_on_health_warn: bool = True
+    notify_on_security: bool = True
+    daily_summary_enabled: bool = False
+    daily_summary_time: str = "22:30"
 
 
 class ModulesConfig(BaseModel):
@@ -163,3 +179,33 @@ def save_config(cfg: HubConfig) -> None:
             os.chmod(path, 0o600)
         except OSError:
             pass
+
+
+def get_all_admins(cfg: HubConfig) -> list[AdminUser]:
+    """Return configured Hub admin accounts, synthesizing primary legacy auth if needed."""
+    if cfg.auth.admins:
+        return list(cfg.auth.admins)
+    if cfg.auth.password_hash:
+        return [AdminUser(username=cfg.auth.username, password_hash=cfg.auth.password_hash, role="owner")]
+    return []
+
+
+def find_admin(cfg: HubConfig, username: str) -> AdminUser | None:
+    """Lookup an admin account by exact trimmed username."""
+    clean = username.strip()
+    if not clean:
+        return None
+    for admin in get_all_admins(cfg):
+        if admin.username == clean:
+            return admin
+    return None
+
+
+def sync_primary_auth(cfg: HubConfig) -> None:
+    """Keep legacy single auth.username / auth.password_hash synced with the owner admin."""
+    admins = cfg.auth.admins
+    if not admins:
+        return
+    owner = next((a for a in admins if a.role == "owner"), admins[0])
+    cfg.auth.username = owner.username
+    cfg.auth.password_hash = owner.password_hash

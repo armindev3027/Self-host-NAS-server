@@ -8,6 +8,7 @@ import { MountModal } from "../components/MountModal";
 import { PreflightAlerts } from "../components/PreflightAlerts";
 import { PrepareRawDiskModal } from "../components/PrepareRawDiskModal";
 import { ProgressBar } from "../components/ProgressBar";
+import { PageSkeleton } from "../components/Skeleton";
 import { SquircleIcon } from "../components/SquircleIcon";
 import { StatusBadge } from "../components/StatusBadge";
 import { useI18n } from "../i18n";
@@ -63,7 +64,7 @@ export function StoragePage({ onNotify }: { onNotify?: (msg: string) => void }) 
     }
   };
 
-  if (!data) return <div className="card">{t.common.loading}</div>;
+  if (!data) return <PageSkeleton cards={3} rows={4} />;
 
   return (
     <>
