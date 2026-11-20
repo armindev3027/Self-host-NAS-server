@@ -1,5 +1,7 @@
 import {
   Activity,
+  AlertTriangle,
+  Bell,
   HardDrive,
   LayoutGrid,
   LogOut,
@@ -11,7 +13,7 @@ import {
   Users,
 } from "lucide-react";
 import { useEffect, useState, type ReactNode } from "react";
-import type { PageKey } from "../api/types";
+import type { PageKey, SystemAlert } from "../api/types";
 import { useI18n } from "../i18n";
 import { ThemeLangBar } from "./ThemeLangBar";
 
@@ -23,6 +25,7 @@ export function Shell({
   onLogout,
   showBackups,
   showShares,
+  alerts = [],
   children,
 }: {
   appName: string;
@@ -32,10 +35,12 @@ export function Shell({
   onLogout: () => void;
   showBackups: boolean;
   showShares: boolean;
+  alerts?: SystemAlert[];
   children: ReactNode;
 }) {
-  const { t } = useI18n();
+  const { lang, t } = useI18n();
   const [mobileNav, setMobileNav] = useState(false);
+  const [alertsOpen, setAlertsOpen] = useState(false);
 
   useEffect(() => {
     if (!mobileNav) return;
@@ -129,10 +134,54 @@ export function Shell({
             </button>
           </div>
 
-          <ThemeLangBar showThemeLabel />
+          <div className="topbar-group">
+            {alerts.length > 0 && (
+              <button
+                type="button"
+                className="btn btn-sm"
+                aria-expanded={alertsOpen}
+                onClick={() => setAlertsOpen((v) => !v)}
+                style={{ color: alerts.some((a) => a.severity === "error") ? "var(--danger)" : "var(--warn)" }}
+              >
+                <Bell size={14} aria-hidden="true" />
+                <span>{alerts.length} {t.alerts.issuesBadge}</span>
+              </button>
+            )}
+            <ThemeLangBar showThemeLabel />
+          </div>
         </header>
 
         <main id="hub-main" tabIndex={-1} className="content-wrap">
+          {alertsOpen && alerts.length > 0 && (
+            <section className="card" aria-label={t.alerts.centerTitle}>
+              <div className="card-header">
+                <h2 className="card-title">{t.alerts.centerTitle}</h2>
+                <button type="button" className="btn btn-sm" onClick={() => setAlertsOpen(false)}>{t.common.close}</button>
+              </div>
+              <div style={{ display: "flex", flexDirection: "column", gap: "0.45rem" }}>
+                {alerts.map((al) => (
+                  <button
+                    key={al.code}
+                    type="button"
+                    className={`alert-item alert-${al.severity}`}
+                    style={{ textAlign: "start", cursor: "pointer" }}
+                    onClick={() => {
+                      onNavigate(al.page);
+                      setAlertsOpen(false);
+                    }}
+                  >
+                    <div style={{ display: "flex", alignItems: "center", gap: "0.45rem", fontWeight: 600, fontSize: "0.86rem" }}>
+                      <AlertTriangle size={15} aria-hidden="true" />
+                      <span>{lang === "fa" ? al.title_fa : al.title_en}</span>
+                    </div>
+                    <span className="field-hint" style={{ color: "var(--text-primary)" }}>
+                      {lang === "fa" ? al.detail_fa : al.detail_en}
+                    </span>
+                  </button>
+                ))}
+              </div>
+            </section>
+          )}
           {children}
         </main>
       </div>

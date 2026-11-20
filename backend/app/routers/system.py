@@ -9,15 +9,29 @@ from typing import Any
 
 from fastapi import APIRouter, Depends, Request
 
-from ..config import load_config
+from ..config import HubConfig, load_config
 from ..deps import require_auth
 from ..services.backup_service import get_backup_summary
 from ..services.disk_service import fmt_bytes, get_mount_usage, get_smart_disks
 from ..services.docker_service import get_journal_tail, list_containers
+from ..services.hardware_profiler import get_hardware_profile
+from ..services.health_monitor import collect_system_alerts
 from ..services.immich_service import get_immich_stats
 from ..services.samba_service import get_primary_lan_ip
 
 router = APIRouter(prefix="/api/system", tags=["system"], dependencies=[Depends(require_auth)])
+
+
+def _collect_pool_mounts(cfg: HubConfig) -> list[dict[str, Any]]:
+    subpool_ok = cfg.storage.single_disk_mode or cfg.storage.live_path.startswith("/srv/")
+    mounts = [get_mount_usage("/", "OS Root", "os")]
+    if cfg.storage.live_path:
+        mounts.append(get_mount_usage(cfg.storage.live_path, "Live Pool", "live", allow_subpool=subpool_ok))
+    if cfg.storage.pc_data_path:
+        mounts.append(get_mount_usage(cfg.storage.pc_data_path, "PC Network Storage", "pc_data"))
+    if cfg.storage.backup_path:
+        mounts.append(get_mount_usage(cfg.storage.backup_path, "Backup & Archive", "backup"))
+    return mounts
 
 
 def _read_host_metrics() -> dict[str, Any]:
@@ -58,18 +72,12 @@ def get_overview(request: Request) -> dict[str, Any]:
     cfg = load_config()
     host_hdr = request.headers.get("host", "")
     ip = get_primary_lan_ip(host_hdr)
-    mounts = [get_mount_usage("/", "OS Root", "os")]
-    if cfg.storage.live_path:
-        mounts.append(get_mount_usage(cfg.storage.live_path, "Live Pool", "live"))
-    if cfg.storage.pc_data_path:
-        mounts.append(get_mount_usage(cfg.storage.pc_data_path, "PC Network Storage", "pc_data"))
-    if cfg.storage.backup_path:
-        mounts.append(get_mount_usage(cfg.storage.backup_path, "Backup & Archive", "backup"))
-
+    mounts = _collect_pool_mounts(cfg)
     smart = get_smart_disks()
     containers = list_containers(cfg)
     immich = get_immich_stats(cfg, host_hdr)
     backup = get_backup_summary(cfg)
+    alerts = collect_system_alerts(cfg, mounts, smart, containers)
 
     apps: list[dict[str, Any]] = []
     if cfg.modules.filebrowser.enabled:
@@ -107,7 +115,7 @@ def get_overview(request: Request) -> dict[str, Any]:
         "mounts": mounts,
         "smart_summary": {
             "count": len(smart),
-            "all_passed": bool(smart) and all(d["passed"] for d in smart),
+            "all_passed": bool(smart) and all(d["passed"] is not False for d in smart),
             "max_temp": max((d["temp_c"] for d in smart if d["temp_c"] is not None), default=None),
         },
         "containers_summary": {
@@ -117,8 +125,19 @@ def get_overview(request: Request) -> dict[str, Any]:
         "immich": immich,
         "backup": backup,
         "apps": apps,
+        "alerts": alerts,
+        "hardware": get_hardware_profile(),
         "modules": cfg.modules.model_dump(),
     }
+
+
+@router.get("/alerts")
+def get_alerts() -> dict[str, Any]:
+    cfg = load_config()
+    mounts = _collect_pool_mounts(cfg)
+    smart = get_smart_disks()
+    containers = list_containers(cfg)
+    return {"alerts": collect_system_alerts(cfg, mounts, smart, containers)}
 
 
 @router.get("/logs")

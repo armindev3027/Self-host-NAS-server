@@ -28,6 +28,8 @@ def cfg_env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     monkeypatch.setenv("SELFHOST_NAS_SMB_CONF", str(smb_conf))
     monkeypatch.setenv("SELFHOST_NAS_FSTAB", str(fstab_file))
     monkeypatch.setenv("SELFHOST_NAS_MNT_BASE", str(mnt_base))
+    monkeypatch.setenv("SELFHOST_NAS_STACKS_DIR", str(tmp_path / "stacks"))
+    monkeypatch.setenv("SELFHOST_NAS_SKIP_BG_DEPLOY", "1")
     monkeypatch.setenv("SELFHOST_NAS_SECRET", "test-secret-key-for-unit-tests-only")
     return cfg_file
 

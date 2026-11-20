@@ -26,13 +26,13 @@ def fmt_bytes(n: int | float | None) -> str:
     return f"{val:.2f} TB"
 
 
-def get_mount_usage(path_str: str, label: str = "", role: str = "") -> dict[str, Any]:
+def get_mount_usage(path_str: str, label: str = "", role: str = "", allow_subpool: bool = False) -> dict[str, Any]:
     exists = bool(path_str) and os.path.exists(path_str)
     mounted = False
     if exists:
         mounted = run_cmd(["mountpoint", "-q", path_str], timeout=3).returncode == 0
-        if not mounted and path_str == "/":
-            mounted = True
+        if not mounted and (path_str == "/" or (allow_subpool and path_str.startswith("/srv/"))):
+            mounted = os.path.isdir(path_str)
     total = used = free = 0
     pct = 0.0
     if exists:
@@ -175,7 +175,7 @@ def get_smart_disks(force: bool = False) -> list[dict[str, Any]]:
 
     devices = [
         d for d in list_block_devices()
-        if d.get("type") == "disk" and not str(d.get("name", "")).startswith("loop")
+        if d.get("type") == "disk" and not str(d.get("name", "")).startswith(("loop", "ram", "zram", "sr"))
     ]
     rows: list[dict[str, Any]] = []
     for dev in devices:
@@ -185,7 +185,7 @@ def get_smart_disks(force: bool = False) -> list[dict[str, Any]]:
             "name": dev["name"],
             "model": (dev.get("model") or "Disk").strip(),
             "size_h": fmt_bytes(dev.get("size")),
-            "passed": False,
+            "passed": None,
             "temp_c": None,
             "power_hours": None,
             "reallocated": 0,
@@ -196,7 +196,8 @@ def get_smart_disks(force: bool = False) -> list[dict[str, Any]]:
         if smart.stdout.strip():
             try:
                 sj = json.loads(smart.stdout)
-                info["passed"] = bool(sj.get("smart_status", {}).get("passed", False))
+                if "smart_status" in sj and "passed" in sj["smart_status"]:
+                    info["passed"] = bool(sj["smart_status"]["passed"])
                 info["temp_c"] = sj.get("temperature", {}).get("current")
                 info["power_hours"] = sj.get("power_on_time", {}).get("hours")
                 for attr in sj.get("ata_smart_attributes", {}).get("table", []):
@@ -210,10 +211,12 @@ def get_smart_disks(force: bool = False) -> list[dict[str, Any]]:
                         info["uncorrectable"] = raw_val
             except (json.JSONDecodeError, TypeError, ValueError):
                 pass
-        else:
-            # Fallback text check if -j unavailable
+        if info["passed"] is None:
             txt = run_cmd(["smartctl", "-H", dev_path], timeout=8)
-            info["passed"] = bool(re.search(r"PASSED|OK", txt.stdout))
+            if re.search(r"PASSED|OK", txt.stdout):
+                info["passed"] = True
+            elif re.search(r"FAILED", txt.stdout):
+                info["passed"] = False
         rows.append(info)
 
     _SMART_CACHE["ts"] = time.time()

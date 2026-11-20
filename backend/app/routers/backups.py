@@ -6,14 +6,17 @@ from pathlib import Path
 from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException
-from fastapi.responses import PlainTextResponse
+from fastapi.responses import FileResponse, PlainTextResponse
 from pydantic import BaseModel, Field
 
 from ..config import load_config
 from ..deps import require_auth, require_csrf
 from ..services.backup_service import (
     get_backup_summary,
+    list_archive_entries,
     prune_deleted_now,
+    resolve_safe_backup_download,
+    restore_archive_entry,
     trigger_backup_run,
     trigger_verify,
     update_schedule,
@@ -81,3 +84,35 @@ def get_readme(download: bool = False):
             headers={"Content-Disposition": 'attachment; filename="README_RESTORE.txt"'},
         )
     return {"ok": True, "path": str(readme_file), "text": txt}
+
+
+class RestoreArchiveRequest(BaseModel):
+    category: Literal["Immich", "CloudData", "PC_Data"]
+    date: str
+    rel_path: str
+    mode: Literal["restored_folder", "original"] = "restored_folder"
+
+
+@router.get("/archive-items")
+def browse_archive_items(category: str, date: str) -> dict:
+    cfg = load_config()
+    items = list_archive_entries(cfg, category, date)
+    return {"category": category, "date": date, "items": items}
+
+
+@router.post("/restore-archive", dependencies=[Depends(require_csrf)])
+def restore_archived_file(body: RestoreArchiveRequest) -> dict:
+    cfg = load_config()
+    ok, msg, dest = restore_archive_entry(cfg, body.category, body.date, body.rel_path, body.mode)
+    if not ok:
+        raise HTTPException(status_code=400, detail=msg)
+    return {"ok": True, "message": msg, "dest": dest}
+
+
+@router.get("/download/{kind}/{filename}")
+def download_backup_file(kind: str, filename: str):
+    cfg = load_config()
+    path = resolve_safe_backup_download(cfg, kind, filename)
+    if not path:
+        raise HTTPException(status_code=404, detail="Backup file not found")
+    return FileResponse(path, filename=path.name, media_type="application/gzip")

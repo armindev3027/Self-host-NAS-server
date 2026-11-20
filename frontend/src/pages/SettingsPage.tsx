@@ -1,20 +1,33 @@
-import { ArrowUpRight, Eye, EyeOff, Plus, RotateCcw, Trash2 } from "lucide-react";
+import { ArrowUpRight, Bell, Eye, EyeOff, Plus, RotateCcw, Send, Trash2 } from "lucide-react";
 import { useEffect, useState, type FormEvent } from "react";
 import { apiFetch } from "../api/client";
 import type { Lang, PageKey, ThemeMode } from "../api/types";
+import { ConfirmModal } from "../components/ConfirmModal";
 import { SquircleIcon } from "../components/SquircleIcon";
 import { useI18n } from "../i18n";
 
 interface SettingsPayload {
   app: { name: string; language: Lang; theme: ThemeMode };
-  storage: { custom_watch_dirs: { name: string; path: string }[] };
+  storage: {
+    disk_warn_pct?: number;
+    temp_warn_c?: number;
+    custom_watch_dirs: { name: string; path: string; backup_to_mirror?: boolean }[];
+  };
   modules: {
-    immich: { enabled: boolean; port: number };
-    filebrowser: { enabled: boolean; base_path: string; backend_port: number; webdav_source: string };
+    immich: { enabled: boolean; port: number; ml_enabled?: boolean; memory_limit_mb?: number };
+    filebrowser: { enabled: boolean; base_path: string; backend_port: number; webdav_source: string; hide_system_dirs?: boolean };
     samba: { enabled: boolean; shares: { name: string; path: string; description: string }[] };
     mirror_backup: { enabled: boolean; include_pc_data: boolean };
+    caddy_https?: boolean;
   };
-  custom_apps: { name: string; url: string; description: string; icon: string }[];
+  notifications?: {
+    telegram_bot_token: string;
+    telegram_chat_id: string;
+    webhook_url: string;
+    notify_on_backup_fail: boolean;
+    notify_on_health_warn: boolean;
+  };
+  custom_apps: { name: string; url: string; description: string; icon: string; proxy_path?: string }[];
 }
 
 export function SettingsPage({
@@ -36,12 +49,22 @@ export function SettingsPage({
   const [newPass, setNewPass] = useState("");
   const [showCurPass, setShowCurPass] = useState(false);
   const [showNewPass, setShowNewPass] = useState(false);
+  const [wizardConfirm, setWizardConfirm] = useState(false);
+  const [testingNotif, setTestingNotif] = useState(false);
 
   useEffect(() => {
     apiFetch<SettingsPayload>("/api/settings/config").then(setCfg).catch(() => undefined);
   }, []);
 
   if (!cfg) return <div className="card">{t.common.loading}</div>;
+
+  const notif = cfg.notifications ?? {
+    telegram_bot_token: "",
+    telegram_chat_id: "",
+    webhook_url: "",
+    notify_on_backup_fail: true,
+    notify_on_health_warn: true,
+  };
 
   const saveConfig = async (e: FormEvent) => {
     e.preventDefault();
@@ -54,14 +77,21 @@ export function SettingsPage({
           theme: cfg.app.theme,
           immich_enabled: cfg.modules.immich.enabled,
           immich_port: Number(cfg.modules.immich.port),
+          immich_ml_enabled: cfg.modules.immich.ml_enabled ?? true,
+          immich_memory_limit_mb: Number(cfg.modules.immich.memory_limit_mb ?? 0),
           filebrowser_enabled: cfg.modules.filebrowser.enabled,
           filebrowser_base_path: cfg.modules.filebrowser.base_path,
           filebrowser_port: Number(cfg.modules.filebrowser.backend_port),
           filebrowser_webdav_source: cfg.modules.filebrowser.webdav_source,
+          filebrowser_hide_system_dirs: cfg.modules.filebrowser.hide_system_dirs ?? true,
           samba_enabled: cfg.modules.samba.enabled,
           samba_shares: cfg.modules.samba.shares,
           mirror_enabled: cfg.modules.mirror_backup.enabled,
           mirror_include_pc_data: cfg.modules.mirror_backup.include_pc_data,
+          caddy_https: cfg.modules.caddy_https ?? false,
+          disk_warn_pct: Number(cfg.storage.disk_warn_pct ?? 85),
+          temp_warn_c: Number(cfg.storage.temp_warn_c ?? 52),
+          notifications: notif,
           custom_watch_dirs: cfg.storage.custom_watch_dirs.filter((w) => w.name && w.path),
           custom_apps: cfg.custom_apps.filter((a) => a.name && a.url),
         }),
@@ -70,6 +100,18 @@ export function SettingsPage({
       onSaved();
     } catch (err) {
       onNotify(err instanceof Error ? err.message : "Failed to save settings");
+    }
+  };
+
+  const sendTestAlert = async () => {
+    setTestingNotif(true);
+    try {
+      const r = await apiFetch<{ message: string }>("/api/settings/test-notification", { method: "POST" });
+      onNotify(r.message);
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : "Failed to send test alert");
+    } finally {
+      setTestingNotif(false);
     }
   };
 
@@ -90,6 +132,7 @@ export function SettingsPage({
 
   const resetWizard = async () => {
     await apiFetch("/api/settings/reset-wizard", { method: "POST" });
+    setWizardConfirm(false);
     onRerunWizard();
   };
 
@@ -100,7 +143,7 @@ export function SettingsPage({
           <h1 className="page-title">{t.settings.title}</h1>
           <p className="page-sub">{t.settings.sub}</p>
         </div>
-        <button type="button" className="btn btn-sm" onClick={resetWizard}>
+        <button type="button" className="btn btn-sm" onClick={() => setWizardConfirm(true)}>
           <RotateCcw size={14} aria-hidden="true" /> {t.settings.rerunWizard}
         </button>
       </div>
@@ -186,6 +229,122 @@ export function SettingsPage({
               <span className="field-hint">{t.settings.modIncludePcDesc}</span>
             </span>
           </label>
+          <div className="card-grid">
+            <label style={{ display: "flex", alignItems: "center", gap: "0.5rem" }}>
+              <input
+                type="checkbox"
+                checked={cfg.modules.immich.ml_enabled ?? true}
+                onChange={(e) => setCfg({ ...cfg, modules: { ...cfg.modules, immich: { ...cfg.modules.immich, ml_enabled: e.target.checked } } })}
+              />
+              <span style={{ fontSize: "0.84rem" }}>{t.settings.immichMlEnabled}</span>
+            </label>
+            <div className="field">
+              <label htmlFor="st-im-mem">{t.settings.immichMemLimit}</label>
+              <input
+                id="st-im-mem"
+                type="number"
+                dir="ltr"
+                min={0}
+                max={65536}
+                step={256}
+                className="input mono"
+                value={cfg.modules.immich.memory_limit_mb ?? 0}
+                onChange={(e) => setCfg({ ...cfg, modules: { ...cfg.modules, immich: { ...cfg.modules.immich, memory_limit_mb: Number(e.target.value) || 0 } } })}
+              />
+            </div>
+            <label style={{ display: "flex", alignItems: "center", gap: "0.5rem" }}>
+              <input
+                type="checkbox"
+                checked={cfg.modules.caddy_https ?? false}
+                onChange={(e) => setCfg({ ...cfg, modules: { ...cfg.modules, caddy_https: e.target.checked } })}
+              />
+              <span style={{ fontSize: "0.84rem" }}>{t.settings.caddyHttpsLabel}</span>
+            </label>
+          </div>
+        </section>
+
+        <section className="card">
+          <div className="card-header" style={{ flexWrap: "wrap" }}>
+            <div style={{ display: "flex", alignItems: "center", gap: "0.65rem" }}>
+              <SquircleIcon kind="backup" size={18} />
+              <div>
+                <h2 className="card-title">{t.settings.notificationsTitle}</h2>
+                <p className="field-hint">{t.settings.notificationsHint}</p>
+              </div>
+            </div>
+            <button type="button" className="btn btn-sm" disabled={testingNotif} onClick={sendTestAlert}>
+              <Bell size={13} aria-hidden="true" /> <Send size={13} aria-hidden="true" /> {t.settings.sendTestBtn}
+            </button>
+          </div>
+          <div className="card-grid">
+            <div className="field">
+              <label htmlFor="st-tg-tok">{t.settings.tgTokenLabel}</label>
+              <input
+                id="st-tg-tok"
+                dir="ltr"
+                type="password"
+                autoComplete="off"
+                className="input mono"
+                value={notif.telegram_bot_token}
+                onChange={(e) => setCfg({ ...cfg, notifications: { ...notif, telegram_bot_token: e.target.value } })}
+              />
+            </div>
+            <div className="field">
+              <label htmlFor="st-tg-chat">{t.settings.tgChatLabel}</label>
+              <input
+                id="st-tg-chat"
+                dir="ltr"
+                className="input mono"
+                value={notif.telegram_chat_id}
+                onChange={(e) => setCfg({ ...cfg, notifications: { ...notif, telegram_chat_id: e.target.value } })}
+              />
+            </div>
+            <div className="field">
+              <label htmlFor="st-hook">{t.settings.webhookLabel}</label>
+              <input
+                id="st-hook"
+                dir="ltr"
+                className="input mono"
+                placeholder="https://..."
+                value={notif.webhook_url}
+                onChange={(e) => setCfg({ ...cfg, notifications: { ...notif, webhook_url: e.target.value } })}
+              />
+            </div>
+            <div className="field">
+              <label htmlFor="st-dwarn">{t.settings.diskWarnLabel}</label>
+              <input
+                id="st-dwarn"
+                type="number"
+                min={50}
+                max={98}
+                dir="ltr"
+                className="input mono"
+                value={cfg.storage.disk_warn_pct ?? 85}
+                onChange={(e) => setCfg({ ...cfg, storage: { ...cfg.storage, disk_warn_pct: Number(e.target.value) || 85 } })}
+              />
+            </div>
+            <div className="field">
+              <label htmlFor="st-twarn">{t.settings.tempWarnLabel}</label>
+              <input
+                id="st-twarn"
+                type="number"
+                min={40}
+                max={75}
+                dir="ltr"
+                className="input mono"
+                value={cfg.storage.temp_warn_c ?? 52}
+                onChange={(e) => setCfg({ ...cfg, storage: { ...cfg.storage, temp_warn_c: Number(e.target.value) || 52 } })}
+              />
+            </div>
+          </div>
+          <label style={{ display: "flex", alignItems: "center", gap: "0.5rem" }}>
+            <input
+              type="checkbox"
+              checked={notif.notify_on_backup_fail}
+              onChange={(e) => setCfg({ ...cfg, notifications: { ...notif, notify_on_backup_fail: e.target.checked } })}
+            />
+            <span style={{ fontSize: "0.84rem" }}>{t.settings.notifyBackupFail}</span>
+          </label>
         </section>
 
         <section className="card">
@@ -229,7 +388,7 @@ export function SettingsPage({
               <SquircleIcon kind="backup" size={18} />
               <h2 className="card-title">{t.settings.watchDirs}</h2>
             </div>
-            <button type="button" className="btn btn-sm" onClick={() => setCfg({ ...cfg, storage: { ...cfg.storage, custom_watch_dirs: [...cfg.storage.custom_watch_dirs, { name: "", path: "/mnt/" }] } })}>
+            <button type="button" className="btn btn-sm" onClick={() => setCfg({ ...cfg, storage: { ...cfg.storage, custom_watch_dirs: [...cfg.storage.custom_watch_dirs, { name: "", path: "/mnt/", backup_to_mirror: false }] } })}>
               <Plus size={14} aria-hidden="true" /> {t.settings.addRow}
             </button>
           </div>
@@ -238,15 +397,17 @@ export function SettingsPage({
             <p className="field-hint">{t.settings.noWatchDirs}</p>
           ) : (
             <>
-              <div style={{ display: "grid", gridTemplateColumns: "1fr 2fr auto", gap: "0.5rem" }}>
+              <div style={{ display: "grid", gridTemplateColumns: "1fr 1.8fr auto auto", gap: "0.5rem" }}>
                 <span className="field-hint">{t.settings.colWatchLabel}</span>
                 <span className="field-hint">{t.settings.colWatchPath}</span>
+                <span className="field-hint">{t.settings.colWatchMirror}</span>
                 <span style={{ width: "2rem" }} aria-hidden="true" />
               </div>
               {cfg.storage.custom_watch_dirs.map((w, idx) => (
-                <div key={idx} style={{ display: "grid", gridTemplateColumns: "1fr 2fr auto", gap: "0.5rem" }}>
+                <div key={idx} style={{ display: "grid", gridTemplateColumns: "1fr 1.8fr auto auto", gap: "0.5rem", alignItems: "center" }}>
                   <input className="input" aria-label={t.settings.colWatchLabel} placeholder={t.settings.colWatchLabel} value={w.name} onChange={(e) => { const next = [...cfg.storage.custom_watch_dirs]; next[idx] = { ...w, name: e.target.value }; setCfg({ ...cfg, storage: { ...cfg.storage, custom_watch_dirs: next } }); }} />
                   <input dir="ltr" className="input mono" autoComplete="off" autoCorrect="off" autoCapitalize="none" spellCheck={false} aria-label={t.settings.colWatchPath} placeholder="/mnt/..." value={w.path} onChange={(e) => { const next = [...cfg.storage.custom_watch_dirs]; next[idx] = { ...w, path: e.target.value }; setCfg({ ...cfg, storage: { ...cfg.storage, custom_watch_dirs: next } }); }} />
+                  <input type="checkbox" aria-label={t.settings.colWatchMirror} checked={Boolean(w.backup_to_mirror)} onChange={(e) => { const next = [...cfg.storage.custom_watch_dirs]; next[idx] = { ...w, backup_to_mirror: e.target.checked }; setCfg({ ...cfg, storage: { ...cfg.storage, custom_watch_dirs: next } }); }} />
                   <button type="button" className="btn btn-danger btn-sm" aria-label="Remove" onClick={() => setCfg({ ...cfg, storage: { ...cfg.storage, custom_watch_dirs: cfg.storage.custom_watch_dirs.filter((_, i) => i !== idx) } })}>
                     <Trash2 size={14} />
                   </button>
@@ -312,6 +473,16 @@ export function SettingsPage({
           <button type="submit" className="btn">{t.settings.changePass}</button>
         </div>
       </form>
+
+      <ConfirmModal
+        open={wizardConfirm}
+        title={t.settings.rerunWizardConfirmTitle}
+        message={t.settings.rerunWizardConfirmMsg}
+        confirmLabel={t.settings.rerunWizard}
+        danger={false}
+        onCancel={() => setWizardConfirm(false)}
+        onConfirm={resetWizard}
+      />
     </>
   );
 }

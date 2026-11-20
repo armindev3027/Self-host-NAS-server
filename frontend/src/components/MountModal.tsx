@@ -55,7 +55,7 @@ export function MountModal({
           </div>
           <div className="field">
             <label htmlFor="mnt-name">{t.storage.mountFolderLabel}</label>
-            <span id="mnt-hint" className="field-hint ltr">a-z, 0-9, _ or - (2–32 chars)</span>
+            <span id="mnt-hint" className="field-hint ltr">{t.storage.mountNamePatternHint}</span>
             <input
               id="mnt-name"
               dir="ltr"
@@ -69,11 +69,11 @@ export function MountModal({
               value={name}
               onChange={(e) => setName(e.target.value)}
             />
-            <span className="error-msg">Use 2–32 letters, numbers, underscores, or dashes.</span>
+            <span className="error-msg">{t.storage.mountNameError}</span>
           </div>
           <label style={{ display: "flex", alignItems: "center", gap: "0.5rem" }}>
             <input type="checkbox" checked={addFstab} onChange={(e) => setAddFstab(e.target.checked)} />
-            <span>Register UUID cleanly in /etc/fstab (nofail)</span>
+            <span>{t.storage.mountFstabLabel}</span>
           </label>
           {err && <div className="badge badge-danger">{err}</div>}
           <div className="topbar-group">

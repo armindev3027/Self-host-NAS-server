@@ -2,14 +2,17 @@
 
 from __future__ import annotations
 
+import os
 from typing import Literal
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 
-from ..config import CustomApp, CustomWatchDir, SambaShareDef, load_config, save_config
+from ..config import CustomApp, CustomWatchDir, NotificationsConfig, SambaShareDef, load_config, save_config
 from ..deps import require_auth, require_csrf
+from ..services.notifications import send_alert_notification
 from ..services.stack_generator import ensure_mount_guards, write_and_reload_caddy
+from ..services.stack_orchestrator import trigger_reconcile_stacks
 
 router = APIRouter(prefix="/api/settings", tags=["settings"], dependencies=[Depends(require_auth)])
 
@@ -20,16 +23,24 @@ class SettingsUpdateRequest(BaseModel):
     theme: Literal["system", "dark", "light"]
     immich_enabled: bool
     immich_port: int = Field(ge=1, le=65535)
+    immich_ml_enabled: bool = True
+    immich_memory_limit_mb: int = Field(default=0, ge=0, le=65536)
     filebrowser_enabled: bool
     filebrowser_base_path: str = "/files"
     filebrowser_port: int = Field(ge=1, le=65535)
     filebrowser_webdav_source: str = "CloudData"
+    filebrowser_hide_system_dirs: bool = True
     samba_enabled: bool
     samba_shares: list[SambaShareDef] = Field(default_factory=list)
     mirror_enabled: bool
     mirror_include_pc_data: bool = False
+    caddy_https: bool = False
+    disk_warn_pct: int = Field(default=85, ge=50, le=98)
+    temp_warn_c: int = Field(default=52, ge=40, le=75)
+    notifications: NotificationsConfig | None = None
     custom_watch_dirs: list[CustomWatchDir] = Field(default_factory=list)
     custom_apps: list[CustomApp] = Field(default_factory=list)
+    reconcile_stacks: bool = False
 
 
 @router.get("/config")
@@ -47,25 +58,49 @@ def update_settings(body: SettingsUpdateRequest) -> dict:
 
     cfg.modules.immich.enabled = body.immich_enabled
     cfg.modules.immich.port = body.immich_port
+    cfg.modules.immich.ml_enabled = body.immich_ml_enabled
+    cfg.modules.immich.memory_limit_mb = body.immich_memory_limit_mb
 
     cfg.modules.filebrowser.enabled = body.filebrowser_enabled
     cfg.modules.filebrowser.base_path = body.filebrowser_base_path.strip() or "/files"
     cfg.modules.filebrowser.backend_port = body.filebrowser_port
     cfg.modules.filebrowser.webdav_source = body.filebrowser_webdav_source.strip() or "CloudData"
+    cfg.modules.filebrowser.hide_system_dirs = body.filebrowser_hide_system_dirs
 
     cfg.modules.samba.enabled = body.samba_enabled
     cfg.modules.samba.shares = body.samba_shares
 
     cfg.modules.mirror_backup.enabled = body.mirror_enabled
     cfg.modules.mirror_backup.include_pc_data = body.mirror_include_pc_data
+    cfg.modules.caddy_https = body.caddy_https
 
+    cfg.storage.disk_warn_pct = body.disk_warn_pct
+    cfg.storage.temp_warn_c = body.temp_warn_c
     cfg.storage.custom_watch_dirs = body.custom_watch_dirs
     cfg.custom_apps = body.custom_apps
+    if body.notifications is not None:
+        cfg.notifications = body.notifications
 
     save_config(cfg)
     _, caddy_msg = write_and_reload_caddy(cfg)
     ensure_mount_guards(cfg)
-    return {"ok": True, "caddy": caddy_msg}
+    deploy_queued = False
+    if body.reconcile_stacks and not os.environ.get("SELFHOST_NAS_SKIP_BG_DEPLOY"):
+        deploy_queued, _ = trigger_reconcile_stacks(cfg, force_hub_manage=False)
+    return {"ok": True, "caddy": caddy_msg, "deploy_queued": deploy_queued}
+
+
+@router.post("/test-notification", dependencies=[Depends(require_csrf)])
+def test_notification() -> dict:
+    cfg = load_config()
+    ok, msg = send_alert_notification(
+        cfg,
+        "Test Notification",
+        "Alerts are working cleanly from Self-Host NAS Hub.",
+    )
+    if not ok:
+        raise HTTPException(status_code=400, detail=msg)
+    return {"ok": True, "message": msg}
 
 
 @router.post("/reset-wizard", dependencies=[Depends(require_csrf)])

@@ -1,21 +1,33 @@
-import { HardDrive, Layers, ShieldCheck } from "lucide-react";
+import { Cpu, HardDrive, Layers, ShieldCheck } from "lucide-react";
 import { useEffect, useState } from "react";
 import { apiFetch } from "../api/client";
-import type { CandidateMount, DiskTopology, DiskVolume, IsolationReport, PreflightAlert } from "../api/types";
+import type {
+  CandidateMount,
+  DeployStatus,
+  DiskTopology,
+  DiskVolume,
+  HardwareProfile,
+  IsolationReport,
+  PhysicalDrive,
+  PreflightAlert,
+  StorageRecommendation,
+} from "../api/types";
 import { DriveTopology } from "../components/DriveTopology";
 import { MountModal } from "../components/MountModal";
 import { PreflightAlerts } from "../components/PreflightAlerts";
+import { PrepareRawDiskModal } from "../components/PrepareRawDiskModal";
 import { SquircleIcon } from "../components/SquircleIcon";
+import { StatusBadge } from "../components/StatusBadge";
 import { ThemeLangBar } from "../components/ThemeLangBar";
 import { useI18n } from "../i18n";
 import { useThemeMode } from "../utils/theme";
 
 interface WizardStatePayload {
   config: {
-    app: { name: string; language: "en" | "fa"; theme: "system" | "dark" | "light" };
-    storage: { live_path: string; pc_data_path: string; backup_path: string; archive_path: string };
+    app: { name: string; language: "en" | "fa"; theme: "system" | "dark" | "light"; wizard_completed?: boolean };
+    storage: { live_path: string; pc_data_path: string; backup_path: string; archive_path: string; single_disk_mode?: boolean };
     modules: {
-      immich: { enabled: boolean; port: number };
+      immich: { enabled: boolean; port: number; ml_enabled?: boolean; memory_limit_mb?: number };
       filebrowser: { enabled: boolean; backend_port: number };
       samba: { enabled: boolean };
       mirror_backup: { enabled: boolean; include_pc_data: boolean; schedule_mode: "5x" | "1x"; single_time: string };
@@ -25,6 +37,8 @@ interface WizardStatePayload {
   isolation: IsolationReport;
   topology?: DiskTopology;
   alerts?: PreflightAlert[];
+  hardware?: HardwareProfile;
+  storage_recommendation?: StorageRecommendation;
 }
 
 export function WizardPage({ onCompleted }: { onCompleted: () => void }) {
@@ -34,13 +48,17 @@ export function WizardPage({ onCompleted }: { onCompleted: () => void }) {
   const [mounts, setMounts] = useState<CandidateMount[]>([]);
   const [topology, setTopology] = useState<DiskTopology | null>(null);
   const [alerts, setAlerts] = useState<PreflightAlert[]>([]);
+  const [hw, setHw] = useState<HardwareProfile | null>(null);
+  const [rec, setRec] = useState<StorageRecommendation | null>(null);
   const [mountTarget, setMountTarget] = useState<DiskVolume | null>(null);
+  const [rawTarget, setRawTarget] = useState<PhysicalDrive | null>(null);
 
   const [appName, setAppName] = useState("Self-Host NAS");
-  const [livePath, setLivePath] = useState("/mnt/disk1");
+  const [livePath, setLivePath] = useState("");
   const [pcPath, setPcPath] = useState("");
   const [backupPath, setBackupPath] = useState("");
   const [immichOn, setImmichOn] = useState(true);
+  const [immichMlOn, setImmichMlOn] = useState(true);
   const [fbOn, setFbOn] = useState(true);
   const [sambaOn, setSambaOn] = useState(true);
   const [mirrorOn, setMirrorOn] = useState(true);
@@ -48,6 +66,7 @@ export function WizardPage({ onCompleted }: { onCompleted: () => void }) {
   const [schedMode, setSchedMode] = useState<"5x" | "1x">("5x");
   const [singleTime, setSingleTime] = useState("02:00");
   const [busy, setBusy] = useState(false);
+  const [deployMsg, setDeployMsg] = useState("");
   const [err, setErr] = useState("");
 
   const loadWizardState = () => {
@@ -56,14 +75,30 @@ export function WizardPage({ onCompleted }: { onCompleted: () => void }) {
         setMounts(data.candidate_mounts);
         setTopology(data.topology ?? null);
         setAlerts(data.alerts ?? []);
+        setHw(data.hardware ?? null);
+        setRec(data.storage_recommendation ?? null);
         setAppName(data.config.app.name);
-        setLivePath(data.config.storage.live_path);
+
+        const r = data.storage_recommendation;
+        const initLive = data.config.storage.live_path || r?.recommended_live_path || "/mnt/disk1";
+        const initBk = data.config.app.wizard_completed
+          ? data.config.storage.backup_path
+          : data.config.storage.backup_path || r?.recommended_backup_path || "";
+
+        setLivePath(initLive);
         setPcPath(data.config.storage.pc_data_path);
-        setBackupPath(data.config.storage.backup_path);
-        setImmichOn(data.config.modules.immich.enabled);
+        setBackupPath(initBk);
+
+        const firstRun = !data.config.app.wizard_completed;
+        setImmichOn(firstRun && data.hardware ? data.hardware.immich_recommended : data.config.modules.immich.enabled);
+        setImmichMlOn(
+          firstRun && data.hardware
+            ? data.hardware.ml_recommended
+            : data.config.modules.immich.ml_enabled ?? true,
+        );
         setFbOn(data.config.modules.filebrowser.enabled);
         setSambaOn(data.config.modules.samba.enabled);
-        setMirrorOn(data.config.modules.mirror_backup.enabled);
+        setMirrorOn(firstRun ? Boolean(initBk) : data.config.modules.mirror_backup.enabled);
         setIncludePc(data.config.modules.mirror_backup.include_pc_data);
         setSchedMode(data.config.modules.mirror_backup.schedule_mode);
         setSingleTime(data.config.modules.mirror_backup.single_time);
@@ -91,8 +126,9 @@ export function WizardPage({ onCompleted }: { onCompleted: () => void }) {
   const applySetup = async () => {
     setBusy(true);
     setErr("");
+    setDeployMsg("");
     try {
-      await apiFetch("/api/wizard/apply", {
+      const res = await apiFetch<{ ok: boolean; deploy_queued?: boolean }>("/api/wizard/apply", {
         method: "POST",
         body: JSON.stringify({
           app_name: appName,
@@ -101,15 +137,28 @@ export function WizardPage({ onCompleted }: { onCompleted: () => void }) {
           live_path: livePath,
           pc_data_path: pcPath,
           backup_path: backupPath,
+          single_disk_mode: livePath.startsWith("/srv/"),
           enable_immich: immichOn,
+          immich_ml_enabled: immichMlOn,
+          immich_memory_limit_mb: hw?.recommended_immich_mem_mb ?? 0,
           enable_filebrowser: fbOn,
           enable_samba: sambaOn,
           enable_mirror_backup: mirrorOn && Boolean(backupPath),
           include_pc_data_in_backup: includePc,
           schedule_mode: schedMode,
           single_time: singleTime,
+          deploy_stacks: true,
         }),
       });
+      if (res.deploy_queued) {
+        setDeployMsg(t.wizard.deployingStacks);
+        for (let i = 0; i < 6; i++) {
+          await new Promise((r) => window.setTimeout(r, 1200));
+          const st = await apiFetch<DeployStatus>("/api/services/deploy-status").catch(() => null);
+          if (!st || !st.running) break;
+          setDeployMsg(st.message || t.wizard.deployingStacks);
+        }
+      }
       onCompleted();
     } catch (e) {
       setErr(e instanceof Error ? e.message : "Failed to save wizard configuration");
@@ -154,6 +203,24 @@ export function WizardPage({ onCompleted }: { onCompleted: () => void }) {
 
         {step === 1 && (
           <div style={{ display: "flex", flexDirection: "column", gap: "0.95rem" }}>
+            {hw && (
+              <div className="alert-item alert-info">
+                <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", gap: "0.5rem" }}>
+                  <span style={{ display: "inline-flex", alignItems: "center", gap: "0.45rem", fontWeight: 600, color: "var(--info)" }}>
+                    <Cpu size={16} aria-hidden="true" />
+                    <span>{t.wizard.hwProfileTitle}</span>
+                  </span>
+                  <div className="topbar-group">
+                    <StatusBadge kind={hw.tier === "minimal" ? "warn" : "ok"} label={`${hw.ram_total_h} RAM · ${hw.cpu_cores}C (${hw.tier})`} />
+                    <span className="badge badge-neutral ltr">Swap: {hw.swap_total_h}</span>
+                  </div>
+                </div>
+                <span className="field-hint" style={{ color: "var(--text-primary)" }}>
+                  {lang === "fa" ? hw.summary_fa : hw.summary_en}
+                </span>
+              </div>
+            )}
+
             <div className="field">
               <label htmlFor="wiz-name">{t.settings.appName}</label>
               <input id="wiz-name" className="input" value={appName} onChange={(e) => setAppName(e.target.value)} />
@@ -168,7 +235,14 @@ export function WizardPage({ onCompleted }: { onCompleted: () => void }) {
                       {`\u2066${m.target} — ${m.size_h} (${m.avail_h} free · ${m.physical_disks.join(", ")})\u2069`}
                     </option>
                   ))}
-                  {!mounts.some((m) => m.target === livePath) && <option value={livePath}>{livePath}</option>}
+                  {rec?.single_disk_candidate && !mounts.some((m) => m.target === rec.single_disk_candidate) && (
+                    <option value={rec.single_disk_candidate}>
+                      {`${rec.single_disk_candidate} — ${t.wizard.singleDiskOption}`}
+                    </option>
+                  )}
+                  {livePath && !mounts.some((m) => m.target === livePath) && livePath !== rec?.single_disk_candidate && (
+                    <option value={livePath}>{livePath}</option>
+                  )}
                 </select>
               </div>
 
@@ -199,7 +273,7 @@ export function WizardPage({ onCompleted }: { onCompleted: () => void }) {
               </div>
             </div>
 
-            <PreflightAlerts alerts={alerts} />
+            <PreflightAlerts alerts={[...alerts, ...(hw?.advisories ?? [])]} />
 
             <div style={{ display: "flex", flexDirection: "column", gap: "0.45rem" }}>
               <span style={{ fontSize: "0.84rem", fontWeight: 600 }}>{t.storage.topologyTitle}</span>
@@ -210,6 +284,7 @@ export function WizardPage({ onCompleted }: { onCompleted: () => void }) {
                 backupPath={backupPath}
                 onAssignRole={assignRole}
                 onRequestMount={(vol) => setMountTarget(vol)}
+                onPrepareRaw={(drv) => setRawTarget(drv)}
               />
             </div>
           </div>
@@ -236,6 +311,16 @@ export function WizardPage({ onCompleted }: { onCompleted: () => void }) {
                 </label>
               ))}
             </div>
+
+            {immichOn && (
+              <label className="drive-box" style={{ flexDirection: "row", gap: "0.65rem", alignItems: "flex-start", cursor: "pointer" }}>
+                <input type="checkbox" style={{ marginBlockStart: "0.25rem", flexShrink: 0 }} checked={immichMlOn} onChange={(e) => setImmichMlOn(e.target.checked)} />
+                <span style={{ display: "flex", flexDirection: "column", gap: "0.15rem" }}>
+                  <strong style={{ fontSize: "0.86rem" }}>{t.wizard.immichMlToggle}</strong>
+                  <span className="field-hint">{t.wizard.immichMlHint}</span>
+                </span>
+              </label>
+            )}
 
             <div className="alert-item alert-info">
               <strong style={{ fontSize: "0.84rem", color: "var(--info)" }}>{t.shares.goalImmichTitle}</strong>
@@ -281,6 +366,7 @@ export function WizardPage({ onCompleted }: { onCompleted: () => void }) {
           </div>
         )}
 
+        {deployMsg && <div className="badge badge-info">{deployMsg}</div>}
         {err && <div className="badge badge-danger">{err}</div>}
 
         <div className="card-header">
@@ -301,6 +387,15 @@ export function WizardPage({ onCompleted }: { onCompleted: () => void }) {
         volume={mountTarget}
         onClose={() => setMountTarget(null)}
         onMounted={(target) => {
+          loadWizardState();
+          if (!backupPath && target) setBackupPath(target);
+        }}
+      />
+
+      <PrepareRawDiskModal
+        drive={rawTarget}
+        onClose={() => setRawTarget(null)}
+        onPrepared={(target) => {
           loadWizardState();
           if (!backupPath && target) setBackupPath(target);
         }}

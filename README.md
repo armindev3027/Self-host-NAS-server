@@ -4,11 +4,11 @@ A modular, lightweight control plane for turning an Ubuntu or Debian machine int
 
 ## Features
 
-- **Unified Entry Point (Port `80` via Caddy):** Hub UI at `/`, FileBrowser & WebDAV at `/files/`, API at `/api/`, with zero port juggling.
-- **First-Run Security & Guided Wizard:** Creates a `bcrypt`-secured admin account (`HttpOnly` HMAC-signed cookie sessions), discovers mounted filesystems and physical block devices (`lsblk`, LVM, `smartctl`), and warns if a backup path shares a physical HDD with your live data pool.
-- **Modular Core + Optional Stacks (`config.yaml`):** Run only **Immich**, only **Files + Samba**, or the full stack with automated cross-disk PostgreSQL dumps, `rsync` mirrors, 30-day deleted-file retention, and optional custom watch directories.
-- **Bilingual Minimal UI:** Built with React + TypeScript + Vite (`EN` LTR and `FA` RTL switcher, automatic Light/Dark/System color scheme, and `Ctrl+K` quick jump palette).
-- **Clean Modular Codebase:** Single-purpose FastAPI routers/services and focused React pages with zero monolithic files.
+- **Unified Entry Point (Port `80` via Caddy & `<hostname>.local` via Avahi mDNS):** Hub UI at `/`, FileBrowser & WebDAV at `/files/`, API at `/api/`, with zero port juggling.
+- **Resource-Aware Hardware Profiler & Guided Setup Wizard:** Automatically detects CPU, RAM tier (`minimal` / `balanced` / `full`), Swap, port conflicts, single-disk fallback (`/srv/selfhost-nas`), raw unformatted drives (guided safe `ext4` initialization), LVM pools, and cross-disk backup isolation.
+- **Automatic Stack Orchestration & Existing Stack Adoption:** Deploys and tunes **Immich** (with optional ML toggle & memory limits for 2–4 GB hosts), **FileBrowser Quantum** (auto-hiding `lost+found`, synced web/WebDAV accounts), **Samba**, and automated cross-disk backups — while safely adopting pre-existing containers non-destructively.
+- **Proactive Alerts & In-UI Archive Recovery:** Health alert banner across storage/SMART/backups/containers, optional Telegram Bot or Webhook alerts, interactive 30-day deleted-file browser/restore UI, and downloadable Postgres DB & config snapshots.
+- **Bilingual Accessible UI (`EN` / `FA`):** React + TypeScript + Vite with URL hash routing, `Ctrl+K` quick jump, safe `<dialog>` confirmations, and automatic Light/Dark/System theme.
 
 ## Architecture
 
@@ -22,20 +22,17 @@ Immich Mobile App ─▶ Port 2283       Immich Stack (stats & health surfaced i
 Windows / macOS   ─▶ Port 445        Samba LAN Shares
 ```
 
-## Quick Start (Ubuntu / Debian)
+## Quick Start (Ubuntu 22.04+ / Debian 12+)
+
+One command installs system packages, Docker Engine/Compose (if absent), builds the Web UI (automatically via local Node >= 20 or a temporary `node:20-alpine` build container), configures Avahi/Samba, and starts the Hub:
 
 ```bash
 git clone https://github.com/armindev3027/Self-host-NAS-server.git
 cd Self-host-NAS-server
-
-# Build frontend static bundle (Node.js >= 20)
-cd frontend && npm ci && npm run build && cd ..
-
-# Install backend runtime, systemd services, and Caddy reverse proxy
 sudo ./scripts/install.sh
 ```
 
-Then open `http://<server-ip>/` in your browser to create the administrator account and complete the 3-step Setup Wizard.
+Then open `http://<server-ip>/` (or `http://<hostname>.local/`) in your browser to create your admin account and complete the 3-step Setup Wizard. Re-running `sudo ./scripts/install.sh` safely upgrades application files while preserving `/etc/selfhost-nas/config.yaml` and `.env`.
 
 ## Project Layout
 
@@ -81,7 +78,7 @@ npm run build
 
 - Keep runtime secrets and host-specific configuration in `/etc/selfhost-nas/.env` and `/etc/selfhost-nas/config.yaml` (never commit them to git).
 - The control plane binds exclusively to `127.0.0.1:8090` behind Caddy and protects mutating endpoints with CSRF header enforcement + signed session cookies.
-- Destructive disk formatting is intentionally excluded from the web wizard; prepare/format drives safely via OS tooling before assigning mount paths in the Hub.
+- Raw disk initialization (`PrepareRawDiskModal`) is strictly locked to unpartitioned, non-OS, unmounted disks and requires manual device-name confirmation + explicit wipe consent; partitioned drives with data can be safely mounted without formatting.
 
 ## License
 

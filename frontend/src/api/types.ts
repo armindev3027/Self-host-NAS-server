@@ -32,7 +32,7 @@ export interface SmartDisk {
   name: string;
   model: string;
   size_h: string;
-  passed: boolean;
+  passed: boolean | null;
   temp_c: number | null;
   power_hours: number | null;
   reallocated: number;
@@ -47,6 +47,58 @@ export interface AppShortcut {
   description: string;
   healthy: boolean | null;
   builtin: boolean;
+}
+
+export interface SystemAlert {
+  code: string;
+  severity: "error" | "warn" | "info" | "ok";
+  page: PageKey;
+  title_en: string;
+  title_fa: string;
+  detail_en: string;
+  detail_fa: string;
+}
+
+export interface HardwareProfile {
+  tier: "minimal" | "balanced" | "full";
+  cpu_cores: number;
+  arch: string;
+  ram_gb: number;
+  ram_total_h: string;
+  ram_avail_h: string;
+  swap_total_h: string;
+  root_free_h: string;
+  docker_ready: boolean;
+  immich_recommended: boolean;
+  ml_recommended: boolean;
+  recommended_immich_mem_mb: number;
+  summary_en: string;
+  summary_fa: string;
+  advisories: PreflightAlert[];
+}
+
+export interface StorageRecommendation {
+  recommended_live_path: string;
+  recommended_backup_path: string;
+  single_disk_mode: boolean;
+  single_disk_candidate: string;
+  mirror_recommended: boolean;
+}
+
+export interface DeployStatus {
+  running: boolean;
+  phase: string;
+  message: string;
+  error: string | null;
+  results: Record<string, string>;
+}
+
+export interface ArchiveFileItem {
+  rel_path: string;
+  name: string;
+  size: number;
+  size_h: string;
+  mtime: string;
 }
 
 export interface OverviewResponse {
@@ -74,6 +126,8 @@ export interface OverviewResponse {
   };
   backup: BackupSummary;
   apps: AppShortcut[];
+  alerts?: SystemAlert[];
+  hardware?: HardwareProfile;
 }
 
 export interface BackupPair {
@@ -99,7 +153,7 @@ export interface BackupSummary {
     retention_days: number;
   };
   pairs?: BackupPair[];
-  custom_watch_dirs?: { name: string; path: string; exists: boolean; human: string; files: number }[];
+  custom_watch_dirs?: { name: string; path: string; backup_to_mirror?: boolean; exists: boolean; human: string; files: number }[];
   db_dumps?: { name: string; size_h: string; mtime: string }[];
   sys_tarballs?: { name: string; size_h: string; mtime: string }[];
   deleted_archive?: { category: string; date: string; human: string; files: number }[];

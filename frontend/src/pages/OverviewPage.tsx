@@ -1,4 +1,4 @@
-import { ArrowUpRight, HardDrive, RefreshCw, Server, ShieldCheck } from "lucide-react";
+import { AlertTriangle, ArrowUpRight, HardDrive, RefreshCw, Server, ShieldCheck } from "lucide-react";
 import type { OverviewResponse, PageKey } from "../api/types";
 import { ProgressBar } from "../components/ProgressBar";
 import { RingGauge } from "../components/RingGauge";
@@ -76,6 +76,31 @@ export function OverviewPage({
           )}
         </div>
       </section>
+
+      {Boolean(data.alerts?.length) && (
+        <section style={{ display: "flex", flexDirection: "column", gap: "0.5rem" }} aria-label={t.alerts.centerTitle}>
+          {data.alerts!.map((al) => (
+            <button
+              key={al.code}
+              type="button"
+              className={`alert-item alert-${al.severity}`}
+              style={{ textAlign: "start", cursor: "pointer" }}
+              onClick={() => onNavigate(al.page)}
+            >
+              <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "0.5rem", width: "100%" }}>
+                <span style={{ display: "inline-flex", alignItems: "center", gap: "0.45rem", fontWeight: 600, fontSize: "0.86rem" }}>
+                  <AlertTriangle size={15} aria-hidden="true" />
+                  <span>{lang === "fa" ? al.title_fa : al.title_en}</span>
+                </span>
+                <span className="badge badge-neutral">{t.common.open}</span>
+              </div>
+              <span className="field-hint" style={{ color: "var(--text-primary)" }}>
+                {lang === "fa" ? al.detail_fa : al.detail_en}
+              </span>
+            </button>
+          ))}
+        </section>
+      )}
 
       <section className="card-grid" aria-label={t.overview.title}>
         <StatCard

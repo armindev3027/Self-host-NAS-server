@@ -124,6 +124,7 @@ def _write_and_reload_smb(global_lines: list[str], shares: dict[str, dict[str, A
     out_lines = list(global_lines) if global_lines else [
         "[global]",
         "   workgroup = WORKGROUP",
+        "   server min protocol = SMB2",
         "   security = user",
         "   map to guest = Never",
     ]
@@ -139,7 +140,7 @@ def _write_and_reload_smb(global_lines: list[str], shares: dict[str, dict[str, A
             path.write_text(backup_txt, encoding="utf-8")
         return False, tp.stderr.strip() or "Invalid smb.conf syntax"
 
-    run_cmd(["systemctl", "reload", "smbd"], timeout=8)
+    run_cmd(["systemctl", "reload-or-restart", "smbd"], timeout=8)
     return True, "Samba configuration saved and reloaded"
 
 

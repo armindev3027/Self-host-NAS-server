@@ -7,6 +7,7 @@ from pydantic import BaseModel, Field
 
 from ..config import load_config
 from ..deps import require_auth, require_csrf
+from ..services.filebrowser_sync import remove_filebrowser_user, sync_filebrowser_user
 from ..services.samba_manager import (
     create_samba_user,
     delete_samba_share,
@@ -35,10 +36,12 @@ class CreateUserRequest(BaseModel):
     password: str
     create_private_share: bool = False
     share_names: list[str] = Field(default_factory=list)
+    sync_filebrowser: bool = True
 
 
 class UpdatePasswordRequest(BaseModel):
     new_password: str
+    sync_filebrowser: bool = True
 
 
 class UpdateUserAccessRequest(BaseModel):
@@ -90,7 +93,10 @@ def add_user(body: CreateUserRequest) -> dict:
     )
     if not ok:
         raise HTTPException(status_code=400, detail=msg)
-    return {"ok": True, "message": msg}
+    fb_note = ""
+    if body.sync_filebrowser:
+        _, fb_note = sync_filebrowser_user(cfg, body.username.strip(), body.password)
+    return {"ok": True, "message": f"{msg} · {fb_note}" if fb_note else msg}
 
 
 @router.put("/users/{username}/password", dependencies=[Depends(require_csrf)])
@@ -98,7 +104,11 @@ def set_user_password(username: str, body: UpdatePasswordRequest) -> dict:
     ok, msg = update_samba_password(username, body.new_password)
     if not ok:
         raise HTTPException(status_code=400, detail=msg)
-    return {"ok": True, "message": msg}
+    fb_note = ""
+    if body.sync_filebrowser:
+        cfg = load_config()
+        _, fb_note = sync_filebrowser_user(cfg, username.strip(), body.new_password)
+    return {"ok": True, "message": f"{msg} · {fb_note}" if fb_note else msg}
 
 
 @router.put("/users/{username}/access", dependencies=[Depends(require_csrf)])
@@ -111,9 +121,12 @@ def set_user_access(username: str, body: UpdateUserAccessRequest) -> dict:
 
 
 @router.delete("/users/{username}", dependencies=[Depends(require_csrf)])
-def remove_user(username: str) -> dict:
+def remove_user(username: str, remove_filebrowser: bool = True) -> dict:
     cfg = load_config()
     ok, msg = delete_samba_user(cfg, username)
     if not ok:
         raise HTTPException(status_code=400, detail=msg)
-    return {"ok": True, "message": msg}
+    fb_note = ""
+    if remove_filebrowser:
+        _, fb_note = remove_filebrowser_user(cfg, username.strip())
+    return {"ok": True, "message": f"{msg} · {fb_note}" if fb_note else msg}

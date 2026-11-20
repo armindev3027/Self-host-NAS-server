@@ -1,10 +1,12 @@
 import { RefreshCw } from "lucide-react";
 import { useEffect, useId, useState } from "react";
 import { apiFetch } from "../api/client";
-import type { DiskTopology, DiskVolume, IsolationReport, MountUsage, PreflightAlert, SmartDisk } from "../api/types";
+import type { DiskTopology, DiskVolume, IsolationReport, MountUsage, PhysicalDrive, PreflightAlert, SmartDisk } from "../api/types";
+import { ConfirmModal } from "../components/ConfirmModal";
 import { DriveTopology } from "../components/DriveTopology";
 import { MountModal } from "../components/MountModal";
 import { PreflightAlerts } from "../components/PreflightAlerts";
+import { PrepareRawDiskModal } from "../components/PrepareRawDiskModal";
 import { ProgressBar } from "../components/ProgressBar";
 import { SquircleIcon } from "../components/SquircleIcon";
 import { StatusBadge } from "../components/StatusBadge";
@@ -17,12 +19,22 @@ interface StoragePayload {
   isolation: IsolationReport;
   topology?: DiskTopology;
   alerts?: PreflightAlert[];
+  assigned_roles?: {
+    live_path: string;
+    pc_data_path: string;
+    backup_path: string;
+    archive_path: string;
+    single_disk_mode: boolean;
+  };
 }
 
 export function StoragePage({ onNotify }: { onNotify?: (msg: string) => void }) {
-  const { t } = useI18n();
+  const { lang, t } = useI18n();
   const [data, setData] = useState<StoragePayload | null>(null);
   const [mountTarget, setMountTarget] = useState<DiskVolume | null>(null);
+  const [rawTarget, setRawTarget] = useState<PhysicalDrive | null>(null);
+  const [pendingRole, setPendingRole] = useState<{ mp: string; role: "live" | "pc" | "backup" } | null>(null);
+  const [busyRole, setBusyRole] = useState(false);
   const smartCapId = useId();
   const lvmCapId = useId();
 
@@ -33,6 +45,23 @@ export function StoragePage({ onNotify }: { onNotify?: (msg: string) => void }) 
   useEffect(() => {
     load(false);
   }, []);
+
+  const applyRole = async (mp: string, role: "live" | "pc" | "backup") => {
+    setBusyRole(true);
+    try {
+      const r = await apiFetch<{ message: string }>("/api/storage/assign-role", {
+        method: "POST",
+        body: JSON.stringify({ mount_path: mp, role }),
+      });
+      onNotify?.(r.message);
+      setPendingRole(null);
+      load(true);
+    } catch (ex) {
+      onNotify?.(ex instanceof Error ? ex.message : "Failed to update storage role");
+    } finally {
+      setBusyRole(false);
+    }
+  };
 
   if (!data) return <div className="card">{t.common.loading}</div>;
 
@@ -68,7 +97,18 @@ export function StoragePage({ onNotify }: { onNotify?: (msg: string) => void }) 
 
         <DriveTopology
           topology={data.topology}
+          livePath={data.assigned_roles?.live_path}
+          pcPath={data.assigned_roles?.pc_data_path}
+          backupPath={data.assigned_roles?.backup_path}
+          onAssignRole={(mp, role) => {
+            if (role === "live") {
+              setPendingRole({ mp, role });
+            } else {
+              applyRole(mp, role);
+            }
+          }}
           onRequestMount={(vol) => setMountTarget(vol)}
+          onPrepareRaw={(drv) => setRawTarget(drv)}
         />
       </section>
 
@@ -100,9 +140,9 @@ export function StoragePage({ onNotify }: { onNotify?: (msg: string) => void }) 
             <caption className="visually-hidden">{t.storage.physicalDrives}</caption>
             <thead>
               <tr>
-                <th scope="col">Device</th>
-                <th scope="col">Model</th>
-                <th scope="col">Capacity</th>
+                <th scope="col">{t.storage.colDevice}</th>
+                <th scope="col">{t.storage.colModel}</th>
+                <th scope="col">{t.storage.colCapacity}</th>
                 <th scope="col">{t.storage.temp}</th>
                 <th scope="col">{t.storage.hours}</th>
                 <th scope="col">{t.storage.badSectors}</th>
@@ -118,7 +158,12 @@ export function StoragePage({ onNotify }: { onNotify?: (msg: string) => void }) 
                   <td className="num"><span className="ltr">{d.temp_c != null ? `${d.temp_c}°C` : "—"}</span></td>
                   <td className="num"><span className="ltr">{d.power_hours != null ? `${d.power_hours}h` : "—"}</span></td>
                   <td className="num">{d.reallocated + d.pending + d.uncorrectable}</td>
-                  <td><StatusBadge kind={d.passed ? "ok" : "danger"} label={d.passed ? "PASSED" : "WARN"} /></td>
+                  <td>
+                    <StatusBadge
+                      kind={d.passed === true ? "ok" : d.passed === false ? "danger" : "neutral"}
+                      label={d.passed === true ? "PASSED" : d.passed === false ? "WARN" : "N/A"}
+                    />
+                  </td>
                 </tr>
               ))}
             </tbody>
@@ -139,10 +184,10 @@ export function StoragePage({ onNotify }: { onNotify?: (msg: string) => void }) 
                 <table className="data-table" id={lvmCapId}>
                   <thead>
                     <tr>
-                      <th scope="col">Volume</th>
-                      <th scope="col">VG</th>
-                      <th scope="col">Size</th>
-                      <th scope="col">Attr</th>
+                      <th scope="col">{t.storage.colVolume}</th>
+                      <th scope="col">{t.storage.colVg}</th>
+                      <th scope="col">{t.storage.colSize}</th>
+                      <th scope="col">{t.storage.colAttr}</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -168,6 +213,32 @@ export function StoragePage({ onNotify }: { onNotify?: (msg: string) => void }) 
         onMounted={(_, msg) => {
           onNotify?.(msg);
           load(true);
+        }}
+      />
+
+      <PrepareRawDiskModal
+        drive={rawTarget}
+        onClose={() => setRawTarget(null)}
+        onPrepared={(_, msg) => {
+          onNotify?.(msg);
+          load(true);
+        }}
+      />
+
+      <ConfirmModal
+        open={Boolean(pendingRole)}
+        title={t.storage.assignLive}
+        message={
+          lang === "fa"
+            ? `مسیر فضای اصلی و زنده (Immich و CloudData) به ${pendingRole?.mp ?? ""} تغییر کند؟ در صورت جابجایی دیسک فعال، پس از ذخیره استک‌ها را از بخش سرویس‌ها همگام کنید.`
+            : `Set primary Live Pool path to ${pendingRole?.mp ?? ""}? Re-sync managed stacks from Services afterwards if moving an active pool.`
+        }
+        confirmLabel={t.storage.assignLive}
+        danger={false}
+        busy={busyRole}
+        onCancel={() => setPendingRole(null)}
+        onConfirm={() => {
+          if (pendingRole) applyRole(pendingRole.mp, pendingRole.role);
         }}
       />
     </>

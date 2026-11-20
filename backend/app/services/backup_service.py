@@ -6,6 +6,7 @@ import datetime
 import gzip
 import os
 import re
+import shutil
 import threading
 import time
 from collections import deque
@@ -163,7 +164,10 @@ def get_backup_summary(cfg: HubConfig) -> dict[str, Any]:
             "synced": s_st["files"] == d_st["files"] and s_st["bytes"] == d_st["bytes"],
         })
 
-    custom_dirs = [{"name": w.name, "path": w.path, **dir_stats(w.path)} for w in cfg.storage.custom_watch_dirs]
+    custom_dirs = [
+        {"name": w.name, "path": w.path, "backup_to_mirror": w.backup_to_mirror, **dir_stats(w.path)}
+        for w in cfg.storage.custom_watch_dirs
+    ]
     with _VERIFY_LOCK:
         verify_copy = dict(_VERIFY_STATE)
 
@@ -312,3 +316,100 @@ def prune_deleted_now(cfg: HubConfig) -> tuple[bool, str]:
     run_cmd(["find", str(del_dir), "-mindepth", "2", "-type", "d", "-empty", "-delete"], timeout=15)
     _STAT_CACHE.clear()
     return True, "Pruned expired archived files"
+
+
+def _validate_archive_day_dir(cfg: HubConfig, category: str, date_tag: str) -> Path | None:
+    if category not in ("Immich", "CloudData", "PC_Data"):
+        return None
+    if not re.match(r"^\d{4}-\d{2}-\d{2}$", date_tag):
+        return None
+    base = Path(cfg.modules.mirror_backup.backup_root).resolve() / "_Deleted_Archive" / category
+    day_dir = (base / date_tag).resolve()
+    if not day_dir.is_relative_to(base) or not day_dir.is_dir():
+        return None
+    return day_dir
+
+
+def list_archive_entries(cfg: HubConfig, category: str, date_tag: str, limit: int = 200) -> list[dict[str, Any]]:
+    """List files stored under a specific _Deleted_Archive/<category>/<date> folder safely."""
+    day_dir = _validate_archive_day_dir(cfg, category, date_tag)
+    if not day_dir:
+        return []
+    items: list[dict[str, Any]] = []
+    for root, _, files in os.walk(day_dir):
+        for fname in files:
+            full = Path(root) / fname
+            try:
+                st = full.stat()
+                rel = full.relative_to(day_dir).as_posix()
+                items.append({
+                    "rel_path": rel,
+                    "name": fname,
+                    "size": st.st_size,
+                    "size_h": fmt_bytes(st.st_size),
+                    "mtime": datetime.datetime.fromtimestamp(st.st_mtime).strftime("%Y-%m-%d %H:%M"),
+                })
+            except OSError:
+                continue
+            if len(items) >= limit:
+                return sorted(items, key=lambda x: x["rel_path"])
+    return sorted(items, key=lambda x: x["rel_path"])
+
+
+def restore_archive_entry(
+    cfg: HubConfig,
+    category: str,
+    date_tag: str,
+    rel_path: str,
+    mode: str = "restored_folder",
+) -> tuple[bool, str, str]:
+    """Safely copy an archived deleted file back to a recovery directory or live location."""
+    day_dir = _validate_archive_day_dir(cfg, category, date_tag)
+    if not day_dir:
+        return False, "Invalid archive category or date", ""
+    clean_rel = rel_path.strip().lstrip("/\\")
+    if not clean_rel or ".." in clean_rel.split("/") or ".." in clean_rel.split("\\"):
+        return False, "Invalid archive relative path", ""
+    src = (day_dir / clean_rel).resolve()
+    if not src.is_relative_to(day_dir) or not src.is_file():
+        return False, "Archived file not found", ""
+
+    live = Path(cfg.storage.live_path)
+    if mode == "original":
+        if category == "Immich":
+            dest_root = live / cfg.modules.immich.upload_subpath
+        elif category == "PC_Data" and cfg.storage.pc_data_path:
+            dest_root = Path(cfg.storage.pc_data_path)
+        else:
+            dest_root = live
+    else:
+        dest_root = live / "CloudData" / "_Restored_From_Backup" / category / date_tag
+
+    dest = (dest_root / clean_rel).resolve()
+    if not dest.is_relative_to(dest_root.resolve()):
+        return False, "Target path validation failed", ""
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    if dest.exists():
+        stem = dest.stem
+        suf = dest.suffix
+        dest = dest.with_name(f"{stem}.restored_{int(time.time())}{suf}")
+    shutil.copy2(src, dest)
+    return True, f"Restored to {dest}", str(dest)
+
+
+def resolve_safe_backup_download(cfg: HubConfig, kind: str, filename: str) -> Path | None:
+    """Resolve a PostgreSQL dump or system config tarball safely without path traversal."""
+    if kind == "db":
+        base = Path(cfg.modules.mirror_backup.backup_root).resolve() / "Immich_DB"
+        pat = re.compile(r"^immich-postgres-[A-Za-z0-9_.-]+\.sql\.gz$")
+    elif kind == "sys":
+        base = Path(cfg.modules.mirror_backup.backup_root).resolve() / "System_Configs"
+        pat = re.compile(r"^system-configs-[A-Za-z0-9_.-]+\.tar\.gz$")
+    else:
+        return None
+    if not pat.match(filename):
+        return None
+    target = (base / filename).resolve()
+    if not target.is_relative_to(base) or not target.is_file():
+        return None
+    return target

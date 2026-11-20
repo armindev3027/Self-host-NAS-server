@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from fastapi import APIRouter, Depends, HTTPException
+from pydantic import BaseModel
 
 from ..config import load_config
 from ..deps import require_auth, require_csrf
@@ -13,8 +14,13 @@ from ..services.docker_service import (
     list_containers,
     list_systemd_units,
 )
+from ..services.stack_orchestrator import get_deploy_status, inspect_stack_ownership, trigger_reconcile_stacks
 
 router = APIRouter(prefix="/api/services", tags=["services"], dependencies=[Depends(require_auth)])
+
+
+class ReconcileRequest(BaseModel):
+    force_hub_manage: bool = False
 
 
 @router.get("/list")
@@ -26,7 +32,23 @@ def get_services() -> dict:
     return {
         "containers": list_containers(cfg),
         "units": list_systemd_units(units),
+        "stack_ownership": inspect_stack_ownership(cfg),
+        "deploy": get_deploy_status(),
     }
+
+
+@router.get("/deploy-status")
+def read_deploy_status() -> dict:
+    return get_deploy_status()
+
+
+@router.post("/reconcile", dependencies=[Depends(require_csrf)])
+def trigger_reconcile(body: ReconcileRequest | None = None) -> dict:
+    cfg = load_config()
+    ok, msg = trigger_reconcile_stacks(cfg, force_hub_manage=bool(body and body.force_hub_manage))
+    if not ok:
+        raise HTTPException(status_code=409, detail=msg)
+    return {"ok": True, "message": msg}
 
 
 @router.get("/container/{name}/logs")

@@ -14,13 +14,28 @@ import { StoragePage } from "./pages/StoragePage";
 import { WizardPage } from "./pages/WizardPage";
 import { applyDefaultServerTheme } from "./utils/theme";
 
+const VALID_PAGES: PageKey[] = ["overview", "storage", "services", "backups", "shares", "settings"];
+
+function readPageFromHash(): PageKey {
+  const h = window.location.hash.replace(/^#/, "") as PageKey;
+  return VALID_PAGES.includes(h) ? h : "overview";
+}
+
 function HubRoot() {
   const { setLang, t } = useI18n();
   const [auth, setAuth] = useState<AuthState | null>(null);
   const [overview, setOverview] = useState<OverviewResponse | null>(null);
-  const [page, setPage] = useState<PageKey>("overview");
+  const [page, setPageState] = useState<PageKey>(readPageFromHash);
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [toast, setToast] = useState("");
+
+  const navigate = (next: PageKey) => {
+    setPageState(next);
+    const targetHash = `#${next}`;
+    if (window.location.hash !== targetHash) {
+      window.location.hash = targetHash;
+    }
+  };
 
   const notify = (msg: string) => {
     setToast(msg);
@@ -61,6 +76,18 @@ function HubRoot() {
   }, []);
 
   useEffect(() => {
+    const onHash = () => setPageState(readPageFromHash());
+    window.addEventListener("hashchange", onHash);
+    return () => window.removeEventListener("hashchange", onHash);
+  }, []);
+
+  useEffect(() => {
+    if (!auth) return;
+    const navLabel = t.nav[page] ?? "";
+    document.title = navLabel ? `${navLabel} | ${auth.app_name}` : auth.app_name;
+  }, [page, auth, t]);
+
+  useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
         e.preventDefault();
@@ -94,7 +121,7 @@ function HubRoot() {
         onCompleted={async () => {
           await refreshAuth();
           await loadOverview();
-          setPage("overview");
+          navigate("overview");
         }}
       />
     );
@@ -120,13 +147,14 @@ function HubRoot() {
     <Shell
       appName={auth.app_name}
       page={page}
-      onNavigate={setPage}
+      onNavigate={navigate}
       onOpenPalette={() => setPaletteOpen(true)}
       onLogout={handleLogout}
       showBackups={Boolean(overview?.backup?.enabled ?? true)}
       showShares={true}
+      alerts={overview?.alerts ?? []}
     >
-      {page === "overview" && (overview ? <OverviewPage data={overview} onRefresh={loadOverview} onNavigate={setPage} /> : <div className="card">{t.common.loading}</div>)}
+      {page === "overview" && (overview ? <OverviewPage data={overview} onRefresh={loadOverview} onNavigate={navigate} /> : <div className="card">{t.common.loading}</div>)}
       {page === "storage" && <StoragePage onNotify={notify} />}
       {page === "services" && <ServicesPage onNotify={notify} />}
       {page === "backups" && <BackupsPage onNotify={notify} />}
@@ -134,14 +162,14 @@ function HubRoot() {
       {page === "settings" && (
         <SettingsPage
           hubUsername={auth.username}
-          onNavigate={setPage}
+          onNavigate={navigate}
           onSaved={() => { refreshAuth(); loadOverview(); }}
           onRerunWizard={() => refreshAuth()}
           onNotify={notify}
         />
       )}
 
-      <CommandPalette open={paletteOpen} onClose={() => setPaletteOpen(false)} items={paletteItems} onSelectPage={setPage} />
+      <CommandPalette open={paletteOpen} onClose={() => setPaletteOpen(false)} items={paletteItems} onSelectPage={navigate} />
       {toast && <div role="status" aria-live="polite" className="toast-region">{toast}</div>}
     </Shell>
   );

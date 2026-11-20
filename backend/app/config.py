@@ -28,6 +28,7 @@ class AuthConfig(BaseModel):
 class CustomWatchDir(BaseModel):
     name: str
     path: str
+    backup_to_mirror: bool = False
 
 
 class StorageConfig(BaseModel):
@@ -35,6 +36,9 @@ class StorageConfig(BaseModel):
     pc_data_path: str = ""
     backup_path: str = "/mnt/storage2"
     archive_path: str = ""
+    single_disk_mode: bool = False
+    disk_warn_pct: int = 85
+    temp_warn_c: int = 52
     custom_watch_dirs: list[CustomWatchDir] = Field(default_factory=list)
 
 
@@ -43,6 +47,9 @@ class ImmichModule(BaseModel):
     url: str = ""
     port: int = 2283
     upload_subpath: str = "immich/upload"
+    ml_enabled: bool = True
+    memory_limit_mb: int = 0
+    managed_by_hub: bool = False
     postgres_container: str = "immich-postgres"
     server_container: str = "immich-server"
     containers: list[str] = Field(
@@ -61,6 +68,8 @@ class FileBrowserModule(BaseModel):
     backend_port: int = 8082
     container: str = "filebrowser"
     webdav_source: str = "CloudData"
+    managed_by_hub: bool = False
+    hide_system_dirs: bool = True
 
 
 class SambaShareDef(BaseModel):
@@ -91,11 +100,20 @@ class MirrorBackupModule(BaseModel):
     service_unit: str = "nas-mirror.service"
 
 
+class NotificationsConfig(BaseModel):
+    telegram_bot_token: str = ""
+    telegram_chat_id: str = ""
+    webhook_url: str = ""
+    notify_on_backup_fail: bool = True
+    notify_on_health_warn: bool = True
+
+
 class ModulesConfig(BaseModel):
     immich: ImmichModule = Field(default_factory=ImmichModule)
     filebrowser: FileBrowserModule = Field(default_factory=FileBrowserModule)
     samba: SambaModule = Field(default_factory=SambaModule)
     mirror_backup: MirrorBackupModule = Field(default_factory=MirrorBackupModule)
+    caddy_https: bool = False
 
 
 class CustomApp(BaseModel):
@@ -103,6 +121,7 @@ class CustomApp(BaseModel):
     url: str
     description: str = ""
     icon: str = "link"
+    proxy_path: str = ""
 
 
 class HubConfig(BaseModel):
@@ -110,6 +129,7 @@ class HubConfig(BaseModel):
     auth: AuthConfig = Field(default_factory=AuthConfig)
     storage: StorageConfig = Field(default_factory=StorageConfig)
     modules: ModulesConfig = Field(default_factory=ModulesConfig)
+    notifications: NotificationsConfig = Field(default_factory=NotificationsConfig)
     system_units: list[str] = Field(
         default_factory=lambda: ["docker.service", "smbd.service", "nmbd.service"]
     )

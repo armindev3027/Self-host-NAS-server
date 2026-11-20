@@ -2,11 +2,13 @@ import { Check, Copy, ExternalLink, FolderCheck, FolderPlus, KeyRound, Shield, T
 import { useEffect, useId, useState } from "react";
 import { apiFetch } from "../api/client";
 import type { ImmichUserItem, SambaShareItem, SambaUserItem, ShareLocationOption } from "../api/types";
+import { ConfirmModal } from "../components/ConfirmModal";
 import { SambaUserModal, type SambaUserModalMode } from "../components/SambaUserModal";
 import { ShareModal } from "../components/ShareModal";
 import { SquircleIcon } from "../components/SquircleIcon";
 import { StatusBadge } from "../components/StatusBadge";
 import { useI18n } from "../i18n";
+import { copyTextToClipboard } from "../utils/clipboard";
 
 interface SharesPayload {
   host_ip: string;
@@ -35,6 +37,8 @@ export function SharesPage({ onNotify }: { onNotify?: (msg: string) => void }) {
   const [userModalOpen, setUserModalOpen] = useState(false);
   const [userModalMode, setUserModalMode] = useState<SambaUserModalMode>("create");
   const [userModalTarget, setUserModalTarget] = useState<SambaUserItem | null>(null);
+  const [pendingDelete, setPendingDelete] = useState<{ kind: "share" | "user"; name: string } | null>(null);
+  const [deleting, setDeleting] = useState(false);
   const connCap = useId();
 
   const load = () => {
@@ -46,10 +50,14 @@ export function SharesPage({ onNotify }: { onNotify?: (msg: string) => void }) {
   }, []);
 
   const copyText = (id: string, text: string) => {
-    navigator.clipboard?.writeText(text).then(() => {
+    copyTextToClipboard(text).then((ok) => {
+      if (!ok) {
+        onNotify?.("Copy failed");
+        return;
+      }
       setCopiedId(id);
       window.setTimeout(() => setCopiedId(""), 1800);
-    }).catch(() => undefined);
+    });
   };
 
   const openUserModal = (mode: SambaUserModalMode, target: SambaUserItem | null) => {
@@ -58,23 +66,22 @@ export function SharesPage({ onNotify }: { onNotify?: (msg: string) => void }) {
     setUserModalOpen(true);
   };
 
-  const removeShare = async (name: string) => {
+  const executePendingDelete = async () => {
+    if (!pendingDelete) return;
+    setDeleting(true);
     try {
-      const r = await apiFetch<{ message: string }>(`/api/shares/share/${encodeURIComponent(name)}`, { method: "DELETE" });
+      const url =
+        pendingDelete.kind === "share"
+          ? `/api/shares/share/${encodeURIComponent(pendingDelete.name)}`
+          : `/api/shares/users/${encodeURIComponent(pendingDelete.name)}`;
+      const r = await apiFetch<{ message: string }>(url, { method: "DELETE" });
       onNotify?.(r.message);
+      setPendingDelete(null);
       load();
     } catch (ex) {
-      onNotify?.(ex instanceof Error ? ex.message : "Failed to remove share");
-    }
-  };
-
-  const removeUser = async (username: string) => {
-    try {
-      const r = await apiFetch<{ message: string }>(`/api/shares/users/${encodeURIComponent(username)}`, { method: "DELETE" });
-      onNotify?.(r.message);
-      load();
-    } catch (ex) {
-      onNotify?.(ex instanceof Error ? ex.message : "Failed to remove user");
+      onNotify?.(ex instanceof Error ? ex.message : "Delete failed");
+    } finally {
+      setDeleting(false);
     }
   };
 
@@ -86,6 +93,7 @@ export function SharesPage({ onNotify }: { onNotify?: (msg: string) => void }) {
 
   return (
     <>
+      <span className="visually-hidden" role="status" aria-live="polite">{copiedId ? t.common.copied : ""}</span>
       <div className="page-head">
         <div>
           <h1 className="page-title">{t.shares.title}</h1>
@@ -201,7 +209,7 @@ export function SharesPage({ onNotify }: { onNotify?: (msg: string) => void }) {
                         <KeyRound size={13} aria-hidden="true" /> {t.shares.changePassBtn}
                       </button>
                       {!u.is_primary_linux_user && (
-                        <button type="button" className="btn btn-danger btn-sm" onClick={() => removeUser(u.username)}>
+                        <button type="button" className="btn btn-danger btn-sm" onClick={() => setPendingDelete({ kind: "user", name: u.username })}>
                           <Trash2 size={13} aria-hidden="true" /> {t.shares.revokeUserBtn}
                         </button>
                       )}
@@ -316,7 +324,7 @@ export function SharesPage({ onNotify }: { onNotify?: (msg: string) => void }) {
                       {t.shares.editShareBtn}
                     </button>
                     {s.in_smb_conf && (
-                      <button type="button" className="btn btn-danger btn-sm" onClick={() => removeShare(s.name)}>
+                      <button type="button" className="btn btn-danger btn-sm" onClick={() => setPendingDelete({ kind: "share", name: s.name })}>
                         <Trash2 size={13} aria-hidden="true" /> {t.shares.deleteShareBtn}
                       </button>
                     )}
@@ -393,10 +401,10 @@ export function SharesPage({ onNotify }: { onNotify?: (msg: string) => void }) {
                 <table className="data-table">
                   <thead>
                     <tr>
-                      <th scope="col">User</th>
-                      <th scope="col">Group</th>
-                      <th scope="col">Client</th>
-                      <th scope="col">PID</th>
+                      <th scope="col">{t.shares.colUser}</th>
+                      <th scope="col">{t.shares.colGroup}</th>
+                      <th scope="col">{t.shares.colClient}</th>
+                      <th scope="col">{t.shares.colPid}</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -439,6 +447,16 @@ export function SharesPage({ onNotify }: { onNotify?: (msg: string) => void }) {
           onNotify?.(msg);
           load();
         }}
+      />
+
+      <ConfirmModal
+        open={Boolean(pendingDelete)}
+        title={pendingDelete?.kind === "share" ? t.shares.confirmDeleteShareTitle : t.shares.confirmDeleteUserTitle}
+        message={`${pendingDelete?.name ?? ""}: ${pendingDelete?.kind === "share" ? t.shares.confirmDeleteShareMsg : t.shares.confirmDeleteUserMsg}`}
+        confirmLabel={pendingDelete?.kind === "share" ? t.shares.deleteShareBtn : t.shares.revokeUserBtn}
+        busy={deleting}
+        onCancel={() => setPendingDelete(null)}
+        onConfirm={executePendingDelete}
       />
     </>
   );

@@ -188,6 +188,16 @@ def analyze_storage_preflight(
             )
             continue
 
+        if role_label == "Live Pool" and path_val.rstrip("/") == "/srv/selfhost-nas":
+            add_alert(
+                "single_disk_subpool",
+                "info",
+                "Single-disk root subpool selected (/srv/selfhost-nas)",
+                "حالت تک‌دیسک روی پوشه اختصاصی (/srv/selfhost-nas)",
+                "Stores NAS data inside a dedicated /srv folder on your primary drive. Add a dedicated second drive later to enable cross-disk mirror backups.",
+                "داده‌ها داخل پوشه اختصاصی /srv روی همان دیسک اصلی نگهداری می‌شوند. هر زمان هارد دوم اضافه کردید می‌توانید بکاپ آینه‌ای را فعال کنید.",
+            )
+
         vol = _find_volume_for_path(path_val, vols)
         if vol and vol["is_windows_fs"]:
             add_alert(
@@ -343,3 +353,46 @@ def mount_partition_safely(dev_path: str, mount_name: str, add_fstab: bool = Tru
                 fstab_path.write_text(txt.rstrip("\n") + "\n" + entry, encoding="utf-8")
 
     return True, f"Mounted {dev_path} at {target}", target
+
+
+def prepare_raw_disk_safely(
+    dev_path: str,
+    mount_name: str,
+    confirm_device_short: str,
+    confirm_wipe: bool,
+    label: str = "NAS_DATA",
+) -> tuple[bool, str, str]:
+    """Safely initialize an empty raw (unpartitioned) non-OS disk as GPT+ext4 and mount under /mnt/<name>."""
+    dev = dev_path.strip()
+    if not re.match(r"^/dev/(sd[a-z]+|nvme\d+n\d+|vd[a-z]+|mmcblk\d+)$", dev):
+        return False, "Invalid physical disk path", ""
+    short_name = Path(dev).name
+    if not confirm_wipe or confirm_device_short.strip() != short_name:
+        return False, f"Confirmation mismatch: type '{short_name}' and check erasure confirmation", ""
+
+    clean_name = mount_name.strip()
+    if not re.match(r"^[A-Za-z0-9][A-Za-z0-9_-]{1,31}$", clean_name):
+        return False, "Mount folder name must be 2–32 alphanumeric/underscore/dash characters", ""
+    clean_label = re.sub(r"[^A-Za-z0-9_-]", "_", label.strip() or "NAS_DATA")[:16] or "NAS_DATA"
+
+    topo = inspect_disk_topology()
+    drive = next((d for d in topo["drives"] if d["dev_path"] == dev), None)
+    if not drive:
+        return False, f"Disk {dev} not found", ""
+    if drive["hosts_os"]:
+        return False, f"Refusing to touch {dev}: hosts OS partition", ""
+    if not drive["is_raw"] or any(v.get("mountpoint") or v.get("is_os") or v.get("is_lvm_pv") for v in drive["volumes"]):
+        return False, f"Refusing to format {dev}: only completely unpartitioned/raw disks may be formatted here", ""
+
+    p_res = run_cmd(["parted", "-s", dev, "mklabel", "gpt", "mkpart", "primary", "ext4", "0%", "100%"], timeout=30)
+    if p_res.returncode != 0:
+        return False, p_res.stderr.strip() or f"parted failed on {dev}", ""
+    run_cmd(["partprobe", dev], timeout=10)
+    run_cmd(["udevadm", "settle", "--timeout=5"], timeout=10)
+
+    part_path = f"{dev}p1" if re.search(r"\d$", dev) else f"{dev}1"
+    f_res = run_cmd(["mkfs.ext4", "-F", "-L", clean_label, part_path], timeout=120)
+    if f_res.returncode != 0:
+        return False, f_res.stderr.strip() or f"mkfs.ext4 failed on {part_path}", ""
+
+    return mount_partition_safely(part_path, clean_name, add_fstab=True)

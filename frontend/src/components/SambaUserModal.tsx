@@ -28,6 +28,7 @@ export function SambaUserModal({
   const [password, setPassword] = useState("");
   const [showPass, setShowPass] = useState(false);
   const [createPriv, setCreatePriv] = useState(true);
+  const [syncFb, setSyncFb] = useState(true);
   const [shareNames, setShareNames] = useState<string[]>([]);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
@@ -38,6 +39,7 @@ export function SambaUserModal({
     setPassword("");
     setShowPass(false);
     setCreatePriv(true);
+    setSyncFb(true);
     if (mode === "access" && targetUser) {
       setShareNames(targetUser.allowed_shares.map((s) => s.name));
     } else {
@@ -58,7 +60,7 @@ export function SambaUserModal({
       if (mode === "password" && targetUser) {
         const res = await apiFetch<{ message: string }>(`/api/shares/users/${encodeURIComponent(targetUser.username)}/password`, {
           method: "PUT",
-          body: JSON.stringify({ new_password: password }),
+          body: JSON.stringify({ new_password: password, sync_filebrowser: syncFb }),
         });
         onSaved(res.message);
       } else if (mode === "access" && targetUser) {
@@ -75,6 +77,7 @@ export function SambaUserModal({
             password,
             create_private_share: createPriv,
             share_names: shareNames,
+            sync_filebrowser: syncFb,
           }),
         });
         onSaved(res.message);
@@ -207,6 +210,13 @@ export function SambaUserModal({
               )}
             </div>
           </fieldset>
+        )}
+
+        {(mode === "create" || mode === "password") && (
+          <label style={{ display: "flex", alignItems: "center", gap: "0.5rem" }}>
+            <input type="checkbox" checked={syncFb} onChange={(e) => setSyncFb(e.target.checked)} />
+            <span style={{ fontSize: "0.84rem" }}>{t.shares.syncFbLabel}</span>
+          </label>
         )}
 
         {err && <div className="badge badge-danger">{err}</div>}

@@ -1,0 +1,204 @@
+"""Host CPU, RAM, Swap, port conflict, and smart storage-tier recommendations."""
+
+from __future__ import annotations
+
+import os
+import platform
+import re
+import shutil
+from pathlib import Path
+from typing import Any
+
+from .disk_service import fmt_bytes
+from .runner import run_cmd
+
+SINGLE_DISK_POOL = "/srv/selfhost-nas"
+
+
+def read_mem_and_swap() -> dict[str, Any]:
+    mem_total = mem_avail = swap_total = swap_free = 0
+    try:
+        for line in Path("/proc/meminfo").read_text(encoding="utf-8", errors="replace").splitlines():
+            parts = line.split()
+            if len(parts) < 2 or not parts[1].isdigit():
+                continue
+            val = int(parts[1]) * 1024
+            if line.startswith("MemTotal:"):
+                mem_total = val
+            elif line.startswith("MemAvailable:"):
+                mem_avail = val
+            elif line.startswith("SwapTotal:"):
+                swap_total = val
+            elif line.startswith("SwapFree:"):
+                swap_free = val
+    except OSError:
+        pass
+    return {
+        "ram_total": mem_total,
+        "ram_total_h": fmt_bytes(mem_total),
+        "ram_avail": mem_avail,
+        "ram_avail_h": fmt_bytes(mem_avail),
+        "swap_total": swap_total,
+        "swap_total_h": fmt_bytes(swap_total),
+        "swap_free": swap_free,
+    }
+
+
+def _check_listening_ports(ports: list[int]) -> dict[int, str]:
+    """Return mapping of port -> process description for active TCP listeners."""
+    res = run_cmd(["ss", "-tlnpH"], timeout=4)
+    found: dict[int, str] = {}
+    if res.returncode != 0:
+        return found
+    for line in res.stdout.splitlines():
+        cols = line.split()
+        if len(cols) < 2:
+            continue
+        local_addr = cols[3] if len(cols) >= 4 and ":" in cols[3] else next((c for c in cols if re.search(r":\d+$", c)), "")
+        if ":" not in local_addr:
+            continue
+        port_str = local_addr.rsplit(":", 1)[-1]
+        if not port_str.isdigit():
+            continue
+        port = int(port_str)
+        if port in ports:
+            m = re.search(r'users:\(\("([^"]+)"', line)
+            found[port] = m.group(1) if m else "listening"
+    return found
+
+
+def get_hardware_profile() -> dict[str, Any]:
+    """Inspect host CPU, RAM, swap, rootfs space, Docker presence, and port readiness."""
+    mem = read_mem_and_swap()
+    ram_gb = round(mem["ram_total"] / (1024**3), 2) if mem["ram_total"] else 0.0
+    cpu_cores = os.cpu_count() or 1
+    arch = platform.machine() or "unknown"
+
+    root_free = 0
+    try:
+        root_free = shutil.disk_usage("/").free
+    except OSError:
+        pass
+
+    docker_ok = run_cmd(["docker", "info"], timeout=4).returncode == 0
+    compose_ok = run_cmd(["docker", "compose", "version"], timeout=4).returncode == 0
+    listeners = _check_listening_ports([80, 445, 2283, 8082, 8090])
+
+    if ram_gb < 3.0:
+        tier = "minimal"
+        immich_recommended = False
+        ml_recommended = False
+        rec_mem_mb = 1536
+        summary_en = f"Minimal RAM ({mem['ram_total_h']}) detected: FileBrowser + Samba run effortlessly; disable local Immich ML or add 2–4 GB swap if enabling Immich."
+        summary_fa = f"رم محدود ({mem['ram_total_h']}) شناسایی شد: مدیریت فایل و اشتراک شبکه بسیار روان اجرا می‌شوند؛ برای Immich پیشنهاد می‌شود پردازش هوش مصنوعی (ML) خاموش بماند یا ۲ تا ۴ گیگابایت Swap فعال شود."
+    elif ram_gb < 7.0:
+        tier = "balanced"
+        immich_recommended = True
+        ml_recommended = True
+        rec_mem_mb = 2048
+        summary_en = f"Balanced host ({mem['ram_total_h']} RAM, {cpu_cores} cores): Full stack supported with tuned container memory limits and 1 ML worker."
+        summary_fa = f"سخت‌افزار متعادل ({mem['ram_total_h']} رم، {cpu_cores} هسته): تمام سرویس‌ها با محدودیت بهینه رم کانتینرها و ۱ هسته ML به‌خوبی اجرا می‌شوند."
+    else:
+        tier = "full"
+        immich_recommended = True
+        ml_recommended = True
+        rec_mem_mb = 0
+        summary_en = f"High-capacity host ({mem['ram_total_h']} RAM, {cpu_cores} cores): Full stack ready with unrestricted performance."
+        summary_fa = f"سخت‌افزار قدرتمند ({mem['ram_total_h']} رم، {cpu_cores} هسته): تمام سرویس‌ها بدون محدودیت منابع قابل اجرا هستند."
+
+    advisories: list[dict[str, str]] = []
+    if ram_gb < 6.0 and mem["swap_total"] < 512 * 1024 * 1024:
+        advisories.append({
+            "code": "no_swap_low_ram",
+            "severity": "warn",
+            "title_en": "No swap configured on low/medium-RAM host",
+            "title_fa": "حافظه Swap روی سرور فعال نیست",
+            "detail_en": "Creating a 2 GB swap file prevents out-of-memory kills during Immich photo indexing.",
+            "detail_fa": "ساخت یک فایل Swap دو گیگابایتی جلوی کرش ناگهانی کانتینرها هنگام پردازش عکس‌ها را می‌گیرد.",
+            "command_hint": "sudo fallocate -l 2G /swapfile && sudo chmod 600 /swapfile && sudo mkswap /swapfile && sudo swapon /swapfile",
+        })
+    if not docker_ok or not compose_ok:
+        advisories.append({
+            "code": "docker_missing",
+            "severity": "error",
+            "title_en": "Docker or Compose plugin not active",
+            "title_fa": "سرویس Docker یا افزونه Compose فعال نیست",
+            "detail_en": "Immich, FileBrowser, and Caddy require Docker Engine and docker compose v2.",
+            "detail_fa": "سرویس‌های Immich، FileBrowser و Caddy به Docker فعال نیاز دارند.",
+            "command_hint": "sudo systemctl enable --now docker",
+        })
+    caddy_active = run_cmd(["docker", "inspect", "-f", "{{.State.Running}}", "selfhost-nas-caddy"], timeout=4).stdout.strip().lower() == "true"
+    for p, proc in listeners.items():
+        if p == 80 and not caddy_active and "docker" not in proc.lower() and "caddy" not in proc.lower():
+            known_proc = proc not in ("listening", "unknown", "")
+            advisories.append({
+                "code": f"port_{p}_conflict",
+                "severity": "warn",
+                "title_en": f"Port {p} is already in use" + (f" by '{proc}'" if known_proc else ""),
+                "title_fa": f"پورت {p} هم‌اکنون اشغال است" + (f" (توسط «{proc}»)" if known_proc else ""),
+                "detail_en": "Caddy needs port 80 for single-URL Hub routing. Stop any conflicting web server (nginx/apache2) before starting Caddy.",
+                "detail_fa": "Caddy برای آدرس واحد داشبورد به پورت 80 نیاز دارد؛ در صورت تداخل وب‌سرور دیگری مثل nginx یا apache2 آن را متوقف کنید.",
+                "command_hint": f"sudo systemctl disable --now {proc}" if known_proc else "sudo ss -tlnp 'sport = :80'",
+            })
+
+    return {
+        "tier": tier,
+        "cpu_cores": cpu_cores,
+        "arch": arch,
+        "ram_gb": ram_gb,
+        **mem,
+        "root_free": root_free,
+        "root_free_h": fmt_bytes(root_free),
+        "docker_ready": docker_ok and compose_ok,
+        "listening_ports": listeners,
+        "immich_recommended": immich_recommended,
+        "ml_recommended": ml_recommended,
+        "recommended_immich_mem_mb": rec_mem_mb,
+        "summary_en": summary_en,
+        "summary_fa": summary_fa,
+        "advisories": advisories,
+    }
+
+
+def recommend_storage_roles(
+    candidate_mounts: list[dict[str, Any]],
+    topology: dict[str, Any],
+    root_free_bytes: int,
+) -> dict[str, Any]:
+    """Recommend clean initial Live / PC-Data / Backup paths across 1-disk or multi-disk hosts."""
+    if candidate_mounts:
+        linux_mounts = [
+            m for m in candidate_mounts
+            if str(m.get("fstype", "")).lower() in ("ext4", "xfs", "btrfs", "zfs")
+        ]
+        pool_choices = linux_mounts or candidate_mounts
+        best_live = str(pool_choices[0]["target"])
+        live_disks = set(pool_choices[0].get("physical_disks") or [])
+
+        backup_candidate = next(
+            (
+                str(m["target"])
+                for m in pool_choices[1:]
+                if set(m.get("physical_disks") or []) and not (set(m.get("physical_disks") or []) & live_disks)
+            ),
+            "",
+        )
+        return {
+            "recommended_live_path": best_live,
+            "recommended_backup_path": backup_candidate,
+            "single_disk_mode": False,
+            "single_disk_candidate": SINGLE_DISK_POOL if root_free_bytes >= 20 * 1024**3 else "",
+            "mirror_recommended": bool(backup_candidate),
+        }
+
+    # No separate mounted /mnt|/srv|/media partition found -> single-disk / fallback if space permits
+    can_use_root_pool = root_free_bytes >= 15 * 1024**3
+    return {
+        "recommended_live_path": SINGLE_DISK_POOL if can_use_root_pool else "",
+        "recommended_backup_path": "",
+        "single_disk_mode": True,
+        "single_disk_candidate": SINGLE_DISK_POOL,
+        "mirror_recommended": False,
+        "has_unmounted": any(v.get("is_unmounted") for v in topology.get("volumes", [])),
+        "has_raw_disks": any(d.get("is_raw") for d in topology.get("drives", [])),
+    }

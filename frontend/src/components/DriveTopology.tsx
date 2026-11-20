@@ -1,5 +1,5 @@
 import { Cpu, HardDrive, Usb } from "lucide-react";
-import type { DiskTopology, DiskVolume } from "../api/types";
+import type { DiskTopology, DiskVolume, PhysicalDrive } from "../api/types";
 import { useI18n } from "../i18n";
 import { StatusBadge } from "./StatusBadge";
 
@@ -10,6 +10,7 @@ export function DriveTopology({
   backupPath,
   onAssignRole,
   onRequestMount,
+  onPrepareRaw,
 }: {
   topology: DiskTopology | null | undefined;
   livePath?: string;
@@ -17,6 +18,7 @@ export function DriveTopology({
   backupPath?: string;
   onAssignRole?: (mountpoint: string, role: "live" | "pc" | "backup") => void;
   onRequestMount?: (vol: DiskVolume) => void;
+  onPrepareRaw?: (drive: PhysicalDrive) => void;
 }) {
   const { t } = useI18n();
   if (!topology?.drives?.length) return null;
@@ -36,6 +38,11 @@ export function DriveTopology({
             <div className="topbar-group">
               {d.hosts_os && <StatusBadge kind="os" label={t.storage.hostsOsBadge} />}
               {d.is_raw && <StatusBadge kind="warn" label={t.storage.rawDiskBadge} />}
+              {d.is_raw && !d.hosts_os && onPrepareRaw && (
+                <button type="button" className="btn btn-sm btn-primary" onClick={() => onPrepareRaw(d)}>
+                  {t.storage.rawPrepareBtn}
+                </button>
+              )}
               {d.temp_c != null && <span className="badge badge-neutral ltr">{d.temp_c}°C</span>}
               {d.smart_passed != null && (
                 <StatusBadge kind={d.smart_passed ? "ok" : "danger"} label={d.smart_passed ? "SMART OK" : "SMART WARN"} />

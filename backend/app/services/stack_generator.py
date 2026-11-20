@@ -18,8 +18,11 @@ def get_systemd_dir() -> Path:
 
 def render_caddyfile(cfg: HubConfig) -> str:
     fb = cfg.modules.filebrowser
-    blocks = [
-        ":80 {",
+    site_addr = ":443" if cfg.modules.caddy_https else ":80"
+    blocks = [f"{site_addr} {{"]
+    if cfg.modules.caddy_https:
+        blocks.append("    tls internal")
+    blocks.extend([
         "    encode gzip zstd",
         "",
         "    handle /api/* {",
@@ -30,7 +33,7 @@ def render_caddyfile(cfg: HubConfig) -> str:
         "            header_up X-Forwarded-Proto {scheme}",
         "        }",
         "    }",
-    ]
+    ])
     if fb.enabled and fb.base_path.strip("/"):
         prefix = "/" + fb.base_path.strip("/")
         blocks.extend([
@@ -44,6 +47,21 @@ def render_caddyfile(cfg: HubConfig) -> str:
             "        }",
             "    }",
         ])
+    for app in cfg.custom_apps:
+        p = app.proxy_path.strip("/")
+        if p and app.url.startswith(("http://127.0.0.1:", "http://localhost:")):
+            upstream = app.url.replace("http://", "").rstrip("/")
+            blocks.extend([
+                "",
+                f"    handle /{p}* {{",
+                f"        reverse_proxy {upstream} {{",
+                "            header_up Host {host}",
+                "            header_up X-Real-IP {remote_host}",
+                "            header_up X-Forwarded-For {remote_host}",
+                "            header_up X-Forwarded-Proto {scheme}",
+                "        }",
+                "    }",
+            ])
     blocks.extend([
         "",
         "    handle {",
@@ -77,20 +95,44 @@ def write_and_reload_caddy(cfg: HubConfig) -> tuple[bool, str]:
 
 
 def ensure_mount_guards(cfg: HubConfig) -> None:
-    """Keep docker & smbd guarded against booting onto unmounted rootfs dirs."""
-    live = cfg.storage.live_path
-    pc = cfg.storage.pc_data_path
+    """Keep docker, smbd, and nas-mirror guarded against booting onto unmounted rootfs dirs."""
+    live = cfg.storage.live_path.strip()
+    pc = cfg.storage.pc_data_path.strip()
+    bk = cfg.storage.backup_path.strip()
     sys_dir = get_systemd_dir()
-    docker_drop = sys_dir / "docker.service.d"
-    if live and docker_drop.exists():
+    if not sys_dir.exists():
+        return
+
+    is_subpool = cfg.storage.single_disk_mode or live.startswith("/srv/")
+    wrote = False
+
+    if live and not is_subpool:
+        docker_drop = sys_dir / "docker.service.d"
+        docker_drop.mkdir(parents=True, exist_ok=True)
         (docker_drop / "mounts.conf").write_text(
             f"[Unit]\nRequiresMountsFor={live}\n", encoding="utf-8"
         )
-    if cfg.modules.samba.enabled and live and sys_dir.exists():
-        smbd_dir = sys_dir / "smbd.service.d"
-        smbd_dir.mkdir(parents=True, exist_ok=True)
-        mounts = " ".join(p for p in (live, pc) if p)
-        (smbd_dir / "mounts.conf").write_text(
-            f"[Unit]\nRequiresMountsFor={mounts}\n", encoding="utf-8"
-        )
+        wrote = True
+
+    if cfg.modules.samba.enabled and (live or pc):
+        smbd_mounts = [p for p in (([] if is_subpool else [live]), [pc]) for p in p if p]
+        if smbd_mounts:
+            smbd_dir = sys_dir / "smbd.service.d"
+            smbd_dir.mkdir(parents=True, exist_ok=True)
+            (smbd_dir / "mounts.conf").write_text(
+                f"[Unit]\nRequiresMountsFor={' '.join(smbd_mounts)}\n", encoding="utf-8"
+            )
+            wrote = True
+
+    if cfg.modules.mirror_backup.enabled and bk:
+        mirror_mounts = [p for p in ([live] if not is_subpool else []) + [bk, pc] if p]
+        if mirror_mounts:
+            m_dir = sys_dir / f"{cfg.modules.mirror_backup.service_unit}.d"
+            m_dir.mkdir(parents=True, exist_ok=True)
+            (m_dir / "mounts.conf").write_text(
+                f"[Unit]\nRequiresMountsFor={' '.join(mirror_mounts)}\n", encoding="utf-8"
+            )
+            wrote = True
+
+    if wrote:
         run_cmd(["systemctl", "daemon-reload"], timeout=8)

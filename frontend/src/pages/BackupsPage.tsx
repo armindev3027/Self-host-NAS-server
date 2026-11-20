@@ -1,20 +1,27 @@
-import { BookOpen, Play, RefreshCw, ShieldCheck, Trash2 } from "lucide-react";
+import { ArchiveRestore, BookOpen, Download, Play, RefreshCw, ShieldCheck, Trash2 } from "lucide-react";
 import { useEffect, useId, useState } from "react";
 import { apiFetch } from "../api/client";
-import type { BackupSummary } from "../api/types";
+import type { ArchiveFileItem, BackupSummary } from "../api/types";
+import { ConfirmModal } from "../components/ConfirmModal";
 import { DialogModal } from "../components/DialogModal";
 import { SquircleIcon } from "../components/SquircleIcon";
 import { StatusBadge } from "../components/StatusBadge";
 import { useI18n } from "../i18n";
 
 export function BackupsPage({ onNotify }: { onNotify: (msg: string) => void }) {
-  const { t } = useI18n();
+  const { lang, t } = useI18n();
   const [data, setData] = useState<BackupSummary | null>(null);
   const [mode, setMode] = useState<"5x" | "1x">("5x");
   const [timesStr, setTimesStr] = useState("02:00, 07:00, 12:00, 17:00, 22:00");
   const [singleTime, setSingleTime] = useState("02:00");
   const [readmeOpen, setReadmeOpen] = useState(false);
   const [readmeText, setReadmeText] = useState("");
+  const [pruneConfirmOpen, setPruneConfirmOpen] = useState(false);
+  const [pruning, setPruning] = useState(false);
+  const [archiveOpen, setArchiveOpen] = useState(false);
+  const [selectedDay, setSelectedDay] = useState<{ category: string; date: string } | null>(null);
+  const [archiveItems, setArchiveItems] = useState<ArchiveFileItem[]>([]);
+  const [loadingArchive, setLoadingArchive] = useState(false);
   const capId = useId();
 
   const load = () => {
@@ -60,6 +67,41 @@ export function BackupsPage({ onNotify }: { onNotify: (msg: string) => void }) {
     }
   };
 
+  const openDayArchive = async (category: string, date: string) => {
+    setSelectedDay({ category, date });
+    setArchiveOpen(true);
+    setLoadingArchive(true);
+    try {
+      const r = await apiFetch<{ items: ArchiveFileItem[] }>(
+        `/api/backups/archive-items?category=${encodeURIComponent(category)}&date=${encodeURIComponent(date)}`,
+      );
+      setArchiveItems(r.items);
+    } catch (e) {
+      setArchiveItems([]);
+      onNotify(e instanceof Error ? e.message : "Failed to inspect archive");
+    } finally {
+      setLoadingArchive(false);
+    }
+  };
+
+  const restoreFile = async (relPath: string) => {
+    if (!selectedDay) return;
+    try {
+      const r = await apiFetch<{ message: string }>("/api/backups/restore-archive", {
+        method: "POST",
+        body: JSON.stringify({
+          category: selectedDay.category,
+          date: selectedDay.date,
+          rel_path: relPath,
+          mode: "restored_folder",
+        }),
+      });
+      onNotify(r.message);
+    } catch (e) {
+      onNotify(e instanceof Error ? e.message : "Restore failed");
+    }
+  };
+
   if (!data) return <div className="card">{t.common.loading}</div>;
   if (!data.enabled) return <div className="card">{t.common.disabled}</div>;
 
@@ -93,17 +135,17 @@ export function BackupsPage({ onNotify }: { onNotify: (msg: string) => void }) {
 
       {data.verify?.running && (
         <div className="card">
-          <StatusBadge kind="warn" label={`Verifying (${data.verify.phase || "sync"})…`} />
+          <StatusBadge kind="warn" label={`${t.backups.verifyRunning} (${data.verify.phase || "sync"})…`} />
         </div>
       )}
 
       {vRes && !data.verify?.running && (
         <div className="card">
           <div className="card-header">
-            <span className="card-title">Verification Result ({String(vRes.checked_at ?? "")})</span>
+            <span className="card-title">{t.backups.verifyResultTitle} ({String(vRes.checked_at ?? "")})</span>
             <StatusBadge
               kind={Number(vRes.immich_diff_count ?? 0) === 0 && Number(vRes.cloud_diff_count ?? 0) === 0 ? "ok" : "warn"}
-              label={`Immich diff: ${String(vRes.immich_diff_count ?? 0)} · Cloud diff: ${String(vRes.cloud_diff_count ?? 0)}`}
+              label={`${t.backups.verifySummaryDiff}: Immich ${String(vRes.immich_diff_count ?? 0)} · Cloud ${String(vRes.cloud_diff_count ?? 0)}`}
             />
           </div>
         </div>
@@ -120,10 +162,10 @@ export function BackupsPage({ onNotify }: { onNotify: (msg: string) => void }) {
           <table className="data-table">
             <thead>
               <tr>
-                <th scope="col">Dataset</th>
-                <th scope="col">Source</th>
-                <th scope="col">Mirror Backup</th>
-                <th scope="col">Status</th>
+                <th scope="col">{t.backups.colDataset}</th>
+                <th scope="col">{t.backups.colSource}</th>
+                <th scope="col">{t.backups.colMirror}</th>
+                <th scope="col">{t.backups.colStatus}</th>
               </tr>
             </thead>
             <tbody>
@@ -152,12 +194,12 @@ export function BackupsPage({ onNotify }: { onNotify: (msg: string) => void }) {
           </div>
           {mode === "5x" ? (
             <div className="field">
-              <label htmlFor="bk-times">HH:MM List</label>
+              <label htmlFor="bk-times">{t.backups.timesListLabel}</label>
               <input id="bk-times" dir="ltr" className="input mono" value={timesStr} onChange={(e) => setTimesStr(e.target.value)} />
             </div>
           ) : (
             <div className="field">
-              <label htmlFor="bk-single">HH:MM</label>
+              <label htmlFor="bk-single">{t.backups.singleTimeLabel}</label>
               <input id="bk-single" dir="ltr" className="input mono" value={singleTime} onChange={(e) => setSingleTime(e.target.value)} />
             </div>
           )}
@@ -180,17 +222,62 @@ export function BackupsPage({ onNotify }: { onNotify: (msg: string) => void }) {
         <section className="card">
           <div className="card-header">
             <h2 className="card-title">{t.backups.deletedBin}</h2>
-            <button type="button" className="btn btn-sm" onClick={() => postAction("/api/backups/prune-deleted")}>
+            <button type="button" className="btn btn-sm" onClick={() => setPruneConfirmOpen(true)}>
               <Trash2 size={13} aria-hidden="true" /> {t.backups.pruneBtn}
             </button>
           </div>
           <div className="stat-val num"><span className="ltr">{data.deleted_total?.human ?? "0 B"}</span></div>
-          <div className="stat-meta num"><span className="ltr">{data.deleted_total?.files ?? 0} files retained</span></div>
+          <div className="stat-meta num"><span className="ltr">{data.deleted_total?.files ?? 0}</span> · {t.backups.filesRetained}</div>
           <div className="stat-meta num">
             {t.backups.dbDumps}: {data.db_dumps?.length ?? 0} · {t.backups.sysArchives}: {data.sys_tarballs?.length ?? 0}
           </div>
+          {Boolean(data.deleted_archive?.length) && (
+            <div style={{ display: "flex", gap: "0.35rem", flexWrap: "wrap", marginBlockStart: "0.25rem" }}>
+              {data.deleted_archive!.slice(0, 6).map((day) => (
+                <button
+                  key={`${day.category}-${day.date}`}
+                  type="button"
+                  className="btn btn-sm"
+                  onClick={() => openDayArchive(day.category, day.date)}
+                >
+                  <ArchiveRestore size={13} aria-hidden="true" />
+                  <span className="ltr">{day.category} · {day.date} ({day.files})</span>
+                </button>
+              ))}
+            </div>
+          )}
         </section>
       </div>
+
+      {(Boolean(data.db_dumps?.length) || Boolean(data.sys_tarballs?.length)) && (
+        <section className="card">
+          <h2 className="card-title">{t.backups.downloadsTitle}</h2>
+          <div className="card-grid" style={{ gridTemplateColumns: "repeat(auto-fit, minmax(260px, 1fr))" }}>
+            {data.db_dumps?.slice(0, 4).map((f) => (
+              <div key={f.name} className="vol-item">
+                <div style={{ minWidth: 0 }}>
+                  <div className="mono ltr" style={{ fontSize: "0.78rem", overflow: "hidden", textOverflow: "ellipsis" }}>{f.name}</div>
+                  <div className="stat-meta ltr">{f.size_h} · {f.mtime}</div>
+                </div>
+                <a className="btn btn-sm" href={`/api/backups/download/db/${encodeURIComponent(f.name)}`} download={f.name}>
+                  <Download size={13} aria-hidden="true" /> {t.backups.downloadBtn}
+                </a>
+              </div>
+            ))}
+            {data.sys_tarballs?.slice(0, 4).map((f) => (
+              <div key={f.name} className="vol-item">
+                <div style={{ minWidth: 0 }}>
+                  <div className="mono ltr" style={{ fontSize: "0.78rem", overflow: "hidden", textOverflow: "ellipsis" }}>{f.name}</div>
+                  <div className="stat-meta ltr">{f.size_h} · {f.mtime}</div>
+                </div>
+                <a className="btn btn-sm" href={`/api/backups/download/sys/${encodeURIComponent(f.name)}`} download={f.name}>
+                  <Download size={13} aria-hidden="true" /> {t.backups.downloadBtn}
+                </a>
+              </div>
+            ))}
+          </div>
+        </section>
+      )}
 
       {Boolean(data.custom_watch_dirs?.length) && (
         <section className="card">
@@ -198,8 +285,11 @@ export function BackupsPage({ onNotify }: { onNotify: (msg: string) => void }) {
           <div className="card-grid">
             {data.custom_watch_dirs?.map((w) => (
               <div key={w.name} style={{ display: "flex", flexDirection: "column", gap: "0.25rem" }}>
-                <strong>{w.name}</strong>
-                <span className="num stat-meta"><span className="ltr">{w.human} ({w.files} files)</span></span>
+                <div style={{ display: "flex", alignItems: "center", gap: "0.4rem" }}>
+                  <strong>{w.name}</strong>
+                  {w.backup_to_mirror && <StatusBadge kind="ok" label={t.shares.mirroredBadge} />}
+                </div>
+                <span className="num stat-meta"><span className="ltr">{w.human} ({w.files})</span></span>
                 <div><span className="mono stat-meta ltr">{w.path}</span></div>
               </div>
             ))}
@@ -215,6 +305,51 @@ export function BackupsPage({ onNotify }: { onNotify: (msg: string) => void }) {
       <DialogModal open={readmeOpen} title="README_RESTORE.txt" onClose={() => setReadmeOpen(false)} closeLabel={t.common.close}>
         <pre className="log-box">{readmeText}</pre>
       </DialogModal>
+
+      <DialogModal
+        open={archiveOpen}
+        title={`${t.backups.archiveBrowserTitle}: ${selectedDay ? `${selectedDay.category} (${selectedDay.date})` : ""}`}
+        onClose={() => setArchiveOpen(false)}
+        closeLabel={t.common.close}
+      >
+        <div style={{ display: "flex", flexDirection: "column", gap: "0.75rem" }}>
+          <p className="field-hint">{t.backups.restoredFolderNote}</p>
+          {loadingArchive ? (
+            <div className="stat-meta">{t.common.loading}</div>
+          ) : archiveItems.length === 0 ? (
+            <div className="stat-meta">{t.backups.archiveEmpty}</div>
+          ) : (
+            <div className="vol-list">
+              {archiveItems.map((item) => (
+                <div key={item.rel_path} className="vol-item">
+                  <div style={{ minWidth: 0, flex: "1 1 240px" }}>
+                    <div className="mono ltr" style={{ fontSize: "0.78rem", overflow: "hidden", textOverflow: "ellipsis" }}>{item.rel_path}</div>
+                    <div className="stat-meta ltr">{item.size_h} · {item.mtime}</div>
+                  </div>
+                  <button type="button" className="btn btn-sm btn-primary" onClick={() => restoreFile(item.rel_path)}>
+                    <ArchiveRestore size={13} aria-hidden="true" /> {t.backups.restoreFileBtn}
+                  </button>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      </DialogModal>
+
+      <ConfirmModal
+        open={pruneConfirmOpen}
+        title={t.backups.pruneConfirmTitle}
+        message={`${t.backups.pruneConfirmMsg} (${lang === "fa" ? "حجم کل سطل:" : "Current bin:"} ${data.deleted_total?.human ?? "0 B"})`}
+        confirmLabel={t.backups.pruneBtn}
+        busy={pruning}
+        onCancel={() => setPruneConfirmOpen(false)}
+        onConfirm={async () => {
+          setPruning(true);
+          await postAction("/api/backups/prune-deleted");
+          setPruning(false);
+          setPruneConfirmOpen(false);
+        }}
+      />
     </>
   );
 }

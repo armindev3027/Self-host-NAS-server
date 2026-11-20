@@ -1,7 +1,8 @@
-import { FileText, Play, RefreshCw, RotateCw, ShieldAlert, ShieldCheck } from "lucide-react";
+import { Download, FileText, Layers, Play, RefreshCw, RotateCw, ShieldAlert, ShieldCheck, Square } from "lucide-react";
 import { useEffect, useId, useState } from "react";
 import { apiFetch } from "../api/client";
-import type { ContainerInfo, SystemUnit } from "../api/types";
+import type { ContainerInfo, DeployStatus, SystemUnit } from "../api/types";
+import { ConfirmModal } from "../components/ConfirmModal";
 import { DialogModal } from "../components/DialogModal";
 import { SquircleIcon } from "../components/SquircleIcon";
 import { StatusBadge } from "../components/StatusBadge";
@@ -46,17 +47,23 @@ export function ServicesPage({ onNotify }: { onNotify: (msg: string) => void }) 
   const { lang, t } = useI18n();
   const [containers, setContainers] = useState<ContainerInfo[]>([]);
   const [units, setUnits] = useState<SystemUnit[]>([]);
+  const [deploy, setDeploy] = useState<DeployStatus | null>(null);
   const [logTitle, setLogTitle] = useState("");
   const [logLines, setLogLines] = useState<string[]>([]);
+  const [logQuery, setLogQuery] = useState("");
+  const [logErrorsOnly, setLogErrorsOnly] = useState(false);
   const [logOpen, setLogOpen] = useState(false);
+  const [pendingStop, setPendingStop] = useState<string | null>(null);
+  const [stopping, setStopping] = useState(false);
   const dockerCap = useId();
   const sysCap = useId();
 
   const load = () => {
-    apiFetch<{ containers: ContainerInfo[]; units: SystemUnit[] }>("/api/services/list")
+    apiFetch<{ containers: ContainerInfo[]; units: SystemUnit[]; deploy?: DeployStatus }>("/api/services/list")
       .then((d) => {
         setContainers(d.containers);
         setUnits(d.units);
+        if (d.deploy) setDeploy(d.deploy);
       })
       .catch(() => undefined);
   };
@@ -65,7 +72,13 @@ export function ServicesPage({ onNotify }: { onNotify: (msg: string) => void }) 
     load();
   }, []);
 
-  const actContainer = async (name: string, action: "start" | "restart") => {
+  useEffect(() => {
+    if (!deploy?.running) return;
+    const id = window.setInterval(load, 4000);
+    return () => window.clearInterval(id);
+  }, [deploy?.running]);
+
+  const actContainer = async (name: string, action: "start" | "stop" | "restart") => {
     try {
       const r = await apiFetch<{ message: string }>(`/api/services/container/${encodeURIComponent(name)}/${action}`, { method: "POST" });
       onNotify(r.message);
@@ -88,13 +101,58 @@ export function ServicesPage({ onNotify }: { onNotify: (msg: string) => void }) 
   const openContainerLogs = async (name: string) => {
     setLogTitle(`${t.services.logsTitle}: ${name}`);
     setLogLines([t.common.loading]);
+    setLogQuery("");
+    setLogErrorsOnly(false);
     setLogOpen(true);
     try {
-      const r = await apiFetch<{ lines: string[] }>(`/api/services/container/${encodeURIComponent(name)}/logs?lines=140`);
+      const r = await apiFetch<{ lines: string[] }>(`/api/services/container/${encodeURIComponent(name)}/logs?lines=250`);
       setLogLines(r.lines.length ? r.lines : ["(empty)"]);
     } catch (e) {
       setLogLines([e instanceof Error ? e.message : "Failed to fetch logs"]);
     }
+  };
+
+  const openUnitLogs = async (unit: string) => {
+    setLogTitle(`${t.services.hostJournalBtn}: ${unit}`);
+    setLogLines([t.common.loading]);
+    setLogQuery("");
+    setLogErrorsOnly(false);
+    setLogOpen(true);
+    try {
+      const r = await apiFetch<{ lines: string[] }>(`/api/system/logs?unit=${encodeURIComponent(unit)}&lines=160`);
+      setLogLines(r.lines.length ? r.lines : ["(empty)"]);
+    } catch (e) {
+      setLogLines([e instanceof Error ? e.message : "Failed to fetch journal"]);
+    }
+  };
+
+  const reconcileStacks = async () => {
+    try {
+      const r = await apiFetch<{ message: string }>("/api/services/reconcile", {
+        method: "POST",
+        body: JSON.stringify({ force_hub_manage: false }),
+      });
+      onNotify(r.message);
+      load();
+    } catch (e) {
+      onNotify(e instanceof Error ? e.message : "Failed to queue deployment");
+    }
+  };
+
+  const filteredLogs = logLines.filter((ln) => {
+    if (logErrorsOnly && !/(err|fail|warn|fatal|crit|exception|denied)/i.test(ln)) return false;
+    if (logQuery.trim() && !ln.toLowerCase().includes(logQuery.trim().toLowerCase())) return false;
+    return true;
+  });
+
+  const downloadLog = () => {
+    const blob = new Blob([filteredLogs.join("\n")], { type: "text/plain;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = "service-logs.txt";
+    a.click();
+    URL.revokeObjectURL(url);
   };
 
   const caddy = containers.find((c) => c.name === "selfhost-nas-caddy");
@@ -109,11 +167,19 @@ export function ServicesPage({ onNotify }: { onNotify: (msg: string) => void }) 
           <h1 className="page-title">{t.services.title}</h1>
           <p className="page-sub">{t.services.sub}</p>
         </div>
-        <button type="button" className="btn btn-sm" onClick={load}>
-          <RefreshCw size={14} aria-hidden="true" />
-          <span>{t.common.refresh}</span>
-        </button>
+        <div className="topbar-group">
+          <button type="button" className="btn btn-sm" disabled={deploy?.running} onClick={reconcileStacks}>
+            <Layers size={14} aria-hidden="true" />
+            <span>{deploy?.running ? (deploy.message || t.common.loading) : t.services.reconcileBtn}</span>
+          </button>
+          <button type="button" className="btn btn-sm" onClick={load}>
+            <RefreshCw size={14} aria-hidden="true" />
+            <span>{t.common.refresh}</span>
+          </button>
+        </div>
       </div>
+
+      {deploy?.error && <div className="alert-item alert-error">{deploy.error}</div>}
 
       {caddy && (
         <section className={`alert-item ${caddyRunning ? "alert-ok" : "alert-warn"}`}>
@@ -153,11 +219,11 @@ export function ServicesPage({ onNotify }: { onNotify: (msg: string) => void }) 
           <table className="data-table">
             <thead>
               <tr>
-                <th scope="col">Container</th>
-                <th scope="col">Status</th>
-                <th scope="col">CPU</th>
-                <th scope="col">Memory</th>
-                <th scope="col">Actions</th>
+                <th scope="col">{t.services.colContainer}</th>
+                <th scope="col">{t.services.colStatus}</th>
+                <th scope="col">{t.services.colCpu}</th>
+                <th scope="col">{t.services.colMemory}</th>
+                <th scope="col">{t.services.colActions}</th>
               </tr>
             </thead>
             <tbody>
@@ -179,9 +245,13 @@ export function ServicesPage({ onNotify }: { onNotify: (msg: string) => void }) 
                   <td className="mono num">{c.mem}</td>
                   <td>
                     <div className="topbar-group">
-                      {c.state !== "running" && (
+                      {c.state !== "running" ? (
                         <button type="button" className="btn btn-sm" onClick={() => actContainer(c.name, "start")}>
                           <Play size={13} aria-hidden="true" /> {t.services.start}
+                        </button>
+                      ) : (
+                        <button type="button" className="btn btn-sm" onClick={() => setPendingStop(c.name)}>
+                          <Square size={13} aria-hidden="true" /> {t.services.stop}
                         </button>
                       )}
                       <button type="button" className="btn btn-sm" onClick={() => actContainer(c.name, "restart")}>
@@ -206,10 +276,10 @@ export function ServicesPage({ onNotify }: { onNotify: (msg: string) => void }) 
           <table className="data-table">
             <thead>
               <tr>
-                <th scope="col">Unit</th>
-                <th scope="col">State</th>
-                <th scope="col">Boot</th>
-                <th scope="col">Actions</th>
+                <th scope="col">{t.services.colUnit}</th>
+                <th scope="col">{t.services.colState}</th>
+                <th scope="col">{t.services.colBoot}</th>
+                <th scope="col">{t.services.colActions}</th>
               </tr>
             </thead>
             <tbody>
@@ -224,9 +294,14 @@ export function ServicesPage({ onNotify }: { onNotify: (msg: string) => void }) 
                   <td><StatusBadge kind={u.active ? "ok" : "warn"} label={u.state} /></td>
                   <td>{u.enabled ? t.common.enabled : t.common.disabled}</td>
                   <td>
-                    <button type="button" className="btn btn-sm" onClick={() => actUnit(u.unit, "restart")}>
-                      <RotateCw size={13} aria-hidden="true" /> {t.services.restart}
-                    </button>
+                    <div className="topbar-group">
+                      <button type="button" className="btn btn-sm" onClick={() => actUnit(u.unit, "restart")}>
+                        <RotateCw size={13} aria-hidden="true" /> {t.services.restart}
+                      </button>
+                      <button type="button" className="btn btn-sm" onClick={() => openUnitLogs(u.unit)}>
+                        <FileText size={13} aria-hidden="true" /> {t.services.hostJournalBtn}
+                      </button>
+                    </div>
                   </td>
                 </tr>
                 );
@@ -237,8 +312,44 @@ export function ServicesPage({ onNotify }: { onNotify: (msg: string) => void }) 
       </section>
 
       <DialogModal open={logOpen} title={logTitle} onClose={() => setLogOpen(false)} closeLabel={t.common.close}>
-        <pre className="log-box">{logLines.join("\n")}</pre>
+        <div style={{ display: "flex", flexDirection: "column", gap: "0.75rem" }}>
+          <div className="topbar-group" style={{ justifyContent: "space-between" }}>
+            <input
+              type="search"
+              className="input"
+              style={{ flex: "1 1 200px" }}
+              placeholder={t.services.logSearch}
+              aria-label={t.services.logSearch}
+              value={logQuery}
+              onChange={(e) => setLogQuery(e.target.value)}
+            />
+            <label style={{ display: "inline-flex", alignItems: "center", gap: "0.4rem", fontSize: "0.82rem" }}>
+              <input type="checkbox" checked={logErrorsOnly} onChange={(e) => setLogErrorsOnly(e.target.checked)} />
+              <span>{t.services.logErrorsOnly}</span>
+            </label>
+            <button type="button" className="btn btn-sm" onClick={downloadLog}>
+              <Download size={13} aria-hidden="true" /> {t.services.logDownload}
+            </button>
+          </div>
+          <pre className="log-box">{filteredLogs.length ? filteredLogs.join("\n") : "(no matching log lines)"}</pre>
+        </div>
       </DialogModal>
+
+      <ConfirmModal
+        open={Boolean(pendingStop)}
+        title={`${t.services.stopConfirmTitle}: ${pendingStop ?? ""}`}
+        message={t.services.stopConfirmMsg}
+        confirmLabel={t.services.stop}
+        busy={stopping}
+        onCancel={() => setPendingStop(null)}
+        onConfirm={async () => {
+          if (!pendingStop) return;
+          setStopping(true);
+          await actContainer(pendingStop, "stop");
+          setStopping(false);
+          setPendingStop(null);
+        }}
+      />
     </>
   );
 }

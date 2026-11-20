@@ -2,6 +2,7 @@ import { AlertTriangle, Check, CheckCircle2, Copy, Info } from "lucide-react";
 import { useState } from "react";
 import type { PreflightAlert } from "../api/types";
 import { useI18n } from "../i18n";
+import { copyTextToClipboard } from "../utils/clipboard";
 
 export function PreflightAlerts({ alerts }: { alerts: PreflightAlert[] }) {
   const { lang, t } = useI18n();
@@ -10,14 +11,16 @@ export function PreflightAlerts({ alerts }: { alerts: PreflightAlert[] }) {
   if (!alerts.length) return null;
 
   const copyCmd = (code: string, txt: string) => {
-    navigator.clipboard?.writeText(txt).then(() => {
+    copyTextToClipboard(txt).then((ok) => {
+      if (!ok) return;
       setCopiedCode(code);
       window.setTimeout(() => setCopiedCode(""), 1800);
-    }).catch(() => undefined);
+    });
   };
 
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: "0.55rem" }} role="region" aria-label="Storage diagnostics">
+      <span className="visually-hidden" role="status" aria-live="polite">{copiedCode ? t.common.copied : ""}</span>
       {alerts.map((a) => {
         const title = lang === "fa" ? a.title_fa : a.title_en;
         const detail = lang === "fa" ? a.detail_fa : a.detail_en;

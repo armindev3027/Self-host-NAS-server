@@ -12,11 +12,14 @@ auth:
   password_hash: ""       # Populated during first-run Admin Setup GUI
 
 storage:
-  live_path: "/mnt/disk1"
-  pc_data_path: "/mnt/pc_data"
-  backup_path: "/mnt/storage2"
-  archive_path: "/mnt/storage2/Archive_Old"
-  custom_watch_dirs: []   # e.g. [{ name: "Accounting Backup", path: "/mnt/storage2/Archive_Old/..." }]
+  live_path: ""           # Auto-detected in Setup Wizard (e.g. /mnt/nas_data or /srv/selfhost-nas)
+  pc_data_path: ""
+  backup_path: ""
+  archive_path: ""
+  single_disk_mode: false
+  disk_warn_pct: 85
+  temp_warn_c: 52
+  custom_watch_dirs: []   # e.g. [{ name: "Projects", path: "/mnt/nas_data/Projects", backup_to_mirror: false }]
 
 modules:
   immich:
@@ -24,6 +27,9 @@ modules:
     url: ""               # Auto-uses http://<host>:2283 if blank
     port: 2283
     upload_subpath: "immich/upload"
+    ml_enabled: true
+    memory_limit_mb: 0    # 0 = unrestricted; set automatically on low-RAM setups
+    managed_by_hub: false
     postgres_container: "immich-postgres"
     server_container: "immich-server"
     containers:
@@ -37,18 +43,11 @@ modules:
     backend_port: 8082
     container: "filebrowser"
     webdav_source: "CloudData"
+    managed_by_hub: false
+    hide_system_dirs: true
   samba:
     enabled: true
-    shares:
-      - name: "PC-Data"
-        path: "/mnt/pc_data"
-        description: "Dedicated PC storage"
-      - name: "CloudData"
-        path: "/mnt/disk1/CloudData"
-        description: "Shared LAN folders"
-      - name: "Archive-Old"
-        path: "/mnt/storage2/Archive_Old"
-        description: "Organized legacy archive"
+    shares: []            # Populated automatically by Setup Wizard & Shares page
   mirror_backup:
     enabled: true
     include_pc_data: false
@@ -63,8 +62,16 @@ modules:
     retention_days: 30
     db_dumps_keep: 15
     sys_configs_keep: 7
-    backup_root: "/mnt/storage2/Server_Backups"
+    backup_root: ""
     log_file: "/var/log/nas-mirror.log"
+  caddy_https: false
+
+notifications:
+  telegram_bot_token: ""
+  telegram_chat_id: ""
+  webhook_url: ""
+  notify_on_backup_fail: true
+  notify_on_health_warn: true
 
 system_units:
   - "docker.service"
