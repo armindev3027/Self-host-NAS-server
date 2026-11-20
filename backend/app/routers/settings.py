@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import re
 from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException
@@ -17,11 +18,16 @@ from ..services.stack_orchestrator import trigger_reconcile_stacks
 
 router = APIRouter(prefix="/api/settings", tags=["settings"], dependencies=[Depends(require_auth)])
 
+_PERSIAN_DIGITS = str.maketrans("۰۱۲۳۴۵۶۷۸۹٠١٢٣٤٥٦٧٨٩", "01234567890123456789")
+_RESERVED_PORTS = {22, 80, 443, 445, 5432, 6379, 8090}
+_UNSAFE_CTRL_RE = re.compile(r"[\r\n\x00]")
+
 
 class SettingsUpdateRequest(BaseModel):
     app_name: str = Field(min_length=1, max_length=48)
     language: Literal["en", "fa"]
     theme: Literal["system", "dark", "light"]
+    accent: Literal["blue", "red", "emerald", "violet", "amber", "rose"] = "blue"
     immich_enabled: bool
     immich_port: int = Field(ge=1, le=65535)
     immich_ml_enabled: bool = True
@@ -53,9 +59,39 @@ def get_settings() -> dict:
 @router.put("/config", dependencies=[Depends(require_csrf)])
 def update_settings(body: SettingsUpdateRequest) -> dict:
     cfg = load_config()
-    cfg.app.name = body.app_name.strip()
+    clean_app_name = _UNSAFE_CTRL_RE.sub(" ", body.app_name).strip()
+    if not clean_app_name:
+        raise HTTPException(status_code=400, detail="Hub display name is required")
+    if body.immich_port in _RESERVED_PORTS or body.filebrowser_port in _RESERVED_PORTS:
+        raise HTTPException(status_code=400, detail="Ports 22, 80, 443, 445, 5432, 6379, and 8090 are reserved by host services")
+    if body.immich_port == body.filebrowser_port:
+        raise HTTPException(status_code=400, detail="Immich port and FileBrowser port must differ")
+
+    clean_watches: list[CustomWatchDir] = []
+    for w in body.custom_watch_dirs:
+        w_name = _UNSAFE_CTRL_RE.sub(" ", w.name).strip()
+        w_path = _UNSAFE_CTRL_RE.sub("", w.path).strip()
+        if not w_name or not w_path:
+            continue
+        if ".." in w_path.replace("\\", "/").split("/") or not w_path.startswith(("/mnt/", "/srv/", "/media/", "/data/")):
+            raise HTTPException(status_code=400, detail=f"Watched folder path must be under /mnt/, /srv/, /media/, or /data/: {w_path}")
+        clean_watches.append(CustomWatchDir(name=w_name, path=w_path, backup_to_mirror=w.backup_to_mirror))
+
+    clean_apps: list[CustomApp] = []
+    for a in body.custom_apps:
+        a_name = _UNSAFE_CTRL_RE.sub(" ", a.name).strip()
+        a_url = _UNSAFE_CTRL_RE.sub("", a.url).strip()
+        a_desc = _UNSAFE_CTRL_RE.sub(" ", a.description).strip()
+        if not a_name or not a_url:
+            continue
+        if not a_url.startswith(("http://", "https://", "/")) or any(ch.isspace() for ch in a_url):
+            raise HTTPException(status_code=400, detail=f"Invalid shortcut URL: {a_url}")
+        clean_apps.append(CustomApp(name=a_name, url=a_url, description=a_desc, icon=a.icon, proxy_path=a.proxy_path))
+
+    cfg.app.name = clean_app_name
     cfg.app.language = body.language
     cfg.app.theme = body.theme
+    cfg.app.accent = body.accent
 
     cfg.modules.immich.enabled = body.immich_enabled
     cfg.modules.immich.port = body.immich_port
@@ -63,9 +99,12 @@ def update_settings(body: SettingsUpdateRequest) -> dict:
     cfg.modules.immich.memory_limit_mb = body.immich_memory_limit_mb
 
     cfg.modules.filebrowser.enabled = body.filebrowser_enabled
-    cfg.modules.filebrowser.base_path = body.filebrowser_base_path.strip() or "/files"
+    fb_base = "/" + _UNSAFE_CTRL_RE.sub("", body.filebrowser_base_path).strip().lstrip("/")
+    if any(ch.isspace() for ch in fb_base) or ".." in fb_base:
+        raise HTTPException(status_code=400, detail="Invalid FileBrowser base path")
+    cfg.modules.filebrowser.base_path = fb_base if fb_base != "/" else "/files"
     cfg.modules.filebrowser.backend_port = body.filebrowser_port
-    cfg.modules.filebrowser.webdav_source = body.filebrowser_webdav_source.strip() or "CloudData"
+    cfg.modules.filebrowser.webdav_source = _UNSAFE_CTRL_RE.sub("", body.filebrowser_webdav_source).strip() or "CloudData"
     cfg.modules.filebrowser.hide_system_dirs = body.filebrowser_hide_system_dirs
 
     cfg.modules.samba.enabled = body.samba_enabled
@@ -77,10 +116,23 @@ def update_settings(body: SettingsUpdateRequest) -> dict:
 
     cfg.storage.disk_warn_pct = body.disk_warn_pct
     cfg.storage.temp_warn_c = body.temp_warn_c
-    cfg.storage.custom_watch_dirs = body.custom_watch_dirs
-    cfg.custom_apps = body.custom_apps
+    cfg.storage.custom_watch_dirs = clean_watches
+    cfg.custom_apps = clean_apps
     if body.notifications is not None:
-        cfg.notifications = body.notifications
+        n = body.notifications.model_copy()
+        n.telegram_bot_token = _UNSAFE_CTRL_RE.sub("", n.telegram_bot_token).strip()
+        n.telegram_chat_id = _UNSAFE_CTRL_RE.sub("", n.telegram_chat_id).strip().translate(_PERSIAN_DIGITS)
+        n.telegram_proxy_url = _UNSAFE_CTRL_RE.sub("", n.telegram_proxy_url).strip()
+        if n.telegram_proxy_url and not n.telegram_proxy_url.startswith(("http://", "https://", "socks5://", "socks5h://")):
+            raise HTTPException(status_code=400, detail="Telegram proxy must start with http://, https://, or socks5://")
+        n.webhook_url = _UNSAFE_CTRL_RE.sub("", n.webhook_url).strip()
+        if n.webhook_url and not n.webhook_url.startswith(("http://", "https://")):
+            raise HTTPException(status_code=400, detail="Webhook URL must start with http:// or https://")
+        t_clean = _UNSAFE_CTRL_RE.sub("", n.daily_summary_time).strip().translate(_PERSIAN_DIGITS)
+        if not re.match(r"^([01]\d|2[0-3]):[0-5]\d$", t_clean):
+            raise HTTPException(status_code=400, detail="Daily digest time must be HH:MM (00:00–23:59)")
+        n.daily_summary_time = t_clean
+        cfg.notifications = n
 
     save_config(cfg)
     _, caddy_msg = write_and_reload_caddy(cfg)

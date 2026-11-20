@@ -33,4 +33,11 @@ def remove_filebrowser_user(cfg: HubConfig, username: str) -> tuple[bool, str]:
     fb = cfg.modules.filebrowser
     if not fb.enabled or not _container_running(fb.container):
         return False, "FileBrowser offline"
+    for cfg_flag in (["-c", "/home/filebrowser/data/config.yaml"], []):
+        res = run_cmd(
+            ["docker", "exec", fb.container, "./filebrowser", "user", "rm", username, *cfg_flag],
+            timeout=10,
+        )
+        if res.returncode == 0:
+            return True, f"Web/WebDAV account '{username}' removed"
     return False, f"Remove web user '{username}' via FileBrowser Settings -> Users if applicable"

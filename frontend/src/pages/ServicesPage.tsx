@@ -1,9 +1,10 @@
-import { Download, FileText, Layers, Play, RefreshCw, RotateCw, ShieldAlert, ShieldCheck, Square } from "lucide-react";
+import { ArrowDownToLine, Download, FileText, Layers, Lock, Play, RefreshCw, RotateCw, ShieldAlert, Sparkles, Square } from "lucide-react";
 import { useEffect, useId, useState } from "react";
 import { apiFetch } from "../api/client";
 import type { ContainerInfo, DeployStatus, SystemUnit } from "../api/types";
 import { ConfirmModal } from "../components/ConfirmModal";
 import { DialogModal } from "../components/DialogModal";
+import { ProDisclosure } from "../components/ProDisclosure";
 import { PageSkeleton } from "../components/Skeleton";
 import { SquircleIcon } from "../components/SquircleIcon";
 import { StatusBadge } from "../components/StatusBadge";
@@ -76,10 +77,15 @@ export function ServicesPage({ onNotify }: { onNotify: (msg: string) => void }) 
   }, []);
 
   useEffect(() => {
-    if (!deploy?.running) return;
-    const id = window.setInterval(load, 4000);
+    if (logOpen || pendingStop) return;
+    const ms = deploy?.running ? 4000 : 12000;
+    const id = window.setInterval(() => {
+      if (document.visibilityState === "visible") {
+        load();
+      }
+    }, ms);
     return () => window.clearInterval(id);
-  }, [deploy?.running]);
+  }, [deploy?.running, logOpen, pendingStop]);
 
   const actContainer = async (name: string, action: "start" | "stop" | "restart") => {
     try {
@@ -142,6 +148,26 @@ export function ServicesPage({ onNotify }: { onNotify: (msg: string) => void }) 
     }
   };
 
+  const updateStacks = async () => {
+    try {
+      const r = await apiFetch<{ message: string }>("/api/services/update-stacks", { method: "POST" });
+      onNotify(r.message);
+      load();
+    } catch (e) {
+      onNotify(e instanceof Error ? e.message : "Failed to start container update");
+    }
+  };
+
+  const cleanupSystem = async () => {
+    try {
+      const r = await apiFetch<{ message: string }>("/api/services/cleanup-system", { method: "POST" });
+      onNotify(r.message);
+      load();
+    } catch (e) {
+      onNotify(e instanceof Error ? e.message : "Cleanup failed");
+    }
+  };
+
   const filteredLogs = logLines.filter((ln) => {
     if (logErrorsOnly && !/(err|fail|warn|fatal|crit|exception|denied)/i.test(ln)) return false;
     if (logQuery.trim() && !ln.toLowerCase().includes(logQuery.trim().toLowerCase())) return false;
@@ -163,6 +189,68 @@ export function ServicesPage({ onNotify }: { onNotify: (msg: string) => void }) 
   const hostName = typeof window !== "undefined" ? window.location.hostname : "127.0.0.1";
   const fallbackUrl = `http://${hostName}:8090/`;
 
+  const immichC = containers.find((c) => c.name === "immich-server");
+  const fbC = containers.find((c) => c.name === "filebrowser");
+  const smbU = units.find((u) => u.unit === "smbd.service");
+  const mirrorU = units.find((u) => u.unit === "nas-mirror.timer");
+
+  const coreCards = [
+    {
+      key: "immich",
+      kind: "immich" as const,
+      title: t.wizard.immichTitle,
+      desc: t.wizard.immichDesc,
+      present: Boolean(immichC),
+      running: immichC?.state === "running",
+      healthy: Boolean(immichC?.healthy),
+      onAction: () => immichC && actContainer(immichC.name, immichC.state === "running" ? "restart" : "start"),
+    },
+    {
+      key: "filebrowser",
+      kind: "files" as const,
+      title: t.wizard.fbTitle,
+      desc: t.wizard.fbDesc,
+      present: Boolean(fbC),
+      running: fbC?.state === "running",
+      healthy: Boolean(fbC?.healthy),
+      onAction: () => fbC && actContainer(fbC.name, fbC.state === "running" ? "restart" : "start"),
+    },
+    {
+      key: "samba",
+      kind: "samba" as const,
+      title: t.wizard.sambaTitle,
+      desc: t.wizard.sambaDesc,
+      present: Boolean(smbU),
+      running: Boolean(smbU?.active),
+      healthy: Boolean(smbU?.active),
+      onAction: () => smbU && actUnit(smbU.unit, smbU.active ? "restart" : "start"),
+    },
+    {
+      key: "caddy",
+      kind: "os" as const,
+      title: t.services.caddyTitle,
+      desc: caddyRunning ? t.services.caddyUpDesc : t.services.caddyDownDesc,
+      present: Boolean(caddy),
+      running: caddyRunning,
+      healthy: caddyRunning,
+      onAction: () => caddy && actContainer(caddy.name, caddyRunning ? "restart" : "start"),
+    },
+    ...(mirrorU
+      ? [
+          {
+            key: "mirror",
+            kind: "backup" as const,
+            title: t.wizard.mirrorTitle,
+            desc: t.wizard.mirrorDesc,
+            present: true,
+            running: mirrorU.active,
+            healthy: mirrorU.active,
+            onAction: () => actUnit(mirrorU.unit, mirrorU.active ? "restart" : "start"),
+          },
+        ]
+      : []),
+  ];
+
   if (!loaded) return <PageSkeleton cards={2} rows={5} />;
 
   return (
@@ -173,10 +261,6 @@ export function ServicesPage({ onNotify }: { onNotify: (msg: string) => void }) 
           <p className="page-sub">{t.services.sub}</p>
         </div>
         <div className="topbar-group">
-          <button type="button" className="btn btn-sm" disabled={deploy?.running} onClick={reconcileStacks}>
-            <Layers size={14} aria-hidden="true" />
-            <span>{deploy?.running ? (deploy.message || t.common.loading) : t.services.reconcileBtn}</span>
-          </button>
           <button type="button" className="btn btn-sm" onClick={load}>
             <RefreshCw size={14} aria-hidden="true" />
             <span>{t.common.refresh}</span>
@@ -186,25 +270,21 @@ export function ServicesPage({ onNotify }: { onNotify: (msg: string) => void }) 
 
       {deploy?.error && <div className="alert-item alert-error">{deploy.error}</div>}
 
-      {caddy && (
-        <section className={`alert-item ${caddyRunning ? "alert-ok" : "alert-warn"}`}>
+      {caddy && !caddyRunning && (
+        <section className="alert-item alert-warn">
           <div className="card-header" style={{ flexWrap: "wrap", inlineSize: "100%" }}>
             <strong style={{ display: "inline-flex", alignItems: "center", gap: "0.45rem", fontSize: "0.92rem" }}>
-              {caddyRunning ? <ShieldCheck size={16} aria-hidden="true" /> : <ShieldAlert size={16} aria-hidden="true" />}
+              <ShieldAlert size={16} aria-hidden="true" />
               {t.services.caddyTitle}
             </strong>
             <div className="topbar-group">
-              <StatusBadge kind={caddyRunning ? "ok" : "danger"} label={caddyRunning ? t.common.healthy : t.common.offline} pulse={caddyRunning} />
-              {!caddyRunning && (
-                <button type="button" className="btn btn-primary btn-sm" onClick={() => actContainer(caddy.name, "start")}>
-                  <Play size={13} aria-hidden="true" /> {t.services.start} Caddy
-                </button>
-              )}
+              <StatusBadge kind="danger" label={t.common.offline} />
+              <button type="button" className="btn btn-primary btn-sm" onClick={() => actContainer(caddy.name, "start")}>
+                <Play size={13} aria-hidden="true" /> {t.services.start} Caddy
+              </button>
             </div>
           </div>
-          <p className="field-hint" style={{ color: "var(--text-primary)" }}>
-            {caddyRunning ? t.services.caddyUpDesc : t.services.caddyDownDesc}
-          </p>
+          <p className="field-hint" style={{ color: "var(--text-primary)" }}>{t.services.caddyDownDesc}</p>
           <div style={{ display: "flex", alignItems: "center", gap: "0.5rem", flexWrap: "wrap" }}>
             <span className="field-hint">{t.services.fallbackUrlHint}</span>
             <code className="badge badge-neutral mono ltr">{fallbackUrl}</code>
@@ -215,108 +295,189 @@ export function ServicesPage({ onNotify }: { onNotify: (msg: string) => void }) 
       <section className="card">
         <div className="card-header">
           <div style={{ display: "flex", alignItems: "center", gap: "0.65rem" }}>
-            <SquircleIcon kind="files" size={18} />
-            <h2 id={dockerCap} className="card-title">{t.services.dockerTitle}</h2>
+            <SquircleIcon kind="os" size={18} />
+            <h2 className="card-title">{t.services.overviewCardsTitle}</h2>
           </div>
-          <span className="badge badge-info num ltr">{containers.filter((c) => c.state === "running").length}/{containers.length}</span>
+          <span className="badge badge-info num ltr">
+            {coreCards.filter((s) => s.present && s.running).length}/{coreCards.length}
+          </span>
         </div>
-        <div tabIndex={0} role="region" aria-labelledby={dockerCap} className="table-wrapper">
-          <table className="data-table">
-            <thead>
-              <tr>
-                <th scope="col">{t.services.colContainer}</th>
-                <th scope="col">{t.services.colStatus}</th>
-                <th scope="col">{t.services.colCpu}</th>
-                <th scope="col">{t.services.colMemory}</th>
-                <th scope="col">{t.services.colActions}</th>
-              </tr>
-            </thead>
-            <tbody>
-              {containers.map((c) => {
-                const role = CONTAINER_ROLES[c.name]?.[lang];
-                return (
-                <tr key={c.name}>
-                  <th scope="row">
-                    <div className="mono ltr">{c.name}</div>
-                    {role && <div className="field-hint" style={{ fontWeight: 400, whiteSpace: "normal" }}>{role}</div>}
-                  </th>
-                  <td>
-                    <StatusBadge
-                      kind={c.state === "running" ? (c.healthy ? "ok" : "warn") : "danger"}
-                      label={c.status || c.state}
-                    />
-                  </td>
-                  <td className="mono num">{c.cpu}</td>
-                  <td className="mono num">{c.mem}</td>
-                  <td>
-                    <div className="topbar-group">
-                      {c.state !== "running" ? (
-                        <button type="button" className="btn btn-sm" onClick={() => actContainer(c.name, "start")}>
-                          <Play size={13} aria-hidden="true" /> {t.services.start}
-                        </button>
-                      ) : (
-                        <button type="button" className="btn btn-sm" onClick={() => setPendingStop(c.name)}>
-                          <Square size={13} aria-hidden="true" /> {t.services.stop}
-                        </button>
-                      )}
-                      <button type="button" className="btn btn-sm" onClick={() => actContainer(c.name, "restart")}>
-                        <RotateCw size={13} aria-hidden="true" /> {t.services.restart}
-                      </button>
-                      <button type="button" className="btn btn-sm" onClick={() => openContainerLogs(c.name)}>
-                        <FileText size={13} aria-hidden="true" /> {t.services.logs}
-                      </button>
-                    </div>
-                  </td>
-                </tr>
-                );
-              })}
-            </tbody>
-          </table>
+
+        <div className="card-grid" style={{ gridTemplateColumns: "repeat(auto-fit, minmax(250px, 1fr))" }}>
+          {coreCards.map((svc) => (
+            <article key={svc.key} className="service-pill-card">
+              <div style={{ display: "flex", flexDirection: "column", gap: "0.45rem" }}>
+                <div className="card-header">
+                  <div style={{ display: "flex", alignItems: "center", gap: "0.6rem" }}>
+                    <SquircleIcon kind={svc.kind} size={18} />
+                    <strong style={{ fontSize: "0.94rem" }}>{svc.title}</strong>
+                  </div>
+                  <StatusBadge
+                    kind={!svc.present ? "neutral" : svc.healthy ? "ok" : svc.running ? "warn" : "danger"}
+                    label={!svc.present ? t.common.disabled : svc.healthy ? t.common.healthy : svc.running ? t.common.warning : t.common.offline}
+                    pulse={svc.present && svc.healthy}
+                  />
+                </div>
+                <p className="field-hint" style={{ color: "var(--text-secondary)", lineHeight: 1.5 }}>{svc.desc}</p>
+              </div>
+              {svc.present && (
+                <div className="topbar-group">
+                  <button type="button" className="btn btn-sm" onClick={svc.onAction}>
+                    {svc.running ? <RotateCw size={13} aria-hidden="true" /> : <Play size={13} aria-hidden="true" />}
+                    <span>{svc.running ? t.services.restart : t.services.start}</span>
+                  </button>
+                </div>
+              )}
+            </article>
+          ))}
         </div>
       </section>
 
-      <section className="card">
-        <h2 id={sysCap} className="card-title">{t.services.systemdTitle}</h2>
-        <div tabIndex={0} role="region" aria-labelledby={sysCap} className="table-wrapper">
-          <table className="data-table">
-            <thead>
-              <tr>
-                <th scope="col">{t.services.colUnit}</th>
-                <th scope="col">{t.services.colState}</th>
-                <th scope="col">{t.services.colBoot}</th>
-                <th scope="col">{t.services.colActions}</th>
-              </tr>
-            </thead>
-            <tbody>
-              {units.map((u) => {
-                const uRole = UNIT_ROLES[u.unit]?.[lang];
-                return (
-                <tr key={u.unit}>
-                  <th scope="row">
-                    <div className="mono ltr">{u.unit}</div>
-                    {uRole && <div className="field-hint" style={{ fontWeight: 400, whiteSpace: "normal" }}>{uRole}</div>}
-                  </th>
-                  <td><StatusBadge kind={u.active ? "ok" : "warn"} label={u.state} /></td>
-                  <td>{u.enabled ? t.common.enabled : t.common.disabled}</td>
-                  <td>
-                    <div className="topbar-group">
-                      <button type="button" className="btn btn-sm" onClick={() => actUnit(u.unit, "restart")}>
-                        <RotateCw size={13} aria-hidden="true" /> {t.services.restart}
-                      </button>
-                      <button type="button" className="btn btn-sm" onClick={() => openUnitLogs(u.unit)}>
-                        <FileText size={13} aria-hidden="true" /> {t.services.hostJournalBtn}
-                      </button>
-                    </div>
-                  </td>
-                </tr>
-                );
-              })}
-            </tbody>
-          </table>
+      <ProDisclosure title={t.services.advancedInfraTitle}>
+        <div className="topbar-group" style={{ justifyContent: "space-between" }}>
+          <div className="topbar-group">
+            <button type="button" className="btn btn-sm btn-primary" disabled={deploy?.running} onClick={reconcileStacks}>
+              <Layers size={14} aria-hidden="true" />
+              <span>{deploy?.running ? (deploy.message || t.common.loading) : t.services.reconcileBtn}</span>
+            </button>
+            <button type="button" className="btn btn-sm" disabled={deploy?.running} onClick={updateStacks}>
+              <ArrowDownToLine size={14} aria-hidden="true" />
+              <span>{t.services.updateAppsBtn}</span>
+            </button>
+            <button type="button" className="btn btn-sm" onClick={cleanupSystem}>
+              <Sparkles size={14} aria-hidden="true" />
+              <span>{t.services.cleanupSpaceBtn}</span>
+            </button>
+          </div>
+          <div style={{ display: "flex", alignItems: "center", gap: "0.45rem", flexWrap: "wrap" }}>
+            <span className="field-hint">{t.services.fallbackUrlHint}</span>
+            <code className="badge badge-neutral mono ltr">{fallbackUrl}</code>
+          </div>
         </div>
-      </section>
 
-      <DialogModal open={logOpen} title={logTitle} onClose={() => setLogOpen(false)} closeLabel={t.common.close}>
+        <section className="card" style={{ boxShadow: "none" }}>
+          <div className="card-header">
+            <div style={{ display: "flex", alignItems: "center", gap: "0.65rem" }}>
+              <SquircleIcon kind="files" size={18} />
+              <h2 id={dockerCap} className="card-title">{t.services.dockerTitle}</h2>
+            </div>
+            <span className="badge badge-info num ltr">{containers.filter((c) => c.state === "running").length}/{containers.length}</span>
+          </div>
+          <div tabIndex={0} role="region" aria-labelledby={dockerCap} className="table-wrapper">
+            <table className="data-table">
+              <thead>
+                <tr>
+                  <th scope="col">{t.services.colContainer}</th>
+                  <th scope="col">{t.services.colStatus}</th>
+                  <th scope="col">{t.services.colCpu}</th>
+                  <th scope="col">{t.services.colMemory}</th>
+                  <th scope="col">{t.services.colActions}</th>
+                </tr>
+              </thead>
+              <tbody>
+                {containers.map((c) => {
+                  const role = CONTAINER_ROLES[c.name]?.[lang];
+                  return (
+                  <tr key={c.name}>
+                    <th scope="row">
+                      <div className="mono ltr">{c.name}</div>
+                      {role && <div className="field-hint" style={{ fontWeight: 400, whiteSpace: "normal" }}>{role}</div>}
+                    </th>
+                    <td>
+                      <StatusBadge
+                        kind={c.state === "running" ? (c.healthy ? "ok" : "warn") : "danger"}
+                        label={c.status || c.state}
+                      />
+                    </td>
+                    <td className="mono num">{c.cpu}</td>
+                    <td className="mono num">{c.mem}</td>
+                    <td>
+                      <div className="topbar-group">
+                        {c.name === "selfhost-nas-caddy" ? (
+                          <span className="badge badge-os">
+                            <Lock size={11} aria-hidden="true" />
+                            <span>{lang === "fa" ? "محافظت‌شده" : "Protected"}</span>
+                          </span>
+                        ) : c.state !== "running" ? (
+                          <button type="button" className="btn btn-sm" onClick={() => actContainer(c.name, "start")}>
+                            <Play size={13} aria-hidden="true" /> {t.services.start}
+                          </button>
+                        ) : (
+                          <button type="button" className="btn btn-sm btn-danger" onClick={() => setPendingStop(c.name)}>
+                            <Square size={13} aria-hidden="true" /> {t.services.stop}
+                          </button>
+                        )}
+                        <button type="button" className="btn btn-sm" onClick={() => actContainer(c.name, "restart")}>
+                          <RotateCw size={13} aria-hidden="true" /> {t.services.restart}
+                        </button>
+                        <button type="button" className="btn btn-sm" onClick={() => openContainerLogs(c.name)}>
+                          <FileText size={13} aria-hidden="true" /> {t.services.logs}
+                        </button>
+                      </div>
+                    </td>
+                  </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        </section>
+
+        <section className="card" style={{ boxShadow: "none" }}>
+          <h2 id={sysCap} className="card-title">{t.services.systemdTitle}</h2>
+          <div tabIndex={0} role="region" aria-labelledby={sysCap} className="table-wrapper">
+            <table className="data-table">
+              <thead>
+                <tr>
+                  <th scope="col">{t.services.colUnit}</th>
+                  <th scope="col">{t.services.colState}</th>
+                  <th scope="col">{t.services.colBoot}</th>
+                  <th scope="col">{t.services.colActions}</th>
+                </tr>
+              </thead>
+              <tbody>
+                {units.map((u) => {
+                  const uRole = UNIT_ROLES[u.unit]?.[lang];
+                  return (
+                  <tr key={u.unit}>
+                    <th scope="row">
+                      <div className="mono ltr">{u.unit}</div>
+                      {uRole && <div className="field-hint" style={{ fontWeight: 400, whiteSpace: "normal" }}>{uRole}</div>}
+                    </th>
+                    <td><StatusBadge kind={u.active ? "ok" : "warn"} label={u.state} /></td>
+                    <td>{u.enabled ? t.common.enabled : t.common.disabled}</td>
+                    <td>
+                      <div className="topbar-group">
+                        <button type="button" className="btn btn-sm" onClick={() => actUnit(u.unit, "restart")}>
+                          <RotateCw size={13} aria-hidden="true" /> {t.services.restart}
+                        </button>
+                        <button type="button" className="btn btn-sm" onClick={() => openUnitLogs(u.unit)}>
+                          <FileText size={13} aria-hidden="true" /> {t.services.hostJournalBtn}
+                        </button>
+                      </div>
+                    </td>
+                  </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        </section>
+      </ProDisclosure>
+
+      <DialogModal
+        open={logOpen}
+        size="lg"
+        icon={<FileText size={18} />}
+        title={logTitle}
+        onClose={() => setLogOpen(false)}
+        closeLabel={t.common.close}
+        footer={
+          <button type="button" className="btn" onClick={() => setLogOpen(false)}>
+            {t.common.close}
+          </button>
+        }
+      >
         <div style={{ display: "flex", flexDirection: "column", gap: "0.75rem" }}>
           <div className="topbar-group" style={{ justifyContent: "space-between" }}>
             <input
@@ -344,7 +505,28 @@ export function ServicesPage({ onNotify }: { onNotify: (msg: string) => void }) 
         open={Boolean(pendingStop)}
         title={`${t.services.stopConfirmTitle}: ${pendingStop ?? ""}`}
         message={t.services.stopConfirmMsg}
+        bullets={
+          pendingStop
+            ? lang === "fa"
+              ? [
+                  pendingStop.includes("postgres") || pendingStop.includes("redis")
+                    ? "توقف دیتابیس یا Redis باعث اختلال فوری در کارکرد کامل گالری Immich می‌شود."
+                    : pendingStop === "immich-server"
+                      ? "اپلیکیشن موبایل Immich و صفحه وب عکس‌ها موقتاً از دسترس خارج می‌شوند."
+                      : pendingStop === "filebrowser"
+                        ? "بخش فایل‌منیجر وب (/files) تا شروع مجدد باز نخواهد شد (فایل‌ها روی دیسک محفوظ می‌مانند)."
+                        : "این کانتینر موقتاً متوقف شده و سرویس وابسته از دسترس خارج می‌شود.",
+                  "هیچ عکس یا فایلی پاک نمی‌شود و هر زمان بخواهید می‌توانید دوباره دکمه «شروع» را بزنید.",
+                ]
+              : [
+                  `Stopping ${pendingStop} temporarily interrupts that service until started again.`,
+                  "Your files and databases on disk remain completely intact.",
+                ]
+            : undefined
+        }
         confirmLabel={t.services.stop}
+        danger
+        requireSecondStep
         busy={stopping}
         onCancel={() => setPendingStop(null)}
         onConfirm={async () => {

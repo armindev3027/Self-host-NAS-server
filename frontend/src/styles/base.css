@@ -39,6 +39,10 @@
     font-display: swap;
   }
 
+  :root {
+    interpolate-size: allow-keywords;
+  }
+
   html {
     font-family: var(--font-sans);
     background-color: var(--bg-canvas);

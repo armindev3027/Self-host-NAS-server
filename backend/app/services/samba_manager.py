@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import posixpath
 import re
 from pathlib import Path
 from typing import Any
@@ -182,6 +183,12 @@ def list_samba_users(shares: dict[str, dict[str, Any]] | None = None) -> list[di
     return users
 
 
+def _clean_smb_pw(raw: str) -> str | None:
+    if any(ch in raw for ch in ("\r", "\n", "\x00")):
+        return None
+    return raw
+
+
 def create_samba_user(
     cfg: HubConfig,
     username: str,
@@ -192,8 +199,9 @@ def create_samba_user(
     uname = username.strip()
     if not USERNAME_RE.match(uname) or uname in RESERVED_USERS:
         return False, "Username must be 2–25 lowercase letters/digits (_ or -) and not reserved"
-    if len(password) < 6:
-        return False, "SMB password must be at least 6 characters"
+    clean_pw = _clean_smb_pw(password)
+    if clean_pw is None or len(clean_pw) < 3:
+        return False, "SMB password must be at least 3 characters without line breaks"
 
     id_check = run_cmd(["id", "-u", uname], timeout=4)
     if id_check.returncode != 0:
@@ -207,7 +215,7 @@ def create_samba_user(
         if add_res.returncode != 0:
             return False, add_res.stderr.strip() or f"Failed to create system user {uname}"
 
-    smb_res = run_cmd(["smbpasswd", "-s", "-a", uname], timeout=6, input_text=f"{password}\n{password}\n")
+    smb_res = run_cmd(["smbpasswd", "-s", "-a", uname], timeout=6, input_text=f"{clean_pw}\n{clean_pw}\n")
     if smb_res.returncode != 0:
         return False, smb_res.stderr.strip() or f"smbpasswd failed for {uname}"
 
@@ -270,9 +278,10 @@ def update_samba_password(username: str, new_password: str) -> tuple[bool, str]:
     uname = username.strip()
     if not USERNAME_RE.match(uname):
         return False, "Invalid username"
-    if len(new_password) < 6:
-        return False, "Password must be at least 6 characters"
-    res = run_cmd(["smbpasswd", "-s", uname], timeout=6, input_text=f"{new_password}\n{new_password}\n")
+    clean_pw = _clean_smb_pw(new_password)
+    if clean_pw is None or len(clean_pw) < 3:
+        return False, "Password must be at least 3 characters without line breaks"
+    res = run_cmd(["smbpasswd", "-s", uname], timeout=6, input_text=f"{clean_pw}\n{clean_pw}\n")
     if res.returncode != 0:
         return False, res.stderr.strip() or "Failed to update password"
     return True, f"Password updated for '{uname}'"
@@ -348,25 +357,27 @@ def upsert_samba_share(
     if not SHARE_RE.match(clean_name) or clean_name.lower() in RESERVED_SHARES:
         return False, "Invalid share name"
 
-    clean_path = path_str.strip()
+    clean_path = re.sub(r"[\r\n\x00]+", "", path_str.strip())
+    if any(ch in clean_path for ch in (";", "&", "|", "`", "$", "[", "]")):
+        return False, "Share path contains invalid characters"
+    norm_path = posixpath.normpath(clean_path.replace("\\", "/"))
     allowed_roots = {"/mnt", "/srv", "/media", "/data"}
     for root_candidate in (cfg.storage.live_path, cfg.storage.pc_data_path, cfg.storage.backup_path, cfg.storage.archive_path):
         if root_candidate:
-            allowed_roots.add(root_candidate.rstrip("/\\"))
-    norm_path = clean_path.replace("\\", "/")
-    if not any(norm_path == r.replace("\\", "/") or norm_path.startswith(r.replace("\\", "/") + "/") for r in allowed_roots):
+            allowed_roots.add(posixpath.normpath(root_candidate.replace("\\", "/").rstrip("/")))
+    if not any(norm_path == r or norm_path.startswith(r + "/") for r in allowed_roots):
         return False, "Share path must be under a configured NAS storage mount (/mnt, /srv, /media, /data)"
 
     norm_low = norm_path.rstrip("/").lower()
     protected_prefixes = []
     if cfg.storage.live_path:
-        lp = cfg.storage.live_path.replace("\\", "/").rstrip("/").lower()
+        lp = posixpath.normpath(cfg.storage.live_path.replace("\\", "/").rstrip("/")).lower()
         protected_prefixes.extend([f"{lp}/immich", f"{lp}/appdata"])
     if cfg.storage.backup_path:
-        bp = cfg.storage.backup_path.replace("\\", "/").rstrip("/").lower()
+        bp = posixpath.normpath(cfg.storage.backup_path.replace("\\", "/").rstrip("/")).lower()
         protected_prefixes.append(f"{bp}/server_backups")
     if cfg.modules.mirror_backup.backup_root:
-        protected_prefixes.append(cfg.modules.mirror_backup.backup_root.replace("\\", "/").rstrip("/").lower())
+        protected_prefixes.append(posixpath.normpath(cfg.modules.mirror_backup.backup_root.replace("\\", "/").rstrip("/")).lower())
     is_protected = (
         norm_low.endswith("/lost+found")
         or "/lost+found/" in norm_low
@@ -375,10 +386,11 @@ def upsert_samba_share(
     if not read_only and is_protected:
         return False, "Protected Immich, appdata, or backup directory must be Read-Only (or place new shares under CloudData instead)."
 
-    if create_dir and os.path.isdir(os.path.dirname(clean_path.rstrip("/")) or "/"):
-        Path(clean_path).mkdir(parents=True, exist_ok=True)
-        run_cmd(["chgrp", "sambashare", clean_path], timeout=4)
-        run_cmd(["chmod", "2775", clean_path], timeout=4)
+    clean_comment = re.sub(r"[\r\n]+", " ", comment).strip()
+    if create_dir and os.path.isdir(os.path.dirname(norm_path.rstrip("/")) or "/"):
+        Path(norm_path).mkdir(parents=True, exist_ok=True)
+        run_cmd(["chgrp", "sambashare", norm_path], timeout=4)
+        run_cmd(["chmod", "2775", norm_path], timeout=4)
 
     global_lines, shares = parse_smb_conf()
     existing = shares.get(clean_name, {})
@@ -387,8 +399,8 @@ def upsert_samba_share(
 
     shares[clean_name] = {
         "name": clean_name,
-        "path": clean_path,
-        "comment": comment.strip(),
+        "path": norm_path,
+        "comment": clean_comment,
         "read_only": read_only,
         "browseable": True,
         "guest_ok": guest_ok,

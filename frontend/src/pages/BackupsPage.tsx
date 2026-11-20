@@ -4,6 +4,7 @@ import { apiFetch } from "../api/client";
 import type { ArchiveFileItem, BackupSummary } from "../api/types";
 import { ConfirmModal } from "../components/ConfirmModal";
 import { DialogModal } from "../components/DialogModal";
+import { ProDisclosure } from "../components/ProDisclosure";
 import { PageSkeleton } from "../components/Skeleton";
 import { SquircleIcon } from "../components/SquircleIcon";
 import { StatusBadge } from "../components/StatusBadge";
@@ -104,7 +105,66 @@ export function BackupsPage({ onNotify }: { onNotify: (msg: string) => void }) {
   };
 
   if (!data) return <PageSkeleton cards={2} rows={4} />;
-  if (!data.enabled) return <div className="card">{t.common.disabled}</div>;
+  if (!data.enabled) {
+    return (
+      <>
+        <div className="page-head">
+          <div>
+            <h1 className="page-title">{t.backups.title}</h1>
+            <p className="page-sub">{t.backups.sub}</p>
+          </div>
+          <div className="topbar-group">
+            <button type="button" className="btn btn-primary btn-sm" onClick={() => postAction("/api/backups/local-snapshot")}>
+              <Play size={14} aria-hidden="true" /> {t.backups.createLocalSnapshot}
+            </button>
+            <button type="button" className="btn btn-sm" onClick={load} aria-label={t.common.refresh}>
+              <RefreshCw size={14} aria-hidden="true" />
+            </button>
+          </div>
+        </div>
+        <section className="hero-banner">
+          <div style={{ display: "flex", alignItems: "center", gap: "0.85rem" }}>
+            <SquircleIcon kind="backup" size={20} />
+            <div style={{ display: "flex", flexDirection: "column", gap: "0.25rem" }}>
+              <strong style={{ fontSize: "1rem" }}>{t.backups.singleDiskDisabledTitle}</strong>
+              <p className="field-hint" style={{ color: "var(--text-primary)" }}>{t.backups.singleDiskDisabledDesc}</p>
+            </div>
+          </div>
+          <StatusBadge kind="info" label={t.common.singleDiskBadge} />
+        </section>
+
+        {(Boolean(data.db_dumps?.length) || Boolean(data.sys_tarballs?.length)) && (
+          <section className="card">
+            <h2 className="card-title">{t.backups.downloadsTitle}</h2>
+            <div className="card-grid" style={{ gridTemplateColumns: "repeat(auto-fit, minmax(310px, 1fr))" }}>
+              {data.db_dumps?.slice(0, 4).map((f) => (
+                <div key={f.name} className="vol-item" style={{ flexWrap: "nowrap" }}>
+                  <div style={{ minWidth: 0, flex: 1 }}>
+                    <div className="mono ltr" style={{ fontSize: "0.78rem", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{f.name}</div>
+                    <div className="stat-meta ltr">{f.size_h} · {f.mtime}</div>
+                  </div>
+                  <a className="btn btn-sm" style={{ flexShrink: 0 }} href={`/api/backups/download/db/${encodeURIComponent(f.name)}`} download={f.name}>
+                    <Download size={13} aria-hidden="true" /> {t.backups.downloadBtn}
+                  </a>
+                </div>
+              ))}
+              {data.sys_tarballs?.slice(0, 4).map((f) => (
+                <div key={f.name} className="vol-item" style={{ flexWrap: "nowrap" }}>
+                  <div style={{ minWidth: 0, flex: 1 }}>
+                    <div className="mono ltr" style={{ fontSize: "0.78rem", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{f.name}</div>
+                    <div className="stat-meta ltr">{f.size_h} · {f.mtime}</div>
+                  </div>
+                  <a className="btn btn-sm" style={{ flexShrink: 0 }} href={`/api/backups/download/sys/${encodeURIComponent(f.name)}`} download={f.name}>
+                    <Download size={13} aria-hidden="true" /> {t.backups.downloadBtn}
+                  </a>
+                </div>
+              ))}
+            </div>
+          </section>
+        )}
+      </>
+    );
+  }
 
   const vRes = data.verify?.result as Record<string, unknown> | null | undefined;
 
@@ -118,12 +178,6 @@ export function BackupsPage({ onNotify }: { onNotify: (msg: string) => void }) {
         <div className="topbar-group">
           <button type="button" className="btn btn-primary btn-sm" disabled={data.timer?.running_now} onClick={() => postAction("/api/backups/run-now")}>
             <Play size={14} aria-hidden="true" /> {t.backups.runNow}
-          </button>
-          <button type="button" className="btn btn-sm" disabled={data.verify?.running} onClick={() => postAction("/api/backups/verify", { deep: false })}>
-            <ShieldCheck size={14} aria-hidden="true" /> {t.backups.fastVerify}
-          </button>
-          <button type="button" className="btn btn-sm" disabled={data.verify?.running} onClick={() => postAction("/api/backups/verify", { deep: true })}>
-            {t.backups.deepVerify}
           </button>
           <button type="button" className="btn btn-sm" onClick={openReadme}>
             <BookOpen size={14} aria-hidden="true" /> {t.backups.restoreGuide}
@@ -158,6 +212,13 @@ export function BackupsPage({ onNotify }: { onNotify: (msg: string) => void }) {
             <SquircleIcon kind="backup" size={18} />
             <h2 id={capId} className="card-title">{t.backups.mirrorMatrix}</h2>
           </div>
+          {data.timer && (
+            <StatusBadge
+              kind={data.timer.enabled ? "ok" : "neutral"}
+              label={`${t.backups.schedule}: ${data.timer.mode === "5x" ? t.backups.mode5x : t.backups.mode1x}`}
+              pulse={data.timer.enabled}
+            />
+          )}
         </div>
         <div tabIndex={0} role="region" aria-labelledby={capId} className="table-wrapper">
           <table className="data-table">
@@ -183,141 +244,171 @@ export function BackupsPage({ onNotify }: { onNotify: (msg: string) => void }) {
         </div>
       </section>
 
-      <div className="card-grid">
-        <section className="card">
-          <div className="card-header">
-            <h2 className="card-title">{t.backups.schedule}</h2>
-            <StatusBadge kind={data.timer?.enabled ? "ok" : "neutral"} label={data.timer?.enabled ? t.common.enabled : t.common.disabled} />
-          </div>
-          <div className="segmented">
-            <button type="button" aria-pressed={mode === "5x"} onClick={() => setMode("5x")}>{t.backups.mode5x}</button>
-            <button type="button" aria-pressed={mode === "1x"} onClick={() => setMode("1x")}>{t.backups.mode1x}</button>
-          </div>
-          {mode === "5x" ? (
-            <div className="field">
-              <label htmlFor="bk-times">{t.backups.timesListLabel}</label>
-              <input id="bk-times" dir="ltr" className="input mono" value={timesStr} onChange={(e) => setTimesStr(e.target.value)} />
-            </div>
-          ) : (
-            <div className="field">
-              <label htmlFor="bk-single">{t.backups.singleTimeLabel}</label>
-              <input id="bk-single" dir="ltr" className="input mono" value={singleTime} onChange={(e) => setSingleTime(e.target.value)} />
-            </div>
-          )}
-          <button
-            type="button"
-            className="btn btn-primary btn-sm"
-            style={{ alignSelf: "flex-start" }}
-            onClick={() =>
-              postAction("/api/backups/schedule", {
-                enabled: true,
-                mode,
-                times: timesStr.split(",").map((s) => s.trim()).filter(Boolean),
-                single_time: singleTime,
-              })
-            }
-          >
-            {t.common.save}
+      <section className="card">
+        <div className="card-header">
+          <h2 className="card-title">{t.backups.deletedBin}</h2>
+          <button type="button" className="btn btn-sm" onClick={() => setPruneConfirmOpen(true)}>
+            <Trash2 size={13} aria-hidden="true" /> {t.backups.pruneBtn}
           </button>
-        </section>
-
-        <section className="card">
-          <div className="card-header">
-            <h2 className="card-title">{t.backups.deletedBin}</h2>
-            <button type="button" className="btn btn-sm" onClick={() => setPruneConfirmOpen(true)}>
-              <Trash2 size={13} aria-hidden="true" /> {t.backups.pruneBtn}
-            </button>
-          </div>
+        </div>
+        <div style={{ display: "flex", alignItems: "baseline", gap: "0.75rem", flexWrap: "wrap" }}>
           <div className="stat-val num"><span className="ltr">{data.deleted_total?.human ?? "0 B"}</span></div>
           <div className="stat-meta num"><span className="ltr">{data.deleted_total?.files ?? 0}</span> · {t.backups.filesRetained}</div>
           <div className="stat-meta num">
             {t.backups.dbDumps}: {data.db_dumps?.length ?? 0} · {t.backups.sysArchives}: {data.sys_tarballs?.length ?? 0}
           </div>
-          {Boolean(data.deleted_archive?.length) && (
-            <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(185px, 1fr))", gap: "0.45rem", marginBlockStart: "0.25rem" }}>
-              {data.deleted_archive!.slice(0, 6).map((day) => (
-                <button
-                  key={`${day.category}-${day.date}`}
-                  type="button"
-                  className="btn btn-sm"
-                  style={{ justifyContent: "space-between", paddingInline: "0.65rem" }}
-                  onClick={() => openDayArchive(day.category, day.date)}
-                >
-                  <ArchiveRestore size={13} aria-hidden="true" style={{ flexShrink: 0 }} />
-                  <span className="ltr" style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
-                    {day.category} · {day.date} ({day.files})
-                  </span>
-                </button>
-              ))}
-            </div>
-          )}
-        </section>
-      </div>
-
-      {(Boolean(data.db_dumps?.length) || Boolean(data.sys_tarballs?.length)) && (
-        <section className="card">
-          <h2 className="card-title">{t.backups.downloadsTitle}</h2>
-          <div className="card-grid" style={{ gridTemplateColumns: "repeat(auto-fit, minmax(330px, 1fr))" }}>
-            {data.db_dumps?.slice(0, 4).map((f) => (
-              <div key={f.name} className="vol-item" style={{ flexWrap: "nowrap" }}>
-                <div style={{ minWidth: 0, flex: 1 }}>
-                  <div className="mono ltr" style={{ fontSize: "0.78rem", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{f.name}</div>
-                  <div className="stat-meta ltr">{f.size_h} · {f.mtime}</div>
-                </div>
-                <a className="btn btn-sm" style={{ flexShrink: 0 }} href={`/api/backups/download/db/${encodeURIComponent(f.name)}`} download={f.name}>
-                  <Download size={13} aria-hidden="true" /> {t.backups.downloadBtn}
-                </a>
-              </div>
-            ))}
-            {data.sys_tarballs?.slice(0, 4).map((f) => (
-              <div key={f.name} className="vol-item" style={{ flexWrap: "nowrap" }}>
-                <div style={{ minWidth: 0, flex: 1 }}>
-                  <div className="mono ltr" style={{ fontSize: "0.78rem", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{f.name}</div>
-                  <div className="stat-meta ltr">{f.size_h} · {f.mtime}</div>
-                </div>
-                <a className="btn btn-sm" style={{ flexShrink: 0 }} href={`/api/backups/download/sys/${encodeURIComponent(f.name)}`} download={f.name}>
-                  <Download size={13} aria-hidden="true" /> {t.backups.downloadBtn}
-                </a>
-              </div>
+        </div>
+        {Boolean(data.deleted_archive?.length) && (
+          <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(195px, 1fr))", gap: "0.45rem", marginBlockStart: "0.25rem" }}>
+            {data.deleted_archive!.slice(0, 6).map((day) => (
+              <button
+                key={`${day.category}-${day.date}`}
+                type="button"
+                className="btn btn-sm"
+                style={{ justifyContent: "space-between", paddingInline: "0.65rem" }}
+                onClick={() => openDayArchive(day.category, day.date)}
+              >
+                <ArchiveRestore size={13} aria-hidden="true" style={{ flexShrink: 0 }} />
+                <span className="ltr" style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                  {day.category} · {day.date} ({day.files})
+                </span>
+              </button>
             ))}
           </div>
-        </section>
-      )}
-
-      {Boolean(data.custom_watch_dirs?.length) && (
-        <section className="card">
-          <h2 className="card-title">{t.backups.watchDirs}</h2>
-          <div className="card-grid">
-            {data.custom_watch_dirs?.map((w) => (
-              <div key={w.name} style={{ display: "flex", flexDirection: "column", gap: "0.25rem" }}>
-                <div style={{ display: "flex", alignItems: "center", gap: "0.4rem" }}>
-                  <strong>{w.name}</strong>
-                  {w.backup_to_mirror && <StatusBadge kind="ok" label={t.shares.mirroredBadge} />}
-                </div>
-                <span className="num stat-meta"><span className="ltr">{w.human} ({w.files})</span></span>
-                <div style={{ minWidth: 0, maxInlineSize: "100%" }}>
-                  <span className="mono stat-meta ltr" style={{ display: "block", overflowWrap: "anywhere", whiteSpace: "normal" }}>{w.path}</span>
-                </div>
-              </div>
-            ))}
-          </div>
-        </section>
-      )}
-
-      <section className="card">
-        <h2 className="card-title">{t.backups.mirrorLog}</h2>
-        <pre className="log-box">{data.logs?.length ? data.logs.join("\n") : "(empty)"}</pre>
+        )}
       </section>
 
-      <DialogModal open={readmeOpen} title="README_RESTORE.txt" onClose={() => setReadmeOpen(false)} closeLabel={t.common.close}>
+      <ProDisclosure title={t.backups.advancedBackupTitle}>
+        <div className="topbar-group">
+          <button type="button" className="btn btn-sm" disabled={data.verify?.running} onClick={() => postAction("/api/backups/verify", { deep: false })}>
+            <ShieldCheck size={14} aria-hidden="true" /> {t.backups.fastVerify}
+          </button>
+          <button type="button" className="btn btn-sm" disabled={data.verify?.running} onClick={() => postAction("/api/backups/verify", { deep: true })}>
+            {t.backups.deepVerify}
+          </button>
+        </div>
+
+        <div className="card-grid">
+          <section className="card" style={{ boxShadow: "none" }}>
+            <div className="card-header">
+              <h2 className="card-title">{t.backups.schedule}</h2>
+              <StatusBadge kind={data.timer?.enabled ? "ok" : "neutral"} label={data.timer?.enabled ? t.common.enabled : t.common.disabled} />
+            </div>
+            <div className="segmented">
+              <button type="button" aria-pressed={mode === "5x"} onClick={() => setMode("5x")}>{t.backups.mode5x}</button>
+              <button type="button" aria-pressed={mode === "1x"} onClick={() => setMode("1x")}>{t.backups.mode1x}</button>
+            </div>
+            {mode === "5x" ? (
+              <div className="field">
+                <label htmlFor="bk-times">{t.backups.timesListLabel}</label>
+                <input id="bk-times" dir="ltr" className="input mono" value={timesStr} onChange={(e) => setTimesStr(e.target.value)} />
+              </div>
+            ) : (
+              <div className="field">
+                <label htmlFor="bk-single">{t.backups.singleTimeLabel}</label>
+                <input id="bk-single" dir="ltr" className="input mono" value={singleTime} onChange={(e) => setSingleTime(e.target.value)} />
+              </div>
+            )}
+            <button
+              type="button"
+              className="btn btn-primary btn-sm"
+              style={{ alignSelf: "flex-start" }}
+              onClick={() =>
+                postAction("/api/backups/schedule", {
+                  enabled: true,
+                  mode,
+                  times: timesStr.split(",").map((s) => s.trim()).filter(Boolean),
+                  single_time: singleTime,
+                })
+              }
+            >
+              {t.common.save}
+            </button>
+          </section>
+
+          {Boolean(data.custom_watch_dirs?.length) && (
+            <section className="card" style={{ boxShadow: "none" }}>
+              <h2 className="card-title">{t.backups.watchDirs}</h2>
+              <div style={{ display: "flex", flexDirection: "column", gap: "0.6rem" }}>
+                {data.custom_watch_dirs?.map((w) => (
+                  <div key={w.name} style={{ display: "flex", flexDirection: "column", gap: "0.2rem" }}>
+                    <div style={{ display: "flex", alignItems: "center", gap: "0.4rem" }}>
+                      <strong>{w.name}</strong>
+                      {w.backup_to_mirror && <StatusBadge kind="ok" label={t.shares.mirroredBadge} />}
+                    </div>
+                    <span className="num stat-meta"><span className="ltr">{w.human} ({w.files})</span></span>
+                    <span className="mono stat-meta ltr" style={{ display: "block", overflowWrap: "anywhere", whiteSpace: "normal" }}>{w.path}</span>
+                  </div>
+                ))}
+              </div>
+            </section>
+          )}
+        </div>
+
+        {(Boolean(data.db_dumps?.length) || Boolean(data.sys_tarballs?.length)) && (
+          <section className="card" style={{ boxShadow: "none" }}>
+            <h2 className="card-title">{t.backups.downloadsTitle}</h2>
+            <div className="card-grid" style={{ gridTemplateColumns: "repeat(auto-fit, minmax(310px, 1fr))" }}>
+              {data.db_dumps?.slice(0, 4).map((f) => (
+                <div key={f.name} className="vol-item" style={{ flexWrap: "nowrap" }}>
+                  <div style={{ minWidth: 0, flex: 1 }}>
+                    <div className="mono ltr" style={{ fontSize: "0.78rem", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{f.name}</div>
+                    <div className="stat-meta ltr">{f.size_h} · {f.mtime}</div>
+                  </div>
+                  <a className="btn btn-sm" style={{ flexShrink: 0 }} href={`/api/backups/download/db/${encodeURIComponent(f.name)}`} download={f.name}>
+                    <Download size={13} aria-hidden="true" /> {t.backups.downloadBtn}
+                  </a>
+                </div>
+              ))}
+              {data.sys_tarballs?.slice(0, 4).map((f) => (
+                <div key={f.name} className="vol-item" style={{ flexWrap: "nowrap" }}>
+                  <div style={{ minWidth: 0, flex: 1 }}>
+                    <div className="mono ltr" style={{ fontSize: "0.78rem", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{f.name}</div>
+                    <div className="stat-meta ltr">{f.size_h} · {f.mtime}</div>
+                  </div>
+                  <a className="btn btn-sm" style={{ flexShrink: 0 }} href={`/api/backups/download/sys/${encodeURIComponent(f.name)}`} download={f.name}>
+                    <Download size={13} aria-hidden="true" /> {t.backups.downloadBtn}
+                  </a>
+                </div>
+              ))}
+            </div>
+          </section>
+        )}
+
+        <section className="card" style={{ boxShadow: "none" }}>
+          <h2 className="card-title">{t.backups.mirrorLog}</h2>
+          <pre className="log-box">{data.logs?.length ? data.logs.join("\n") : "(empty)"}</pre>
+        </section>
+      </ProDisclosure>
+
+      <DialogModal
+        open={readmeOpen}
+        size="lg"
+        icon={<BookOpen size={18} />}
+        title="README_RESTORE.txt"
+        onClose={() => setReadmeOpen(false)}
+        closeLabel={t.common.close}
+        footer={
+          <button type="button" className="btn btn-primary" onClick={() => setReadmeOpen(false)}>
+            {t.common.close}
+          </button>
+        }
+      >
         <pre className="log-box">{readmeText}</pre>
       </DialogModal>
 
       <DialogModal
         open={archiveOpen}
+        size="lg"
+        icon={<ArchiveRestore size={18} />}
         title={`${t.backups.archiveBrowserTitle}: ${selectedDay ? `${selectedDay.category} (${selectedDay.date})` : ""}`}
         onClose={() => setArchiveOpen(false)}
         closeLabel={t.common.close}
+        footer={
+          <button type="button" className="btn" onClick={() => setArchiveOpen(false)}>
+            {t.common.close}
+          </button>
+        }
       >
         <div style={{ display: "flex", flexDirection: "column", gap: "0.75rem" }}>
           <p className="field-hint">{t.backups.restoredFolderNote}</p>

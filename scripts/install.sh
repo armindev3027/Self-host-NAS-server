@@ -10,11 +10,22 @@ REPO_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 APP_DIR="/opt/selfhost-nas"
 CFG_DIR="/etc/selfhost-nas"
 
-echo "[1/7] Installing core OS packages (Python, Samba, SMART, LVM, Parted, Avahi)..."
-apt-get update -qq
+echo "[1/7] Installing core OS packages (Python, Samba, SMART, LVM, Parted, Avahi, NTFS/exFAT)..."
+apt-get update -qq || true
 DEBIAN_FRONTEND=noninteractive apt-get install -y -qq \
-  python3 python3-venv python3-pip rsync smartmontools lvm2 samba samba-common-bin parted e2fsprogs avahi-daemon curl git
+  python3 python3-venv python3-pip rsync smartmontools lvm2 samba samba-common-bin parted e2fsprogs ntfs-3g exfatprogs avahi-daemon curl git
 DEBIAN_FRONTEND=noninteractive apt-get install -y -qq wsdd >/dev/null 2>&1 || true
+
+# Prevent laptop NAS hosts from sleeping when lid is closed
+mkdir -p /etc/systemd/logind.conf.d
+cat <<'EOF' > /etc/systemd/logind.conf.d/selfhost-nas-nosleep.conf
+[Login]
+HandleLidSwitch=ignore
+HandleLidSwitchExternalPower=ignore
+HandleLidSwitchDocked=ignore
+IdleAction=ignore
+EOF
+systemctl reload-or-restart systemd-logind >/dev/null 2>&1 || true
 
 echo "[2/7] Ensuring Docker Engine & Compose plugin..."
 if ! command -v docker >/dev/null 2>&1; then
@@ -32,6 +43,10 @@ systemctl enable --now avahi-daemon smbd nmbd || true
 echo "[4/7] Syncing application files to ${APP_DIR}..."
 mkdir -p "${APP_DIR}" "${CFG_DIR}/stacks"
 rsync -a --delete --exclude='.git' --exclude='node_modules' --exclude='.venv' --exclude='frontend/dist' "${REPO_DIR}/" "${APP_DIR}/"
+chown -R root:root "${APP_DIR}"
+find "${APP_DIR}" -type d -exec chmod 0755 {} +
+find "${APP_DIR}" -type f -exec chmod 0644 {} +
+chmod 0755 "${APP_DIR}/scripts/install.sh" "${APP_DIR}/scripts/backup_mirror.py"
 
 echo "[5/7] Setting up Python virtual environment..."
 rm -rf "${APP_DIR}/.venv"

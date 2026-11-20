@@ -1,5 +1,5 @@
 import { AlertTriangle } from "lucide-react";
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useId, useState, type FormEvent } from "react";
 import { apiFetch } from "../api/client";
 import type { PhysicalDrive } from "../api/types";
 import { useI18n } from "../i18n";
@@ -15,6 +15,7 @@ export function PrepareRawDiskModal({
   onPrepared: (target: string, message: string) => void;
 }) {
   const { t } = useI18n();
+  const formId = useId();
   const [mountName, setMountName] = useState("nas_disk");
   const [label, setLabel] = useState("NAS_DATA");
   const [confirmName, setConfirmName] = useState("");
@@ -57,9 +58,24 @@ export function PrepareRawDiskModal({
   };
 
   return (
-    <DialogModal open={Boolean(drive)} title={t.storage.rawModalTitle} onClose={onClose} closeLabel={t.common.close}>
+    <DialogModal
+      open={Boolean(drive)}
+      size="md"
+      icon={<AlertTriangle size={18} />}
+      title={t.storage.rawModalTitle}
+      onClose={onClose}
+      closeLabel={t.common.close}
+      footer={
+        <>
+          <button type="button" className="btn" autoFocus onClick={onClose} disabled={busy}>{t.common.cancel}</button>
+          <button type="submit" form={formId} className="btn btn-danger" disabled={busy || !confirmWipe || confirmName.trim() !== drive?.name}>
+            {busy ? t.common.loading : t.storage.rawFormatBtn}
+          </button>
+        </>
+      }
+    >
       {drive && (
-        <form onSubmit={submit} style={{ display: "flex", flexDirection: "column", gap: "0.85rem" }}>
+        <form id={formId} onSubmit={submit} style={{ display: "flex", flexDirection: "column", gap: "0.85rem" }}>
           <div className="alert-item alert-warn">
             <div style={{ display: "flex", alignItems: "center", gap: "0.45rem", fontWeight: 600, color: "var(--warn)" }}>
               <AlertTriangle size={16} aria-hidden="true" />
@@ -119,12 +135,6 @@ export function PrepareRawDiskModal({
           </label>
 
           {err && <div className="badge badge-danger">{err}</div>}
-          <div className="topbar-group">
-            <button type="button" className="btn" autoFocus onClick={onClose} disabled={busy}>{t.common.cancel}</button>
-            <button type="submit" className="btn btn-danger" disabled={busy || !confirmWipe || confirmName.trim() !== drive.name}>
-              {busy ? t.common.loading : t.storage.rawFormatBtn}
-            </button>
-          </div>
         </form>
       )}
     </DialogModal>

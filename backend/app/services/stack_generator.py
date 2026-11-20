@@ -3,10 +3,14 @@
 from __future__ import annotations
 
 import os
+import re
 from pathlib import Path
 
 from ..config import HubConfig
 from .runner import run_cmd
+
+_PATH_SEG_RE = re.compile(r"^/[A-Za-z0-9_/-]+$")
+_LOCAL_URL_RE = re.compile(r"^http://(?:127\.0\.0\.1|localhost):\d{1,5}(?:/[A-Za-z0-9_./-]*)?$")
 
 def get_caddyfile_path() -> Path:
     return Path(os.environ.get("SELFHOST_NAS_CADDYFILE", "/etc/selfhost-nas/Caddyfile"))
@@ -36,21 +40,23 @@ def render_caddyfile(cfg: HubConfig) -> str:
     ])
     if fb.enabled and fb.base_path.strip("/"):
         prefix = "/" + fb.base_path.strip("/")
-        blocks.extend([
-            "",
-            f"    handle {prefix}* {{",
-            f"        reverse_proxy 127.0.0.1:{fb.backend_port} {{",
-            "            header_up Host {host}",
-            "            header_up X-Real-IP {remote_host}",
-            "            header_up X-Forwarded-For {remote_host}",
-            "            header_up X-Forwarded-Proto {scheme}",
-            "        }",
-            "    }",
-        ])
+        if _PATH_SEG_RE.match(prefix):
+            blocks.extend([
+                "",
+                f"    handle {prefix}* {{",
+                f"        reverse_proxy 127.0.0.1:{fb.backend_port} {{",
+                "            header_up Host {host}",
+                "            header_up X-Real-IP {remote_host}",
+                "            header_up X-Forwarded-For {remote_host}",
+                "            header_up X-Forwarded-Proto {scheme}",
+                "        }",
+                "    }",
+            ])
     for app in cfg.custom_apps:
         p = app.proxy_path.strip("/")
-        if p and app.url.startswith(("http://127.0.0.1:", "http://localhost:")):
-            upstream = app.url.replace("http://", "").rstrip("/")
+        clean_url = app.url.strip()
+        if p and _PATH_SEG_RE.match(f"/{p}") and _LOCAL_URL_RE.match(clean_url):
+            upstream = clean_url.replace("http://", "").rstrip("/")
             blocks.extend([
                 "",
                 f"    handle /{p}* {{",

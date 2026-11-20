@@ -25,7 +25,7 @@ export function LoginPage({
   const onSubmit = async (e: FormEvent) => {
     e.preventDefault();
     setError("");
-    if (!initialized && password.length < 6) {
+    if (!initialized && password.length < 3) {
       setError(t.auth.minLen);
       return;
     }
@@ -92,7 +92,7 @@ export function LoginPage({
               className="input"
               autoComplete={initialized ? "current-password" : "new-password"}
               required
-              minLength={initialized ? undefined : 6}
+              minLength={initialized ? undefined : 3}
               value={password}
               onChange={(e) => setPassword(e.target.value)}
             />
@@ -117,7 +117,7 @@ export function LoginPage({
               className="input"
               autoComplete="new-password"
               required
-              minLength={6}
+              minLength={3}
               value={confirm}
               onChange={(e) => setConfirm(e.target.value)}
             />

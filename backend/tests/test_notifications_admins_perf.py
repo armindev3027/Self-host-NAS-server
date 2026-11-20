@@ -71,6 +71,43 @@ def test_multi_admin_lifecycle_and_guardrails(client: TestClient) -> None:
     assert len(client.get("/api/auth/admins").json()["admins"]) == 1
 
 
+def test_secondary_admin_cannot_reset_owner_password_and_session_invalidates(client: TestClient) -> None:
+    _setup_owner(client, "armin", "secret123")
+    client.post(
+        "/api/auth/admins",
+        headers=CSRF_HEADERS,
+        json={"username": "aida", "password": "aida_password"},
+    )
+    old_owner_token = client.cookies.get("shnas_session") or ""
+    assert old_owner_token
+
+    client.post("/api/auth/logout", headers=CSRF_HEADERS)
+    client.post("/api/auth/login", headers=CSRF_HEADERS, json={"username": "aida", "password": "aida_password"})
+
+    # Secondary admin cannot reset owner password
+    r_forbid = client.put(
+        "/api/auth/admins/armin/password",
+        headers=CSRF_HEADERS,
+        json={"new_password": "hacked123"},
+    )
+    assert r_forbid.status_code == 403
+
+    # Owner switches back, changes password -> old token invalidated, new token active
+    client.cookies.clear()
+    client.cookies.set("shnas_session", old_owner_token)
+    r_chg = client.post(
+        "/api/auth/password",
+        headers=CSRF_HEADERS,
+        json={"current_password": "secret123", "new_password": "new_strong_password"},
+    )
+    assert r_chg.status_code == 200
+    assert client.get("/api/auth/state").json()["authenticated"] is True
+
+    client.cookies.clear()
+    client.cookies.set("shnas_session", old_owner_token)
+    assert client.get("/api/auth/state").json()["authenticated"] is False
+
+
 def test_notification_center_filters_mark_read_and_transitions(client: TestClient) -> None:
     _setup_owner(client)
     cfg = HubConfig()

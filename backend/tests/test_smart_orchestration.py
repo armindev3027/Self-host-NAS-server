@@ -173,3 +173,223 @@ def test_storage_assign_role_endpoint(client: TestClient, tmp_path: Path) -> Non
     assert r2.status_code == 200
     assert load_config().storage.live_path == str(pool1)
     assert load_config().storage.backup_path == str(pool2)
+
+
+def test_system_logs_and_auto_readme_and_single_disk_plan(client: TestClient, tmp_path: Path) -> None:
+    client.post("/api/auth/setup", json={"username": "admin", "password": "secret123"}, headers=CSRF_HEADERS)
+    bk_root = tmp_path / "bk" / "Server_Backups"
+    cfg = load_config()
+    cfg.storage.live_path = str(tmp_path / "live")
+    cfg.storage.backup_path = str(tmp_path / "bk")
+    cfg.modules.mirror_backup.backup_root = str(bk_root)
+    from app.config import save_config
+    save_config(cfg)
+
+    with patch("app.services.docker_service.run_cmd", return_value=CmdResult(0, "line1\nline2\n", "")):
+        r_logs = client.get("/api/system/logs?unit=selfhost-nas.service&lines=20")
+    assert r_logs.status_code == 200
+    assert r_logs.json()["lines"] == ["line1", "line2"]
+
+    r_readme = client.get("/api/backups/readme")
+    assert r_readme.status_code == 200
+    assert "Disaster Recovery" in r_readme.json()["text"]
+    assert (bk_root / "README_RESTORE.txt").is_file()
+
+    rec_single = recommend_storage_roles([], {"drives": [{"is_raw": False}], "volumes": []}, 40 * 1024**3)
+    assert rec_single["plan_mode"] == "single_disk"
+
+
+def test_storage_migrate_and_safe_unmount(client: TestClient, tmp_path: Path) -> None:
+    import os
+    from app.config import save_config
+
+    client.post("/api/auth/setup", json={"username": "admin", "password": "secret123"}, headers=CSRF_HEADERS)
+    pool1 = tmp_path / "pool1"
+    pool2 = tmp_path / "pool2"
+    (pool1 / "CloudData").mkdir(parents=True)
+    (pool1 / "CloudData" / "doc.txt").write_text("hello", encoding="utf-8")
+    pool2.mkdir()
+
+    recorded_cmds: list[list[str]] = []
+
+    def _fake_preflight_cmd(argv: list[str], timeout: int = 10) -> CmdResult:
+        recorded_cmds.append(list(argv))
+        return CmdResult(0, "", "")
+
+    with (
+        patch("app.services.storage_preflight.run_cmd", side_effect=_fake_preflight_cmd),
+        patch("app.services.stack_generator.run_cmd", return_value=CmdResult(0, "", "")),
+        patch("app.services.stack_orchestrator.run_cmd", return_value=CmdResult(0, "", "")),
+    ):
+        r1 = client.post("/api/storage/assign-role", json={"mount_path": str(pool1), "role": "live"}, headers=CSRF_HEADERS)
+        assert r1.status_code == 200
+        r2 = client.post(
+            "/api/storage/assign-role",
+            json={"mount_path": str(pool2), "role": "live", "migrate_existing": True},
+            headers=CSRF_HEADERS,
+        )
+        assert r2.status_code == 200
+        assert load_config().storage.live_path == str(pool2)
+        assert any(cmd[0] == "rsync" and str(pool1 / "CloudData") in cmd[2] for cmd in recorded_cmds)
+
+        # Configure a non-live mount in config & fstab and safely unmount it
+        cfg = load_config()
+        cfg.storage.pc_data_path = "/mnt/ext"
+        save_config(cfg)
+        fstab_file = Path(os.environ["SELFHOST_NAS_FSTAB"])
+        fstab_file.write_text(
+            "UUID=1111 /mnt/ext ext4 defaults 0 2\nUUID=2222 /mnt/keep ext4 defaults 0 2\n",
+            encoding="utf-8",
+        )
+
+        # Must refuse OS root mount
+        r_bad = client.post("/api/storage/unmount-partition", json={"mountpoint": "/"}, headers=CSRF_HEADERS)
+        assert r_bad.status_code == 400
+
+        recorded_cmds.clear()
+        r_unmount = client.post("/api/storage/unmount-partition", json={"mountpoint": "/mnt/ext"}, headers=CSRF_HEADERS)
+        assert r_unmount.status_code == 200
+        assert any(cmd == ["umount", "/mnt/ext"] for cmd in recorded_cmds)
+        assert any(cmd == ["systemctl", "daemon-reload"] for cmd in recorded_cmds)
+        assert load_config().storage.pc_data_path == ""
+        fstab_text = fstab_file.read_text(encoding="utf-8")
+        assert "/mnt/ext" not in fstab_text
+        assert "/mnt/keep" in fstab_text
+
+
+def test_local_snapshot_single_disk_and_download(client: TestClient, tmp_path: Path) -> None:
+    from app.config import save_config
+
+    client.post("/api/auth/setup", json={"username": "admin", "password": "secret123"}, headers=CSRF_HEADERS)
+    live = tmp_path / "single_live"
+    live.mkdir()
+    cfg = load_config()
+    cfg.storage.live_path = str(live)
+    cfg.modules.mirror_backup.enabled = False
+    cfg.modules.immich.enabled = False
+    save_config(cfg)
+
+    r_snap = client.post("/api/backups/local-snapshot", json={}, headers=CSRF_HEADERS)
+    assert r_snap.status_code == 200
+    snap_root = live / "_Local_Safety_Snapshots"
+    assert (snap_root / "README_RESTORE.txt").is_file()
+
+    r_sum = client.get("/api/backups/summary")
+    assert r_sum.status_code == 200
+    data = r_sum.json()
+    assert data["enabled"] is False
+    assert len(data["sys_tarballs"]) == 1
+    tar_name = data["sys_tarballs"][0]["name"]
+
+    r_dl = client.get(f"/api/backups/download/sys/{tar_name}")
+    assert r_dl.status_code == 200
+    assert len(r_dl.content) > 0
+
+
+def test_network_info_power_and_cleanup(client: TestClient) -> None:
+    client.post("/api/auth/setup", json={"username": "admin", "password": "secret123"}, headers=CSRF_HEADERS)
+
+    def _fake_net_cmd(argv: list[str], timeout: int = 10) -> CmdResult:
+        if argv[:3] == ["ip", "route", "get"]:
+            return CmdResult(0, "1.1.1.1 via 192.168.100.1 dev eth0 src 192.168.100.48 uid 0\n", "")
+        if argv[:4] == ["ip", "-o", "-4", "addr"]:
+            return CmdResult(0, "2: eth0 inet 192.168.100.48/24 brd 192.168.100.255 scope global eth0\n", "")
+        return CmdResult(0, "", "")
+
+    with patch("app.routers.system.run_cmd", side_effect=_fake_net_cmd):
+        r_net = client.get("/api/system/network-info")
+    assert r_net.status_code == 200
+    net = r_net.json()
+    assert net["ip"] == "192.168.100.48"
+    assert net["interface"] == "eth0"
+    assert net["gateway"] == "192.168.100.1"
+    assert net["mdns_host"].endswith(".local")
+    assert "dhcp4: false" in net["netplan_yaml"]
+
+    r_pwr = client.post("/api/system/power", json={"action": "reboot"}, headers=CSRF_HEADERS)
+    assert r_pwr.status_code == 200
+    assert r_pwr.json()["action"] == "reboot"
+
+    with patch(
+        "app.services.stack_orchestrator.run_cmd",
+        return_value=CmdResult(0, "Total reclaimed space: 120MB\n", ""),
+    ):
+        r_clean = client.post("/api/services/cleanup-system", headers=CSRF_HEADERS)
+    assert r_clean.status_code == 200
+    assert "120MB" in r_clean.json()["message"]
+
+    with (
+        patch("app.routers.system.get_smart_disks", return_value=[]),
+        patch("app.routers.system.list_containers", return_value=[]),
+        patch("app.routers.system.get_immich_stats", return_value={"enabled": False}),
+    ):
+        r_ov = client.get("/api/system/overview")
+    assert r_ov.status_code == 200
+    ov = r_ov.json()
+    assert isinstance(ov.get("telemetry_history"), list)
+    assert len(ov["telemetry_history"]) >= 1
+    pt = ov["telemetry_history"][-1]
+    assert {"ts", "time", "cpu_pct", "mem_pct", "net_rx_kbps", "net_tx_kbps"} <= set(pt.keys())
+    assert isinstance(ov.get("shares"), list)
+
+
+def test_easy_password_accent_and_input_validation(client: TestClient) -> None:
+    # Simple 3-char password works cleanly for home LAN use
+    r_setup = client.post("/api/auth/setup", json={"username": "armin", "password": "123"}, headers=CSRF_HEADERS)
+    assert r_setup.status_code == 200
+    assert client.get("/api/auth/state").json()["default_accent"] == "blue"
+
+    # Reject reserved ports and Persian-digit time normalization works
+    base_cfg = {
+        "app_name": "Armin NAS",
+        "language": "fa",
+        "theme": "dark",
+        "accent": "red",
+        "immich_enabled": True,
+        "immich_port": 80,
+        "immich_ml_enabled": True,
+        "immich_memory_limit_mb": 0,
+        "filebrowser_enabled": True,
+        "filebrowser_base_path": "/files",
+        "filebrowser_port": 8082,
+        "filebrowser_webdav_source": "CloudData",
+        "filebrowser_hide_system_dirs": True,
+        "samba_enabled": True,
+        "samba_shares": [],
+        "mirror_enabled": False,
+        "mirror_include_pc_data": False,
+        "caddy_https": False,
+        "disk_warn_pct": 85,
+        "temp_warn_c": 52,
+        "notifications": {
+            "telegram_bot_token": "",
+            "telegram_chat_id": "",
+            "telegram_bot_enabled": False,
+            "telegram_proxy_url": "",
+            "webhook_url": "",
+            "notify_on_backup_fail": True,
+            "notify_on_backup_success": False,
+            "notify_on_health_warn": True,
+            "notify_on_security": True,
+            "daily_summary_enabled": False,
+            "daily_summary_time": "۲۲:۳۰",
+        },
+        "custom_watch_dirs": [],
+        "custom_apps": [],
+        "reconcile_stacks": False,
+    }
+    r_bad_port = client.put("/api/settings/config", json=base_cfg, headers=CSRF_HEADERS)
+    assert r_bad_port.status_code == 400
+
+    base_cfg["immich_port"] = 2283
+    base_cfg["custom_watch_dirs"] = [{"name": "Bad", "path": "/etc/passwd", "backup_to_mirror": False}]
+    r_bad_path = client.put("/api/settings/config", json=base_cfg, headers=CSRF_HEADERS)
+    assert r_bad_path.status_code == 400
+
+    base_cfg["custom_watch_dirs"] = []
+    with patch("app.routers.settings.write_and_reload_caddy", return_value=(True, "ok")):
+        r_ok = client.put("/api/settings/config", json=base_cfg, headers=CSRF_HEADERS)
+    assert r_ok.status_code == 200
+    assert load_config().app.accent == "red"
+    assert load_config().notifications.daily_summary_time == "22:30"
+    assert client.get("/api/auth/state").json()["default_accent"] == "red"

@@ -1,4 +1,4 @@
-import { Cpu, HardDrive, Usb } from "lucide-react";
+import { Cpu, HardDrive, Lock, LogOut, Usb } from "lucide-react";
 import type { DiskTopology, DiskVolume, PhysicalDrive } from "../api/types";
 import { useI18n } from "../i18n";
 import { StatusBadge } from "./StatusBadge";
@@ -8,19 +8,23 @@ export function DriveTopology({
   livePath,
   pcPath,
   backupPath,
+  rolesLocked = false,
   onAssignRole,
   onRequestMount,
   onPrepareRaw,
+  onEject,
 }: {
   topology: DiskTopology | null | undefined;
   livePath?: string;
   pcPath?: string;
   backupPath?: string;
+  rolesLocked?: boolean;
   onAssignRole?: (mountpoint: string, role: "live" | "pc" | "backup") => void;
   onRequestMount?: (vol: DiskVolume) => void;
   onPrepareRaw?: (drive: PhysicalDrive) => void;
+  onEject?: (vol: DiskVolume) => void;
 }) {
-  const { t } = useI18n();
+  const { lang, t } = useI18n();
   if (!topology?.drives?.length) return null;
 
   const isRole = (mp: string | null, expected?: string) => Boolean(mp && expected && mp === expected);
@@ -31,6 +35,13 @@ export function DriveTopology({
         <div key={d.name} className="drive-box">
           <div className="card-header" style={{ flexWrap: "wrap" }}>
             <div style={{ display: "flex", alignItems: "center", gap: "0.6rem", flexWrap: "wrap" }}>
+              <span
+                className="pulse-dot"
+                style={{
+                  background: d.smart_passed === false ? "var(--danger)" : d.is_raw ? "var(--warn)" : "var(--ok)",
+                }}
+                aria-hidden="true"
+              />
               {d.tran === "usb" ? <Usb size={18} aria-hidden="true" /> : <HardDrive size={18} aria-hidden="true" />}
               <strong className="mono ltr">{d.dev_path}</strong>
               <span className="stat-meta ltr">{d.model} · {d.size_h} · {d.tran.toUpperCase()}</span>
@@ -38,7 +49,7 @@ export function DriveTopology({
             <div className="topbar-group">
               {d.hosts_os && <StatusBadge kind="os" label={t.storage.hostsOsBadge} />}
               {d.is_raw && <StatusBadge kind="warn" label={t.storage.rawDiskBadge} />}
-              {d.is_raw && !d.hosts_os && onPrepareRaw && (
+              {!rolesLocked && d.is_raw && !d.hosts_os && onPrepareRaw && (
                 <button type="button" className="btn btn-sm btn-primary" onClick={() => onPrepareRaw(d)}>
                   {t.storage.rawPrepareBtn}
                 </button>
@@ -83,9 +94,9 @@ export function DriveTopology({
                       {v.is_os && <StatusBadge kind="os" label={t.storage.osBadge} />}
                       {v.is_windows_fs && !v.is_os && <StatusBadge kind="warn" label={t.storage.winFsBadge} />}
                       {v.is_unmounted && <StatusBadge kind="info" label={t.storage.unmountedBadge} />}
-                      {roleLive && <StatusBadge kind="ok" label={t.storage.assignLive} />}
-                      {rolePc && <StatusBadge kind="info" label={t.storage.assignPc} />}
-                      {roleBackup && <StatusBadge kind="ok" label={t.storage.assignBackup} />}
+                      {roleLive && <StatusBadge kind="ok" label={lang === "fa" ? "فضای اصلی فعال (Live)" : "Active Live Pool"} />}
+                      {rolePc && <StatusBadge kind="info" label={lang === "fa" ? "فضای PC فعال" : "Active PC Pool"} />}
+                      {roleBackup && <StatusBadge kind="ok" label={lang === "fa" ? "مقصد بکاپ فعال" : "Active Backup"} />}
 
                       {v.is_unmounted && onRequestMount && (
                         <button type="button" className="btn btn-sm btn-primary" onClick={() => onRequestMount(v)}>
@@ -93,18 +104,36 @@ export function DriveTopology({
                         </button>
                       )}
 
-                      {onAssignRole && v.mountpoint && !v.is_os && !v.is_swap && (
+                      {!rolesLocked && onAssignRole && v.mountpoint && !v.is_os && !v.is_swap && (
                         <>
-                          <button type="button" className="btn btn-sm" onClick={() => onAssignRole(v.mountpoint!, "live")}>
-                            {t.storage.assignLive}
-                          </button>
-                          <button type="button" className="btn btn-sm" onClick={() => onAssignRole(v.mountpoint!, "pc")}>
-                            {t.storage.assignPc}
-                          </button>
-                          <button type="button" className="btn btn-sm" onClick={() => onAssignRole(v.mountpoint!, "backup")}>
-                            {t.storage.assignBackup}
-                          </button>
+                          {!roleLive && (
+                            <button type="button" className="btn btn-sm" onClick={() => onAssignRole(v.mountpoint!, "live")}>
+                              {t.storage.assignLive}
+                            </button>
+                          )}
+                          {!rolePc && (
+                            <button type="button" className="btn btn-sm" onClick={() => onAssignRole(v.mountpoint!, "pc")}>
+                              {t.storage.assignPc}
+                            </button>
+                          )}
+                          {!roleBackup && (
+                            <button type="button" className="btn btn-sm" onClick={() => onAssignRole(v.mountpoint!, "backup")}>
+                              {t.storage.assignBackup}
+                            </button>
+                          )}
+                          {onEject && !roleLive && (
+                            <button type="button" className="btn btn-sm btn-danger" onClick={() => onEject(v)}>
+                              <LogOut size={12} aria-hidden="true" /> {t.storage.ejectBtn}
+                            </button>
+                          )}
                         </>
+                      )}
+
+                      {rolesLocked && !v.is_unmounted && !v.is_os && !v.is_swap && (
+                        <span className="badge badge-neutral" title={lang === "fa" ? "برای تغییر، قفل ایمنی بالا را باز کنید" : "Unlock role editing above to modify"}>
+                          <Lock size={11} aria-hidden="true" />
+                          <span>{lang === "fa" ? "محافظت‌شده" : "Locked"}</span>
+                        </span>
                       )}
                     </div>
                   </div>

@@ -14,7 +14,13 @@ from ..services.docker_service import (
     list_containers,
     list_systemd_units,
 )
-from ..services.stack_orchestrator import get_deploy_status, inspect_stack_ownership, trigger_reconcile_stacks
+from ..services.stack_orchestrator import (
+    cleanup_system_space,
+    get_deploy_status,
+    inspect_stack_ownership,
+    trigger_reconcile_stacks,
+    trigger_update_containers,
+)
 
 router = APIRouter(prefix="/api/services", tags=["services"], dependencies=[Depends(require_auth)])
 
@@ -48,6 +54,23 @@ def trigger_reconcile(body: ReconcileRequest | None = None) -> dict:
     ok, msg = trigger_reconcile_stacks(cfg, force_hub_manage=bool(body and body.force_hub_manage))
     if not ok:
         raise HTTPException(status_code=409, detail=msg)
+    return {"ok": True, "message": msg}
+
+
+@router.post("/update-stacks", dependencies=[Depends(require_csrf)])
+def update_stacks() -> dict:
+    cfg = load_config()
+    ok, msg = trigger_update_containers(cfg)
+    if not ok:
+        raise HTTPException(status_code=409, detail=msg)
+    return {"ok": True, "message": msg}
+
+
+@router.post("/cleanup-system", dependencies=[Depends(require_csrf)])
+def cleanup_system() -> dict:
+    ok, msg = cleanup_system_space()
+    if not ok:
+        raise HTTPException(status_code=400, detail=msg)
     return {"ok": True, "message": msg}
 
 

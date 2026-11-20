@@ -1,4 +1,4 @@
-import { Cpu, HardDrive, Layers, ShieldCheck } from "lucide-react";
+import { Cpu, HardDrive, Layers, Rocket, ShieldCheck, Sparkles } from "lucide-react";
 import { useEffect, useState } from "react";
 import { apiFetch } from "../api/client";
 import type {
@@ -16,6 +16,7 @@ import { DriveTopology } from "../components/DriveTopology";
 import { MountModal } from "../components/MountModal";
 import { PreflightAlerts } from "../components/PreflightAlerts";
 import { PrepareRawDiskModal } from "../components/PrepareRawDiskModal";
+import { ProDisclosure } from "../components/ProDisclosure";
 import { SquircleIcon } from "../components/SquircleIcon";
 import { StatusBadge } from "../components/StatusBadge";
 import { ThemeLangBar } from "../components/ThemeLangBar";
@@ -65,6 +66,8 @@ export function WizardPage({ onCompleted }: { onCompleted: () => void }) {
   const [includePc, setIncludePc] = useState(false);
   const [schedMode, setSchedMode] = useState<"5x" | "1x">("5x");
   const [singleTime, setSingleTime] = useState("02:00");
+  const [syncAdminLan, setSyncAdminLan] = useState(false);
+  const [adminLanPass, setAdminLanPass] = useState("");
   const [busy, setBusy] = useState(false);
   const [deployMsg, setDeployMsg] = useState("");
   const [err, setErr] = useState("");
@@ -80,16 +83,22 @@ export function WizardPage({ onCompleted }: { onCompleted: () => void }) {
         setAppName(data.config.app.name);
 
         const r = data.storage_recommendation;
-        const initLive = data.config.storage.live_path || r?.recommended_live_path || "/mnt/disk1";
-        const initBk = data.config.app.wizard_completed
-          ? data.config.storage.backup_path
-          : data.config.storage.backup_path || r?.recommended_backup_path || "";
+        const firstRun = !data.config.app.wizard_completed;
+        const mountTargets = new Set(data.candidate_mounts.map((m) => m.target));
+        const cfgLive = data.config.storage.live_path;
+        const cfgBk = data.config.storage.backup_path;
+
+        const initLive = firstRun
+          ? (r?.recommended_live_path || (mountTargets.has(cfgLive) ? cfgLive : r?.single_disk_candidate || cfgLive || "/srv/selfhost-nas"))
+          : (cfgLive || r?.recommended_live_path || "/srv/selfhost-nas");
+        const initBk = firstRun
+          ? (r?.recommended_backup_path ?? (mountTargets.has(cfgBk) ? cfgBk : ""))
+          : cfgBk;
 
         setLivePath(initLive);
         setPcPath(data.config.storage.pc_data_path);
         setBackupPath(initBk);
 
-        const firstRun = !data.config.app.wizard_completed;
         setImmichOn(firstRun && data.hardware ? data.hardware.immich_recommended : data.config.modules.immich.enabled);
         setImmichMlOn(
           firstRun && data.hardware
@@ -148,6 +157,8 @@ export function WizardPage({ onCompleted }: { onCompleted: () => void }) {
           schedule_mode: schedMode,
           single_time: singleTime,
           deploy_stacks: true,
+          sync_admin_to_lan: syncAdminLan && adminLanPass.length >= 3,
+          admin_lan_password: adminLanPass,
         }),
       });
       if (res.deploy_queued) {
@@ -203,6 +214,37 @@ export function WizardPage({ onCompleted }: { onCompleted: () => void }) {
 
         {step === 1 && (
           <div style={{ display: "flex", flexDirection: "column", gap: "0.95rem" }}>
+            <section className="hero-banner" style={{ padding: "1rem 1.15rem" }}>
+              <div style={{ display: "flex", flexDirection: "column", gap: "0.4rem", flex: "1 1 320px" }}>
+                <div style={{ display: "flex", alignItems: "center", gap: "0.5rem", flexWrap: "wrap" }}>
+                  <Sparkles size={17} style={{ color: "var(--accent)" }} aria-hidden="true" />
+                  <strong style={{ fontSize: "0.96rem" }}>
+                    {lang === "fa" ? rec?.plan_title_fa || t.wizard.smartPlanTitle : rec?.plan_title_en || t.wizard.smartPlanTitle}
+                  </strong>
+                  <StatusBadge
+                    kind={backupPath ? "ok" : "info"}
+                    label={backupPath ? t.wizard.isolatedOk : t.common.singleDiskBadge}
+                  />
+                </div>
+                <p className="field-hint" style={{ color: "var(--text-primary)" }}>
+                  {lang === "fa" ? rec?.plan_desc_fa || "" : rec?.plan_desc_en || ""}
+                </p>
+                <div style={{ display: "flex", gap: "0.45rem", flexWrap: "wrap", marginBlockStart: "0.2rem" }}>
+                  <span className="badge badge-neutral mono ltr">Live: {livePath || "—"}</span>
+                  <span className="badge badge-neutral mono ltr">
+                    Backup: {backupPath || (lang === "fa" ? "حالت تک‌دیسک (بدون بکاپ)" : "Single-Disk (Optional)")}
+                  </span>
+                </div>
+              </div>
+
+              {livePath && (
+                <button type="button" className="btn btn-primary" disabled={busy} onClick={applySetup}>
+                  <Rocket size={15} aria-hidden="true" />
+                  <span>{busy ? t.common.loading : t.wizard.quickLaunchBtn}</span>
+                </button>
+              )}
+            </section>
+
             {hw && (
               <div className="alert-item alert-info">
                 <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", gap: "0.5rem" }}>
@@ -226,67 +268,79 @@ export function WizardPage({ onCompleted }: { onCompleted: () => void }) {
               <input id="wiz-name" className="input" value={appName} onChange={(e) => setAppName(e.target.value)} />
             </div>
 
-            <div className="card-grid">
-              <div className="field">
-                <label htmlFor="wiz-live">{t.wizard.livePath}</label>
-                <select id="wiz-live" dir={livePath ? "ltr" : undefined} className="select" value={livePath} onChange={(e) => setLivePath(e.target.value)}>
-                  {mounts.map((m) => (
-                    <option key={m.target} value={m.target}>
-                      {`\u2066${m.target} — ${m.size_h} (${m.avail_h} free · ${m.physical_disks.join(", ")})\u2069`}
-                    </option>
-                  ))}
-                  {rec?.single_disk_candidate && !mounts.some((m) => m.target === rec.single_disk_candidate) && (
-                    <option value={rec.single_disk_candidate}>
-                      {`${rec.single_disk_candidate} — ${t.wizard.singleDiskOption}`}
-                    </option>
-                  )}
-                  {livePath && !mounts.some((m) => m.target === livePath) && livePath !== rec?.single_disk_candidate && (
-                    <option value={livePath}>{livePath}</option>
-                  )}
-                </select>
+            <ProDisclosure title={t.wizard.manualDisksTitle} defaultOpen={!livePath}>
+              <div className="card-grid">
+                <div className="field">
+                  <label htmlFor="wiz-live">{t.wizard.livePath}</label>
+                  <select id="wiz-live" dir={livePath ? "ltr" : undefined} className="select" value={livePath} onChange={(e) => setLivePath(e.target.value)}>
+                    {mounts.map((m) => (
+                      <option key={m.target} value={m.target}>
+                        {`\u2066${m.target} — ${m.size_h} (${m.avail_h} free · ${m.physical_disks.join(", ")})\u2069`}
+                      </option>
+                    ))}
+                    {rec?.single_disk_candidate && !mounts.some((m) => m.target === rec.single_disk_candidate) && (
+                      <option value={rec.single_disk_candidate}>
+                        {`${rec.single_disk_candidate} — ${t.wizard.singleDiskOption}`}
+                      </option>
+                    )}
+                    {livePath && !mounts.some((m) => m.target === livePath) && livePath !== rec?.single_disk_candidate && (
+                      <option value={livePath}>{livePath}</option>
+                    )}
+                  </select>
+                </div>
+
+                <div className="field">
+                  <label htmlFor="wiz-pc">{t.wizard.pcPath}</label>
+                  <select id="wiz-pc" dir={pcPath ? "ltr" : undefined} className="select" value={pcPath} onChange={(e) => setPcPath(e.target.value)}>
+                    <option value="">{t.wizard.noneOption}</option>
+                    {mounts.map((m) => (
+                      <option key={m.target} value={m.target}>
+                        {`\u2066${m.target} — ${m.size_h} (${m.avail_h} free · ${m.physical_disks.join(", ")})\u2069`}
+                      </option>
+                    ))}
+                    {pcPath && !mounts.some((m) => m.target === pcPath) && <option value={pcPath}>{pcPath}</option>}
+                  </select>
+                </div>
+
+                <div className="field">
+                  <label htmlFor="wiz-bk">{t.wizard.backupPath}</label>
+                  <select
+                    id="wiz-bk"
+                    dir={backupPath ? "ltr" : undefined}
+                    className="select"
+                    value={backupPath}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      setBackupPath(val);
+                      setMirrorOn(Boolean(val));
+                    }}
+                  >
+                    <option value="">{t.wizard.noneOption}</option>
+                    {mounts.map((m) => (
+                      <option key={m.target} value={m.target}>
+                        {`\u2066${m.target} — ${m.size_h} (${m.avail_h} free · ${m.physical_disks.join(", ")})\u2069`}
+                      </option>
+                    ))}
+                    {backupPath && !mounts.some((m) => m.target === backupPath) && <option value={backupPath}>{backupPath}</option>}
+                  </select>
+                </div>
               </div>
 
-              <div className="field">
-                <label htmlFor="wiz-pc">{t.wizard.pcPath}</label>
-                <select id="wiz-pc" dir={pcPath ? "ltr" : undefined} className="select" value={pcPath} onChange={(e) => setPcPath(e.target.value)}>
-                  <option value="">{t.wizard.noneOption}</option>
-                  {mounts.map((m) => (
-                    <option key={m.target} value={m.target}>
-                      {`\u2066${m.target} — ${m.size_h} (${m.avail_h} free · ${m.physical_disks.join(", ")})\u2069`}
-                    </option>
-                  ))}
-                  {pcPath && !mounts.some((m) => m.target === pcPath) && <option value={pcPath}>{pcPath}</option>}
-                </select>
+              <PreflightAlerts alerts={[...alerts, ...(hw?.advisories ?? [])]} />
+
+              <div style={{ display: "flex", flexDirection: "column", gap: "0.45rem" }}>
+                <span style={{ fontSize: "0.84rem", fontWeight: 600 }}>{t.storage.topologyTitle}</span>
+                <DriveTopology
+                  topology={topology}
+                  livePath={livePath}
+                  pcPath={pcPath}
+                  backupPath={backupPath}
+                  onAssignRole={assignRole}
+                  onRequestMount={(vol) => setMountTarget(vol)}
+                  onPrepareRaw={(drv) => setRawTarget(drv)}
+                />
               </div>
-
-              <div className="field">
-                <label htmlFor="wiz-bk">{t.wizard.backupPath}</label>
-                <select id="wiz-bk" dir={backupPath ? "ltr" : undefined} className="select" value={backupPath} onChange={(e) => setBackupPath(e.target.value)}>
-                  <option value="">{t.wizard.noneOption}</option>
-                  {mounts.map((m) => (
-                    <option key={m.target} value={m.target}>
-                      {`\u2066${m.target} — ${m.size_h} (${m.avail_h} free · ${m.physical_disks.join(", ")})\u2069`}
-                    </option>
-                  ))}
-                  {backupPath && !mounts.some((m) => m.target === backupPath) && <option value={backupPath}>{backupPath}</option>}
-                </select>
-              </div>
-            </div>
-
-            <PreflightAlerts alerts={[...alerts, ...(hw?.advisories ?? [])]} />
-
-            <div style={{ display: "flex", flexDirection: "column", gap: "0.45rem" }}>
-              <span style={{ fontSize: "0.84rem", fontWeight: 600 }}>{t.storage.topologyTitle}</span>
-              <DriveTopology
-                topology={topology}
-                livePath={livePath}
-                pcPath={pcPath}
-                backupPath={backupPath}
-                onAssignRole={assignRole}
-                onRequestMount={(vol) => setMountTarget(vol)}
-                onPrepareRaw={(drv) => setRawTarget(drv)}
-              />
-            </div>
+            </ProDisclosure>
           </div>
         )}
 
@@ -297,15 +351,15 @@ export function WizardPage({ onCompleted }: { onCompleted: () => void }) {
                 { id: "m-im", icon: HardDrive, checked: immichOn, set: setImmichOn, title: t.wizard.immichTitle, desc: t.wizard.immichDesc, kind: "immich" as const },
                 { id: "m-fb", icon: Layers, checked: fbOn, set: setFbOn, title: t.wizard.fbTitle, desc: t.wizard.fbDesc, kind: "files" as const },
                 { id: "m-smb", icon: HardDrive, checked: sambaOn, set: setSambaOn, title: t.wizard.sambaTitle, desc: t.wizard.sambaDesc, kind: "samba" as const },
-                { id: "m-bk", icon: ShieldCheck, checked: mirrorOn, set: setMirrorOn, title: t.wizard.mirrorTitle, desc: t.wizard.mirrorDesc, kind: "backup" as const },
+                { id: "m-bk", icon: ShieldCheck, checked: mirrorOn && Boolean(backupPath), set: setMirrorOn, title: t.wizard.mirrorTitle, desc: backupPath ? t.wizard.mirrorDesc : (lang === "fa" ? "در حالت تک‌دیسک نیاز نیست (با اتصال هارد دوم فعال می‌شود)." : "Not needed in Single-Disk mode (plug in a 2nd drive later to enable)."), kind: "backup" as const, disabled: !backupPath },
               ].map((item) => (
-                <label key={item.id} htmlFor={item.id} className="card card-interactive" style={{ cursor: "pointer", padding: "0.95rem" }}>
+                <label key={item.id} htmlFor={item.id} className="card card-interactive" style={{ cursor: item.disabled ? "not-allowed" : "pointer", opacity: item.disabled ? 0.6 : 1, padding: "0.95rem" }}>
                   <div className="card-header">
                     <span style={{ display: "inline-flex", alignItems: "center", gap: "0.6rem", fontWeight: 600 }}>
                       <SquircleIcon kind={item.kind} size={17} />
                       {item.title}
                     </span>
-                    <input id={item.id} type="checkbox" checked={item.checked} onChange={(e) => item.set(e.target.checked)} />
+                    <input id={item.id} type="checkbox" disabled={item.disabled} checked={item.checked} onChange={(e) => item.set(e.target.checked)} />
                   </div>
                   <span className="field-hint">{item.desc}</span>
                 </label>
@@ -313,13 +367,15 @@ export function WizardPage({ onCompleted }: { onCompleted: () => void }) {
             </div>
 
             {immichOn && (
-              <label className="drive-box" style={{ flexDirection: "row", gap: "0.65rem", alignItems: "flex-start", cursor: "pointer" }}>
-                <input type="checkbox" style={{ marginBlockStart: "0.25rem", flexShrink: 0 }} checked={immichMlOn} onChange={(e) => setImmichMlOn(e.target.checked)} />
-                <span style={{ display: "flex", flexDirection: "column", gap: "0.15rem" }}>
-                  <strong style={{ fontSize: "0.86rem" }}>{t.wizard.immichMlToggle}</strong>
-                  <span className="field-hint">{t.wizard.immichMlHint}</span>
-                </span>
-              </label>
+              <ProDisclosure title={lang === "fa" ? "گزینه‌های بیشتر: تنظیمات هوش مصنوعی و رم Immich" : "More Options: Immich AI & RAM Tuning"}>
+                <label className="drive-box" style={{ flexDirection: "row", gap: "0.65rem", alignItems: "flex-start", cursor: "pointer" }}>
+                  <input type="checkbox" style={{ marginBlockStart: "0.25rem", flexShrink: 0 }} checked={immichMlOn} onChange={(e) => setImmichMlOn(e.target.checked)} />
+                  <span style={{ display: "flex", flexDirection: "column", gap: "0.15rem" }}>
+                    <strong style={{ fontSize: "0.86rem" }}>{t.wizard.immichMlToggle}</strong>
+                    <span className="field-hint">{t.wizard.immichMlHint}</span>
+                  </span>
+                </label>
+              </ProDisclosure>
             )}
 
             <div className="alert-item alert-info">
@@ -353,6 +409,32 @@ export function WizardPage({ onCompleted }: { onCompleted: () => void }) {
                   </label>
                 )}
               </>
+            )}
+
+            {(sambaOn || fbOn) && (
+              <div className="drive-box" style={{ gap: "0.55rem" }}>
+                <label htmlFor="wiz-sync-lan" style={{ display: "flex", alignItems: "flex-start", gap: "0.55rem", cursor: "pointer" }}>
+                  <input id="wiz-sync-lan" type="checkbox" style={{ marginBlockStart: "0.2rem" }} checked={syncAdminLan} onChange={(e) => setSyncAdminLan(e.target.checked)} />
+                  <span style={{ display: "flex", flexDirection: "column", gap: "0.15rem" }}>
+                    <strong style={{ fontSize: "0.86rem" }}>{t.wizard.syncAdminLanLabel}</strong>
+                    <span className="field-hint">{t.wizard.syncAdminLanHint}</span>
+                  </span>
+                </label>
+                {syncAdminLan && (
+                  <div className="field">
+                    <label htmlFor="wiz-lan-pw">{t.auth.password}</label>
+                    <input
+                      id="wiz-lan-pw"
+                      type="password"
+                      className="input"
+                      minLength={3}
+                      placeholder={t.auth.minLen}
+                      value={adminLanPass}
+                      onChange={(e) => setAdminLanPass(e.target.value)}
+                    />
+                  </div>
+                )}
+              </div>
             )}
 
             <div className="card" style={{ background: "var(--bg-subtle)", boxShadow: "none" }}>

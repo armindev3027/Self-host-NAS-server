@@ -8,7 +8,7 @@ import shutil
 from pathlib import Path
 from typing import Any
 
-from ..config import HubConfig
+from ..config import HubConfig, save_config
 from .disk_service import (
     check_backup_isolation,
     fmt_bytes,
@@ -17,6 +17,7 @@ from .disk_service import (
     resolve_physical_disks,
 )
 from .runner import run_cmd
+from .stack_generator import ensure_mount_guards
 
 LINUX_NATIVE_FS = {"ext4", "xfs", "btrfs", "zfs"}
 WINDOWS_FS = {"ntfs", "ntfs3", "fuseblk", "exfat", "vfat", "msdos"}
@@ -148,6 +149,7 @@ def analyze_storage_preflight(
         "live_disks": sorted(resolve_physical_disks(live)) if live else [],
         "backup_disks": [],
         "isolated": False,
+        "single_disk_ok": bool(live and not backup),
         "overlap": [],
     }
 
@@ -279,14 +281,14 @@ def analyze_storage_preflight(
         except OSError:
             pass
 
-    if len(drives) <= 1 and not backup:
+    if not backup:
         add_alert(
-            "single_disk_only",
-            "info",
-            "Single-disk NAS mode detected",
-            "حالت تک‌هارد شناسایی شد",
-            "Only one physical drive was detected. You can disable Mirror Backup for now and attach a second drive later.",
-            "تنها یک هارد فیزیکی روی سرور دیده شد؛ می‌توانید فعلاً بکاپ آینه‌ای را غیرفعال بگذارید و در آینده هارد دوم اضافه کنید.",
+            "single_disk_ready",
+            "ok" if cfg.modules.mirror_backup.enabled is False else "info",
+            "Single-disk NAS mode ready (no secondary backup drive)",
+            "حالت تک‌دیسک آماده است (بدون نیاز به هارد بکاپ)",
+            "All NAS services (Immich, FileBrowser, Samba) run cleanly on your single disk. Attach a second HDD anytime later to enable cross-disk mirror backups.",
+            "تمام سرویس‌های سرور (گالری عکس، فایل‌منیجر و پوشه‌های شبکه) روی همین یک هارد کاملاً اجرا می‌شوند. هر زمان هارد دوم وصل کردید می‌توانید بکاپ آینه‌ای را فعال کنید.",
         )
 
     unmounted = [v for v in vols if v["is_unmounted"]]
@@ -340,6 +342,9 @@ def mount_partition_safely(dev_path: str, mount_name: str, add_fstab: bool = Tru
 
     Path(target).mkdir(parents=True, exist_ok=True)
     m_res = run_cmd(["mount", dev_path, target], timeout=12)
+    if m_res.returncode != 0 and vol["fstype"] in ("ntfs", "ntfs3", "fuseblk"):
+        run_cmd(["ntfsfix", "-d", dev_path], timeout=15)
+        m_res = run_cmd(["mount", dev_path, target], timeout=12)
     if m_res.returncode != 0:
         return False, m_res.stderr.strip() or f"mount {dev_path} failed", ""
 
@@ -396,3 +401,110 @@ def prepare_raw_disk_safely(
         return False, f_res.stderr.strip() or f"mkfs.ext4 failed on {part_path}", ""
 
     return mount_partition_safely(part_path, clean_name, add_fstab=True)
+
+
+def _dir_has_entries(path_obj: Path) -> bool:
+    if not path_obj.is_dir():
+        return False
+    try:
+        for entry in path_obj.iterdir():
+            if entry.name in ("lost+found", ".nas_pool_ready", "_Restored_From_Backup"):
+                continue
+            if entry.is_file():
+                return True
+            if entry.is_dir():
+                try:
+                    next(entry.iterdir())
+                    return True
+                except StopIteration:
+                    continue
+    except OSError:
+        return False
+    return False
+
+
+def check_existing_pool_data(live_path: str) -> dict[str, Any]:
+    """Quickly detect whether the active Live Pool already holds user libraries or files."""
+    clean = live_path.strip()
+    if not clean:
+        return {"has_data": False, "has_cloud": False, "has_immich": False, "live_path": ""}
+    root = Path(clean)
+    has_cloud = _dir_has_entries(root / "CloudData")
+    has_immich = _dir_has_entries(root / "immich" / "upload") or _dir_has_entries(root / "immich" / "pgdata")
+    return {
+        "has_data": has_cloud or has_immich,
+        "has_cloud": has_cloud,
+        "has_immich": has_immich,
+        "live_path": clean,
+    }
+
+
+def migrate_live_pool_data(old_live: str, new_live: str) -> tuple[bool, str]:
+    """Safely rsync CloudData, appdata, and Immich folders from old Live Pool to new Live Pool."""
+    old_p = Path(old_live.strip())
+    new_p = Path(new_live.strip())
+    if not old_p.is_dir():
+        return False, f"Source live pool {old_live} does not exist"
+    if not new_p.is_dir() and not str(new_p).startswith("/srv/"):
+        return False, f"Target live pool {new_live} is not mounted"
+    if os.path.realpath(old_p) == os.path.realpath(new_p):
+        return True, "Source and target live pools are identical"
+
+    new_p.mkdir(parents=True, exist_ok=True)
+    for sub in ("CloudData", "appdata", "immich"):
+        src_sub = old_p / sub
+        if src_sub.is_dir():
+            dst_sub = new_p / sub
+            dst_sub.mkdir(parents=True, exist_ok=True)
+            res = run_cmd(["rsync", "-a", f"{src_sub}/", f"{dst_sub}/"], timeout=600)
+            if res.returncode != 0:
+                return False, res.stderr.strip() or f"Failed migrating {sub}"
+    return True, f"Migrated NAS data from {old_live} to {new_live}"
+
+
+def unmount_partition_safely(cfg: HubConfig, mountpoint: str) -> tuple[bool, str]:
+    """Safely unmount a non-OS, non-active-Live partition and remove its fstab/mount guards."""
+    mp = mountpoint.strip().rstrip("/") or "/"
+    if not mp.startswith("/") or mp in OS_MOUNTS or mp.startswith("/boot"):
+        return False, "Refusing to unmount OS system partition"
+    if cfg.storage.live_path and mp == cfg.storage.live_path.strip().rstrip("/"):
+        return False, "Cannot eject active Live Pool while services depend on it; move Live role first"
+
+    run_cmd(["sync"], timeout=8)
+    u_res = run_cmd(["umount", mp], timeout=12)
+    if u_res.returncode != 0:
+        return False, u_res.stderr.strip() or f"Could not unmount {mp} (close open files or stop Samba shares first)"
+
+    changed = False
+    if cfg.storage.pc_data_path and cfg.storage.pc_data_path.strip().rstrip("/") == mp:
+        cfg.storage.pc_data_path = ""
+        changed = True
+    if cfg.storage.backup_path and cfg.storage.backup_path.strip().rstrip("/") == mp:
+        cfg.storage.backup_path = ""
+        cfg.storage.archive_path = ""
+        cfg.modules.mirror_backup.backup_root = ""
+        cfg.modules.mirror_backup.enabled = False
+        changed = True
+    if changed:
+        save_config(cfg)
+        ensure_mount_guards(cfg)
+
+    fstab_path = Path(os.environ.get("SELFHOST_NAS_FSTAB", "/etc/fstab"))
+    if fstab_path.is_file():
+        orig_lines = fstab_path.read_text(encoding="utf-8", errors="replace").splitlines()
+        kept_lines: list[str] = []
+        removed = False
+        for ln in orig_lines:
+            stripped = ln.strip()
+            if stripped and not stripped.startswith("#"):
+                cols = stripped.split()
+                if len(cols) >= 2 and cols[1].rstrip("/") == mp:
+                    removed = True
+                    continue
+            kept_lines.append(ln)
+        if removed:
+            Path(f"{fstab_path}.bak").write_text("\n".join(orig_lines) + "\n", encoding="utf-8")
+            fstab_path.write_text("\n".join(kept_lines) + "\n", encoding="utf-8")
+            run_cmd(["systemctl", "daemon-reload"], timeout=8)
+
+    return True, f"Safely unmounted {mp} — drive can now be disconnected"

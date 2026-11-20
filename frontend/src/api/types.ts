@@ -1,5 +1,6 @@
 export type Lang = "en" | "fa";
 export type ThemeMode = "system" | "dark" | "light";
+export type AccentColor = "blue" | "red" | "emerald" | "violet" | "amber" | "rose";
 export type PageKey = "overview" | "storage" | "services" | "backups" | "shares" | "notifications" | "settings";
 
 export interface AuthState {
@@ -12,6 +13,7 @@ export interface AuthState {
   app_name: string;
   default_language: Lang;
   default_theme: ThemeMode;
+  default_accent?: AccentColor;
 }
 
 export interface HubAdminItem {
@@ -118,6 +120,11 @@ export interface StorageRecommendation {
   single_disk_mode: boolean;
   single_disk_candidate: string;
   mirror_recommended: boolean;
+  plan_mode?: "dual_disk" | "single_disk";
+  plan_title_en?: string;
+  plan_title_fa?: string;
+  plan_desc_en?: string;
+  plan_desc_fa?: string;
 }
 
 export interface DeployStatus {
@@ -139,12 +146,25 @@ export interface ArchiveFileItem {
 export interface OverviewResponse {
   host: {
     hostname: string;
+    mdns_host?: string;
     now: string;
     uptime_human: string;
     load: number[];
     mem_total_h: string;
     mem_used_h: string;
     mem_pct: number;
+    cpu_pct?: number;
+    cpu_temp_c?: number | null;
+    net_rx_bps?: number;
+    net_tx_bps?: number;
+    net_rx_h?: string;
+    net_tx_h?: string;
+    battery?: {
+      present: boolean;
+      percent: number | null;
+      status: string;
+      on_battery: boolean;
+    };
   };
   host_ip: string;
   mounts: MountUsage[];
@@ -156,14 +176,35 @@ export interface OverviewResponse {
     port?: number;
     healthy?: boolean;
     assets?: number | null;
+    photos?: number | null;
+    videos?: number | null;
     albums?: number | null;
     users?: number | null;
+    latest_asset?: string | null;
   };
   backup: BackupSummary;
   apps: AppShortcut[];
+  shares?: { name: string; unc: string; description?: string }[];
   alerts?: SystemAlert[];
   unread_notifications?: number;
   hardware?: HardwareProfile;
+  modules?: {
+    immich?: { enabled: boolean; port: number };
+    filebrowser?: { enabled: boolean; base_path: string };
+    samba?: { enabled: boolean };
+    mirror_backup?: { enabled: boolean; include_pc_data?: boolean };
+  };
+  telemetry_history?: TelemetrySample[];
+}
+
+export interface TelemetrySample {
+  ts: number;
+  time: string;
+  cpu_pct: number;
+  mem_pct: number;
+  net_rx_kbps: number;
+  net_tx_kbps: number;
+  temp_c?: number | null;
 }
 
 export interface BackupPair {
@@ -183,6 +224,7 @@ export interface BackupSummary {
     active: boolean;
     running_now: boolean;
     next_run: string;
+    last_trigger?: string;
     mode: "5x" | "1x";
     times: string[];
     single_time: string;
@@ -231,6 +273,7 @@ export interface IsolationReport {
   live_disks: string[];
   backup_disks: string[];
   isolated: boolean;
+  single_disk_ok?: boolean;
   overlap: string[];
 }
 

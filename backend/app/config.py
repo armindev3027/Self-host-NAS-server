@@ -17,6 +17,7 @@ class AppMeta(BaseModel):
     name: str = "Self-Host NAS"
     language: Literal["en", "fa"] = "en"
     theme: Literal["system", "dark", "light"] = "system"
+    accent: Literal["blue", "red", "emerald", "violet", "amber", "rose"] = "blue"
     wizard_completed: bool = False
 
 

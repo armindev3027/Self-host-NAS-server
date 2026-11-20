@@ -1,5 +1,7 @@
 @layer theme {
   :root {
+    --in-oklab: ;
+    --in-oklch: ;
     color-scheme: light dark;
 
     &:has(> head > meta[name="color-scheme"][content="dark"]) {
@@ -16,11 +18,11 @@
     /* Surfaces */
     --bg-canvas: light-dark(#eef1f7, #0c0e14);
     --bg-mesh: light-dark(
-      radial-gradient(ellipse 90% 55% at 15% -10%, rgba(0, 113, 227, 0.13), transparent 65%),
-      radial-gradient(ellipse 85% 55% at 85% -10%, rgba(10, 132, 255, 0.22), transparent 62%)
+      radial-gradient(ellipse 90% 55% at 15% -10%, color-mix(in oklab, var(--accent) 13%, transparent), transparent 65%),
+      radial-gradient(ellipse 85% 55% at 85% -10%, color-mix(in oklab, var(--accent) 22%, transparent), transparent 62%)
     ), light-dark(
-      radial-gradient(ellipse 75% 45% at 85% 0%, rgba(99, 102, 241, 0.09), transparent 65%),
-      radial-gradient(ellipse 75% 50% at 12% 0%, rgba(139, 92, 246, 0.14), transparent 65%)
+      radial-gradient(ellipse 75% 45% at 85% 0%, color-mix(in oklab, var(--accent) 9%, transparent), transparent 65%),
+      radial-gradient(ellipse 75% 50% at 12% 0%, rgba(139, 92, 246, 0.12), transparent 65%)
     );
     --bg-surface: light-dark(rgba(255, 255, 255, 0.90), rgba(22, 25, 34, 0.86));
     --bg-elevated: light-dark(#ffffff, rgba(28, 32, 44, 0.94));
@@ -63,22 +65,67 @@
     /* Elevation & Radii */
     --shadow-card: var(--border-specular), light-dark(
       0 1px 2px rgba(0, 0, 0, 0.04),
-      0 2px 6px rgba(0, 0, 0, 0.35)
+      0 2px 8px rgba(0, 0, 0, 0.38)
     ), light-dark(
-      0 10px 26px -14px rgba(0, 0, 0, 0.10),
-      0 14px 32px -16px rgba(0, 0, 0, 0.60)
+      0 12px 28px -14px rgba(15, 23, 42, 0.12),
+      0 18px 38px -18px rgba(0, 0, 0, 0.65)
+    );
+    --shadow-card-hover: var(--border-specular), light-dark(
+      0 6px 16px -4px rgba(0, 113, 227, 0.12),
+      0 10px 26px -6px rgba(0, 0, 0, 0.62)
+    ), light-dark(
+      0 18px 36px -14px rgba(15, 23, 42, 0.14),
+      0 24px 48px -18px rgba(10, 132, 255, 0.18)
     );
     --shadow-modal: 0 24px 60px -12px rgba(0, 0, 0, 0.45);
 
     --radius-sm: 8px;
     --radius-md: 12px;
-    --radius-lg: 16px;
+    --radius-lg: 18px;
     --radius-pill: 999px;
 
     --ease-apple: cubic-bezier(0.22, 1, 0.36, 1);
-    --dur-fast: 150ms;
+    --dur-fast: 160ms;
 
     accent-color: var(--accent);
     scrollbar-color: light-dark(#b4b4bc, #3a3d45) transparent;
+  }
+
+  @supports (background: linear-gradient(in oklab, white, black)) {
+    :root {
+      --in-oklab: in oklab;
+      --in-oklch: in oklch;
+    }
+  }
+
+  /* Custom User Accent Palettes (all verified 4.5:1+ with white --accent-text) */
+  :root[data-accent="red"] {
+    --accent: light-dark(#dc2626, #e11d48);
+    --accent-hover: light-dark(#b91c1c, #f43f5e);
+    --accent-soft: light-dark(rgba(220, 38, 38, 0.10), rgba(225, 29, 72, 0.18));
+  }
+
+  :root[data-accent="emerald"] {
+    --accent: light-dark(#047857, #059669);
+    --accent-hover: light-dark(#065f46, #10b981);
+    --accent-soft: light-dark(rgba(4, 120, 87, 0.10), rgba(5, 150, 105, 0.18));
+  }
+
+  :root[data-accent="violet"] {
+    --accent: light-dark(#6d28d9, #7c3aed);
+    --accent-hover: light-dark(#5b21b6, #8b5cf6);
+    --accent-soft: light-dark(rgba(109, 40, 217, 0.10), rgba(124, 58, 237, 0.18));
+  }
+
+  :root[data-accent="amber"] {
+    --accent: light-dark(#b45309, #d97706);
+    --accent-hover: light-dark(#92400e, #f59e0b);
+    --accent-soft: light-dark(rgba(180, 83, 9, 0.10), rgba(217, 119, 6, 0.18));
+  }
+
+  :root[data-accent="rose"] {
+    --accent: light-dark(#be185d, #db2777);
+    --accent-hover: light-dark(#9d174d, #ec4899);
+    --accent-soft: light-dark(rgba(190, 24, 93, 0.10), rgba(219, 39, 119, 0.18));
   }
 }

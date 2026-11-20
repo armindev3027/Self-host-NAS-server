@@ -1,8 +1,9 @@
-import { Check, Copy, ExternalLink, FolderCheck, FolderPlus, KeyRound, Shield, Trash2, UserPlus } from "lucide-react";
+import { Check, Copy, ExternalLink, FolderCheck, FolderPlus, KeyRound, QrCode, Shield, Trash2, UserPlus } from "lucide-react";
 import { useEffect, useId, useState } from "react";
 import { apiFetch } from "../api/client";
 import type { ImmichUserItem, SambaShareItem, SambaUserItem, ShareLocationOption } from "../api/types";
 import { ConfirmModal } from "../components/ConfirmModal";
+import { QuickConnectModal } from "../components/QuickConnectModal";
 import { SambaUserModal, type SambaUserModalMode } from "../components/SambaUserModal";
 import { ShareModal } from "../components/ShareModal";
 import { PageSkeleton } from "../components/Skeleton";
@@ -40,6 +41,7 @@ export function SharesPage({ onNotify }: { onNotify?: (msg: string) => void }) {
   const [userModalTarget, setUserModalTarget] = useState<SambaUserItem | null>(null);
   const [pendingDelete, setPendingDelete] = useState<{ kind: "share" | "user"; name: string } | null>(null);
   const [deleting, setDeleting] = useState(false);
+  const [quickConnectOpen, setQuickConnectOpen] = useState(false);
   const connCap = useId();
 
   const load = () => {
@@ -100,6 +102,10 @@ export function SharesPage({ onNotify }: { onNotify?: (msg: string) => void }) {
           <h1 className="page-title">{t.shares.title}</h1>
           <p className="page-sub">{t.shares.sub}</p>
         </div>
+        <button type="button" className="btn btn-sm btn-primary" onClick={() => setQuickConnectOpen(true)}>
+          <QrCode size={14} aria-hidden="true" />
+          <span>{t.common.quickConnect}</span>
+        </button>
       </div>
 
       {/* Clear 2-choice goal selector: Mobile Photos vs LAN PC Folders */}
@@ -361,7 +367,7 @@ export function SharesPage({ onNotify }: { onNotify?: (msg: string) => void }) {
                     : "Paste this network path in Windows File Explorer and sign in with any LAN user from the Users tab:"}
                 </p>
                 <code className="unc-code" style={{ padding: "0.45rem 0.65rem", background: "var(--bg-subtle)", borderRadius: "var(--radius-sm)" }}>
-                  \\{data.host_ip}\PC-Data
+                  {data.shares[0]?.unc || `\\\\${data.host_ip}\\CloudData`}
                 </code>
               </div>
             </details>
@@ -469,6 +475,15 @@ export function SharesPage({ onNotify }: { onNotify?: (msg: string) => void }) {
         busy={deleting}
         onCancel={() => setPendingDelete(null)}
         onConfirm={executePendingDelete}
+      />
+
+      <QuickConnectModal
+        open={quickConnectOpen}
+        onClose={() => setQuickConnectOpen(false)}
+        hostIp={data.host_ip}
+        immichUrl={data.immich_url}
+        webFilesUrl={data.web_files_url}
+        shares={data.shares.map((s) => ({ name: s.name, unc: s.unc }))}
       />
     </>
   );

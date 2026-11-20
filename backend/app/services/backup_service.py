@@ -7,16 +7,21 @@ import gzip
 import os
 import re
 import shutil
+import subprocess
+import tarfile
 import threading
 import time
 from collections import deque
 from pathlib import Path
 from typing import Any
 
-from ..config import HubConfig, load_config, save_config
+from ..config import HubConfig, get_config_path, load_config, save_config
 from .disk_service import fmt_bytes
 from .runner import run_cmd
+from .samba_manager import get_smb_conf_path
+from .stack_generator import get_caddyfile_path
 
+_CACHE_LOCK = threading.Lock()
 _STAT_CACHE: dict[str, tuple[float, dict[str, Any]]] = {}
 _REFRESHING_PATHS: set[str] = set()
 _VERIFY_LOCK = threading.Lock()
@@ -27,7 +32,8 @@ def _scan_dir_now(path_str: str) -> dict[str, Any]:
     now = time.time()
     if not path_str or not os.path.isdir(path_str):
         res = {"exists": False, "bytes": 0, "human": "0 B", "files": 0}
-        _STAT_CACHE[path_str] = (now, res)
+        with _CACHE_LOCK:
+            _STAT_CACHE[path_str] = (now, res)
         return res
 
     total_bytes = 0
@@ -49,24 +55,30 @@ def _scan_dir_now(path_str: str) -> dict[str, Any]:
         except OSError:
             pass
     res = {"exists": True, "bytes": total_bytes, "human": fmt_bytes(total_bytes), "files": files}
-    _STAT_CACHE[path_str] = (now, res)
+    with _CACHE_LOCK:
+        _STAT_CACHE[path_str] = (now, res)
     return res
 
 
 def dir_stats(path_str: str, ttl: float = 120.0, *, allow_stale: bool = False) -> dict[str, Any]:
     now = time.time()
-    cached = _STAT_CACHE.get(path_str)
+    with _CACHE_LOCK:
+        cached = _STAT_CACHE.get(path_str)
     if cached and (now - cached[0]) < ttl:
         return cached[1]
     if allow_stale:
-        if path_str and path_str not in _REFRESHING_PATHS and not os.environ.get("SELFHOST_NAS_SKIP_BG_DEPLOY"):
-            _REFRESHING_PATHS.add(path_str)
-
+        should_spawn = False
+        with _CACHE_LOCK:
+            if path_str and path_str not in _REFRESHING_PATHS and not os.environ.get("SELFHOST_NAS_SKIP_BG_DEPLOY"):
+                _REFRESHING_PATHS.add(path_str)
+                should_spawn = True
+        if should_spawn:
             def _bg() -> None:
                 try:
                     _scan_dir_now(path_str)
                 finally:
-                    _REFRESHING_PATHS.discard(path_str)
+                    with _CACHE_LOCK:
+                        _REFRESHING_PATHS.discard(path_str)
 
             threading.Thread(target=_bg, daemon=True).start()
         if cached:
@@ -127,14 +139,23 @@ def get_timer_status(cfg: HubConfig) -> dict[str, Any]:
     active = run_cmd(["systemctl", "is-active", t_unit], timeout=4).stdout.strip() == "active"
     running_now = run_cmd(["systemctl", "is-active", s_unit], timeout=4).stdout.strip() == "active"
     next_run = ""
-    show = run_cmd(["systemctl", "show", t_unit, "--property=NextElapseUSecRealtime"], timeout=4)
-    if "=" in show.stdout:
-        next_run = show.stdout.strip().split("=", 1)[1]
+    last_trigger = ""
+    show = run_cmd(["systemctl", "show", t_unit, "--property=NextElapseUSecRealtime,LastTriggerUSec"], timeout=4)
+    for line in show.stdout.splitlines():
+        if line.startswith("NextElapseUSecRealtime="):
+            next_run = line.split("=", 1)[1].strip()
+        elif line.startswith("LastTriggerUSec="):
+            last_trigger = line.split("=", 1)[1].strip()
+    if not last_trigger:
+        svc_show = run_cmd(["systemctl", "show", s_unit, "--property=ExecMainExitTimestamp"], timeout=4)
+        if "=" in svc_show.stdout:
+            last_trigger = svc_show.stdout.strip().split("=", 1)[1].strip()
     return {
         "enabled": enabled,
         "active": active,
         "running_now": running_now,
         "next_run": next_run,
+        "last_trigger": last_trigger,
         "mode": mb.schedule_mode,
         "times": mb.schedule_times,
         "single_time": mb.single_time,
@@ -142,10 +163,85 @@ def get_timer_status(cfg: HubConfig) -> dict[str, Any]:
     }
 
 
+def get_local_snapshot_root(cfg: HubConfig) -> Path:
+    mb = cfg.modules.mirror_backup
+    if mb.enabled and mb.backup_root.strip():
+        return Path(mb.backup_root.strip())
+    live = cfg.storage.live_path.strip() or "/srv/selfhost-nas"
+    return Path(live) / "_Local_Safety_Snapshots"
+
+
+def run_local_db_config_snapshot(cfg: HubConfig) -> tuple[bool, str]:
+    """Create a local PostgreSQL DB dump (if Immich running) and Hub/Samba config snapshot."""
+    snap_root = get_local_snapshot_root(cfg)
+    sys_dir = snap_root / "System_Configs"
+    db_dir = snap_root / "Immich_DB"
+    sys_dir.mkdir(parents=True, exist_ok=True)
+    stamp = f"{datetime.datetime.now():%Y-%m-%d_%H%M}"
+
+    # 1. Archive NAS config, smb.conf, Caddyfile cleanly
+    sys_tar = sys_dir / f"system-configs-{stamp}.tar.gz"
+    sources = [p for p in (get_config_path(), get_smb_conf_path(), get_caddyfile_path()) if p.is_file()]
+    with tarfile.open(sys_tar, "w:gz") as tf:
+        for src_f in sources:
+            tf.add(src_f, arcname=src_f.name)
+    try:
+        os.chmod(sys_tar, 0o600)
+    except OSError:
+        pass
+    prune_files = sorted(sys_dir.glob("system-configs-*.tar.gz"), key=lambda x: x.stat().st_mtime, reverse=True)
+    for old in prune_files[max(1, cfg.modules.mirror_backup.sys_configs_keep):]:
+        old.unlink(missing_ok=True)
+
+    # 2. Dump Immich PostgreSQL if enabled & running
+    db_note = ""
+    if cfg.modules.immich.enabled:
+        pg = cfg.modules.immich.postgres_container
+        ps = run_cmd(["docker", "inspect", "-f", "{{.State.Running}}", pg], timeout=4)
+        if ps.returncode == 0 and ps.stdout.strip().lower() == "true":
+            db_dir.mkdir(parents=True, exist_ok=True)
+            db_file = db_dir / f"immich-postgres-{stamp}.sql.gz"
+            try:
+                proc = subprocess.Popen(
+                    ["docker", "exec", pg, "sh", "-c", 'PGPASSWORD="$POSTGRES_PASSWORD" pg_dumpall -U postgres'],
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.PIPE,
+                )
+                assert proc.stdout is not None
+                with gzip.open(db_file, "wb") as gz_out:
+                    shutil.copyfileobj(proc.stdout, gz_out)
+                rc = proc.wait(timeout=120)
+                if rc == 0:
+                    try:
+                        os.chmod(db_file, 0o600)
+                    except OSError:
+                        pass
+                    old_dbs = sorted(db_dir.glob("immich-postgres-*.sql.gz"), key=lambda x: x.stat().st_mtime, reverse=True)
+                    for old in old_dbs[max(1, cfg.modules.mirror_backup.db_dumps_keep):]:
+                        old.unlink(missing_ok=True)
+                    db_note = " + Immich DB"
+                else:
+                    db_file.unlink(missing_ok=True)
+            except Exception:
+                db_file.unlink(missing_ok=True)
+
+    try:
+        ensure_restore_readme(cfg)
+    except OSError:
+        pass
+    return True, f"Safety snapshot saved ({sys_tar.name}{db_note})"
+
+
 def get_backup_summary(cfg: HubConfig, *, include_dir_walk: bool = True) -> dict[str, Any]:
     mb = cfg.modules.mirror_backup
     if not mb.enabled:
-        return {"enabled": False}
+        snap_root = get_local_snapshot_root(cfg)
+        return {
+            "enabled": False,
+            "snapshot_root": str(snap_root),
+            "db_dumps": list_files_meta(str(snap_root / "Immich_DB"), "immich-postgres-*.sql.gz") if include_dir_walk else [],
+            "sys_tarballs": list_files_meta(str(snap_root / "System_Configs"), "system-configs-*.tar.gz") if include_dir_walk else [],
+        }
 
     live = Path(cfg.storage.live_path)
     bk_root = Path(mb.backup_root)
@@ -289,7 +385,8 @@ def trigger_backup_run(cfg: HubConfig) -> tuple[bool, str]:
         return False, "Backup already running"
     res = run_cmd(["systemctl", "start", "--no-block", cfg.modules.mirror_backup.service_unit], timeout=10)
     if res.returncode == 0:
-        _STAT_CACHE.clear()
+        with _CACHE_LOCK:
+            _STAT_CACHE.clear()
         return True, "Backup started"
     return False, res.stderr.strip() or "Failed to trigger backup"
 
@@ -299,6 +396,7 @@ def update_schedule(enabled: bool, mode: str, times: list[str], single_time: str
     mb = cfg.modules.mirror_backup
     time_re = re.compile(r"^([01]\d|2[0-3]):([0-5]\d)$")
 
+    mb.enabled = enabled
     if mode == "5x":
         clean = list(dict.fromkeys(t.strip() for t in times if time_re.match(t.strip())))
         if not clean:
@@ -338,8 +436,47 @@ def prune_deleted_now(cfg: HubConfig) -> tuple[bool, str]:
     days = cfg.modules.mirror_backup.retention_days
     run_cmd(["find", str(del_dir), "-mindepth", "2", "-maxdepth", "2", "-type", "d", "-mtime", f"+{days}", "-exec", "rm", "-rf", "{}", "+"], timeout=30)
     run_cmd(["find", str(del_dir), "-mindepth", "2", "-type", "d", "-empty", "-delete"], timeout=15)
-    _STAT_CACHE.clear()
+    with _CACHE_LOCK:
+        _STAT_CACHE.clear()
     return True, "Pruned expired archived files"
+
+
+def ensure_restore_readme(cfg: HubConfig) -> Path:
+    """Ensure a bilingual disaster-recovery guide exists inside backup_root."""
+    bk_root = get_local_snapshot_root(cfg)
+    readme_file = bk_root / "README_RESTORE.txt"
+    if not readme_file.is_file():
+        bk_root.mkdir(parents=True, exist_ok=True)
+        live = cfg.storage.live_path or "/mnt/disk1"
+        pg = cfg.modules.immich.postgres_container
+        im_sub = cfg.modules.immich.upload_subpath
+        content = (
+            f"================================================================\n"
+            f"  {cfg.app.name} — Disaster Recovery & Backup Restore Guide\n"
+            f"  راهنمای بازیابی بکاپ آینه‌ای و دیتابیس پس از تعویض هارد یا سیستم‌عامل\n"
+            f"================================================================\n\n"
+            f"Backup Root : {bk_root}\n"
+            f"Live Pool   : {live}\n\n"
+            f"1) Restore Deleted Files (سطل بازیافت ۳۰ روزه):\n"
+            f"   - Open Hub -> Backups -> 30-Day Deleted Archive -> Browse & Restore.\n"
+            f"   - Or copy manually from: {bk_root}/_Deleted_Archive/\n\n"
+            f"2) Restore Immich Media & PostgreSQL Database (بازیابی کامل Immich):\n"
+            f"   a. Stop Immich server & ML:\n"
+            f"      docker stop {cfg.modules.immich.server_container} immich-machine-learning\n"
+            f"   b. Sync photos/videos back to live pool:\n"
+            f"      rsync -av {bk_root}/Immich_Mirror_Backup/ {live}/{im_sub}/\n"
+            f"   c. Restore latest PostgreSQL dump:\n"
+            f"      gunzip -c {bk_root}/Immich_DB/immich-postgres-*.sql.gz | docker exec -i {pg} psql -U postgres\n"
+            f"   d. Start Immich stack again:\n"
+            f"      docker start {cfg.modules.immich.server_container} immich-machine-learning\n\n"
+            f"3) Restore CloudData & AppData:\n"
+            f"   rsync -av {bk_root}/CloudData_Mirror/CloudData/ {live}/CloudData/\n"
+            f"   rsync -av {bk_root}/CloudData_Mirror/appdata/ {live}/appdata/\n\n"
+            f"4) System Config Snapshots (Samba, Hub YAML, Caddyfile):\n"
+            f"   Archive location: {bk_root}/System_Configs/system-configs-*.tar.gz\n"
+        )
+        readme_file.write_text(content, encoding="utf-8")
+    return readme_file
 
 
 def _validate_archive_day_dir(cfg: HubConfig, category: str, date_tag: str) -> Path | None:
@@ -399,17 +536,33 @@ def restore_archive_entry(
         return False, "Archived file not found", ""
 
     live = Path(cfg.storage.live_path)
+    effective_rel = clean_rel
     if mode == "original":
         if category == "Immich":
             dest_root = live / cfg.modules.immich.upload_subpath
         elif category == "PC_Data" and cfg.storage.pc_data_path:
             dest_root = Path(cfg.storage.pc_data_path)
+        elif category == "CloudData" and clean_rel.startswith("_watch_"):
+            parts = clean_rel.split("/", 1)
+            watch_slug = parts[0][len("_watch_"):]
+            matched_watch = next(
+                (
+                    w for w in cfg.storage.custom_watch_dirs
+                    if (re.sub(r"[^A-Za-z0-9_-]", "_", w.name)[:32] or "custom") == watch_slug
+                ),
+                None,
+            )
+            if matched_watch and matched_watch.path and len(parts) == 2:
+                dest_root = Path(matched_watch.path)
+                effective_rel = parts[1]
+            else:
+                dest_root = live
         else:
             dest_root = live
     else:
         dest_root = live / "CloudData" / "_Restored_From_Backup" / category / date_tag
 
-    dest = (dest_root / clean_rel).resolve()
+    dest = (dest_root / effective_rel).resolve()
     if not dest.is_relative_to(dest_root.resolve()):
         return False, "Target path validation failed", ""
     dest.parent.mkdir(parents=True, exist_ok=True)
@@ -424,16 +577,25 @@ def restore_archive_entry(
 def resolve_safe_backup_download(cfg: HubConfig, kind: str, filename: str) -> Path | None:
     """Resolve a PostgreSQL dump or system config tarball safely without path traversal."""
     if kind == "db":
-        base = Path(cfg.modules.mirror_backup.backup_root).resolve() / "Immich_DB"
+        sub = "Immich_DB"
         pat = re.compile(r"^immich-postgres-[A-Za-z0-9_.-]+\.sql\.gz$")
     elif kind == "sys":
-        base = Path(cfg.modules.mirror_backup.backup_root).resolve() / "System_Configs"
+        sub = "System_Configs"
         pat = re.compile(r"^system-configs-[A-Za-z0-9_.-]+\.tar\.gz$")
     else:
         return None
     if not pat.match(filename):
         return None
-    target = (base / filename).resolve()
-    if not target.is_relative_to(base) or not target.is_file():
-        return None
-    return target
+
+    roots: list[Path] = []
+    if cfg.modules.mirror_backup.backup_root.strip():
+        roots.append(Path(cfg.modules.mirror_backup.backup_root.strip()))
+    if cfg.storage.live_path.strip():
+        roots.append(Path(cfg.storage.live_path.strip()) / "_Local_Safety_Snapshots")
+
+    for root in roots:
+        base = root.resolve() / sub
+        target = (base / filename).resolve()
+        if target.is_relative_to(base) and target.is_file():
+            return target
+    return None

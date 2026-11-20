@@ -14,7 +14,7 @@ import { SharesPage } from "./pages/SharesPage";
 import { StoragePage } from "./pages/StoragePage";
 import { WizardPage } from "./pages/WizardPage";
 import { PageSkeleton } from "./components/Skeleton";
-import { applyDefaultServerTheme } from "./utils/theme";
+import { applyDefaultServerAccent, applyDefaultServerTheme, useAccentColor } from "./utils/theme";
 
 const VALID_PAGES: PageKey[] = ["overview", "storage", "services", "backups", "shares", "notifications", "settings"];
 
@@ -25,9 +25,14 @@ function readPageFromHash(): PageKey {
 
 function HubRoot() {
   const { setLang, t } = useI18n();
+  useAccentColor();
   const [auth, setAuth] = useState<AuthState | null>(null);
   const [overview, setOverview] = useState<OverviewResponse | null>(null);
   const [page, setPageState] = useState<PageKey>(readPageFromHash);
+  const [settingsTabReq, setSettingsTabReq] = useState<{ tab: "general" | "modules" | "notifications" | "admins"; seq: number }>({
+    tab: "general",
+    seq: 0,
+  });
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [toast, setToast] = useState("");
   const [unreadNotifs, setUnreadNotifs] = useState(0);
@@ -49,6 +54,7 @@ function HubRoot() {
     const st = await apiFetch<AuthState>("/api/auth/state");
     setAuth(st);
     applyDefaultServerTheme(st.default_theme);
+    applyDefaultServerAccent(st.default_accent);
     try {
       if (!localStorage.getItem("shnas_lang") && (st.default_language === "en" || st.default_language === "fa")) {
         setLang(st.default_language);
@@ -78,6 +84,17 @@ function HubRoot() {
       }
     });
   }, []);
+
+  useEffect(() => {
+    if (!auth?.authenticated || !auth?.wizard_completed) return;
+    const ms = page === "overview" ? 5000 : 12000;
+    const id = window.setInterval(() => {
+      if (document.visibilityState === "visible") {
+        loadOverview();
+      }
+    }, ms);
+    return () => window.clearInterval(id);
+  }, [auth?.authenticated, auth?.wizard_completed, page]);
 
   useEffect(() => {
     const onHash = () => setPageState(readPageFromHash());
@@ -161,16 +178,21 @@ function HubRoot() {
     <Shell
       appName={auth.app_name}
       username={auth.username}
+      userRole={auth.role}
       page={page}
       onNavigate={navigate}
+      onOpenUserAccount={() => {
+        setSettingsTabReq((prev) => ({ tab: "admins", seq: prev.seq + 1 }));
+        navigate("settings");
+      }}
       onOpenPalette={() => setPaletteOpen(true)}
       onLogout={handleLogout}
-      showBackups={Boolean(overview?.backup?.enabled ?? true)}
+      showBackups={true}
       showShares={true}
       alerts={overview?.alerts ?? []}
       unreadNotifs={unreadNotifs}
     >
-      {page === "overview" && (overview ? <OverviewPage data={overview} onRefresh={loadOverview} onNavigate={navigate} /> : <PageSkeleton cards={4} rows={3} />)}
+      {page === "overview" && (overview ? <OverviewPage data={overview} onRefresh={loadOverview} onNavigate={navigate} onNotify={notify} /> : <PageSkeleton cards={4} rows={3} />)}
       {page === "storage" && <StoragePage onNotify={notify} />}
       {page === "services" && <ServicesPage onNotify={notify} />}
       {page === "backups" && <BackupsPage onNotify={notify} />}
@@ -179,7 +201,7 @@ function HubRoot() {
       {page === "settings" && (
         <SettingsPage
           hubUsername={auth.username}
-          onNavigate={navigate}
+          requestedTab={settingsTabReq}
           onSaved={() => { refreshAuth(); loadOverview(); }}
           onRerunWizard={() => refreshAuth()}
           onNotify={notify}

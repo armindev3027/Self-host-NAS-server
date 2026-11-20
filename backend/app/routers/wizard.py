@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import re
 from typing import Literal
 
 from fastapi import APIRouter, Depends
@@ -12,8 +13,9 @@ from ..config import SambaShareDef, load_config, save_config
 from ..deps import require_auth, require_csrf
 from ..services.disk_service import list_candidate_mounts
 from ..services.docker_service import list_containers
+from ..services.filebrowser_sync import sync_filebrowser_user
 from ..services.hardware_profiler import get_hardware_profile, recommend_storage_roles
-from ..services.samba_manager import parse_smb_conf, upsert_samba_share
+from ..services.samba_manager import create_samba_user, parse_smb_conf, upsert_samba_share
 from ..services.stack_generator import ensure_mount_guards, write_and_reload_caddy
 from ..services.stack_orchestrator import inspect_stack_ownership, prepare_storage_skeleton, trigger_reconcile_stacks
 from ..services.storage_preflight import analyze_storage_preflight
@@ -48,6 +50,8 @@ class WizardApplyRequest(BaseModel):
     schedule_mode: Literal["5x", "1x"] = "5x"
     single_time: str = "02:00"
     deploy_stacks: bool = True
+    sync_admin_to_lan: bool = False
+    admin_lan_password: str = ""
 
 
 @router.get("/state")
@@ -55,11 +59,41 @@ def get_wizard_state() -> dict:
     cfg = load_config()
     mounts = list_candidate_mounts()
     containers = [c["name"] for c in list_containers(cfg)]
-    preflight = analyze_storage_preflight(cfg)
     hw = get_hardware_profile()
-    storage_rec = recommend_storage_roles(mounts, preflight["topology"], hw["root_free"])
+    raw_live = cfg.storage.live_path
+    raw_bk = cfg.storage.backup_path
+    if not cfg.app.wizard_completed:
+        if raw_live and not os.path.isdir(raw_live):
+            raw_live = ""
+        if raw_bk and not os.path.isdir(raw_bk):
+            raw_bk = ""
+    prelim = analyze_storage_preflight(
+        cfg,
+        live_path=raw_live,
+        pc_data_path=cfg.storage.pc_data_path,
+        backup_path=raw_bk,
+    )
+    storage_rec = recommend_storage_roles(mounts, prelim["topology"], hw["root_free"])
+    if not cfg.app.wizard_completed:
+        eff_live = raw_live or storage_rec["recommended_live_path"]
+        eff_bk = raw_bk or storage_rec["recommended_backup_path"]
+        preflight = analyze_storage_preflight(
+            cfg,
+            live_path=eff_live,
+            pc_data_path=cfg.storage.pc_data_path,
+            backup_path=eff_bk,
+        )
+        cfg_dump = cfg.model_dump(exclude={"auth"})
+        cfg_dump["storage"]["live_path"] = eff_live
+        cfg_dump["storage"]["backup_path"] = eff_bk
+        cfg_dump["storage"]["single_disk_mode"] = bool(
+            storage_rec.get("single_disk_mode") or (eff_live or "").startswith("/srv/")
+        )
+    else:
+        preflight = prelim
+        cfg_dump = cfg.model_dump(exclude={"auth"})
     return {
-        "config": cfg.model_dump(exclude={"auth"}),
+        "config": cfg_dump,
         "candidate_mounts": mounts,
         "detected_containers": containers,
         "isolation": preflight["isolation"],
@@ -89,7 +123,7 @@ def validate_storage(body: ValidateStorageRequest) -> dict:
 
 
 @router.post("/apply", dependencies=[Depends(require_csrf)])
-def apply_wizard(body: WizardApplyRequest) -> dict:
+def apply_wizard(body: WizardApplyRequest, current_user: str = Depends(require_auth)) -> dict:
     cfg = load_config()
     was_completed = cfg.app.wizard_completed
     cfg.app.name = body.app_name.strip()
@@ -154,6 +188,19 @@ def apply_wizard(body: WizardApplyRequest) -> dict:
     save_config(cfg)
     _, caddy_msg = write_and_reload_caddy(cfg)
     ensure_mount_guards(cfg)
+
+    clean_lan_pw = re.sub(r"[\r\n\x00]+", "", body.admin_lan_password)
+    if body.sync_admin_to_lan and len(clean_lan_pw) >= 3 and not os.environ.get("SELFHOST_NAS_SKIP_BG_DEPLOY"):
+        if body.enable_samba:
+            create_samba_user(
+                cfg=cfg,
+                username=current_user,
+                password=clean_lan_pw,
+                create_private_share=True,
+                share_names=[s.name for s in cfg.modules.samba.shares],
+            )
+        if body.enable_filebrowser:
+            sync_filebrowser_user(cfg, current_user, clean_lan_pw)
 
     deploy_queued = False
     if body.deploy_stacks and not os.environ.get("SELFHOST_NAS_SKIP_BG_DEPLOY"):

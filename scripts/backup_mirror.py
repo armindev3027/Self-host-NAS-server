@@ -114,7 +114,7 @@ def rsync_mirror(src: str, dst: str, backup_dir: str, excludes: list[str], log_f
 def archive_configs(sys_dir: Path, keep: int, log_file: Path) -> None:
     stamp = f"{datetime.datetime.now():%Y-%m-%d_%H%M}"
     tmp_tar = Path(f"/tmp/system-configs-{stamp}.tar.gz")
-    targets = [p for p in ["/etc", "/etc/selfhost-nas", "/var/lib/casaos", "/usr/local/bin", "/opt/selfhost-nas"] if os.path.exists(p)]
+    targets = [p for p in ["/etc", "/var/lib/casaos", "/usr/local/bin", "/opt/selfhost-nas"] if os.path.exists(p)]
     cmd = [
         "tar", "--ignore-failed-read",
         "--exclude=*/node_modules/*",

@@ -1,5 +1,5 @@
-import { Eye, EyeOff } from "lucide-react";
-import { useEffect, useState, type FormEvent } from "react";
+import { Eye, EyeOff, UserPlus } from "lucide-react";
+import { useEffect, useId, useState, type FormEvent } from "react";
 import { apiFetch } from "../api/client";
 import type { SambaShareItem, SambaUserItem } from "../api/types";
 import { useI18n } from "../i18n";
@@ -24,6 +24,7 @@ export function SambaUserModal({
   onSaved: (msg: string) => void;
 }) {
   const { lang, t } = useI18n();
+  const formId = useId();
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
   const [showPass, setShowPass] = useState(false);
@@ -98,8 +99,21 @@ export function SambaUserModal({
         : t.shares.newUserBtn;
 
   return (
-    <DialogModal open={open} title={modalTitle} onClose={onClose} closeLabel={t.common.close}>
-      <form onSubmit={onSubmit} style={{ display: "flex", flexDirection: "column", gap: "0.9rem" }}>
+    <DialogModal
+      open={open}
+      size="md"
+      icon={<UserPlus size={18} />}
+      title={modalTitle}
+      onClose={onClose}
+      closeLabel={t.common.close}
+      footer={
+        <>
+          <button type="button" className="btn" onClick={onClose} disabled={busy}>{t.common.cancel}</button>
+          <button type="submit" form={formId} className="btn btn-primary" disabled={busy}>{t.common.save}</button>
+        </>
+      }
+    >
+      <form id={formId} onSubmit={onSubmit} style={{ display: "flex", flexDirection: "column", gap: "0.9rem" }}>
         {mode === "create" && (
           <div className="field">
             <label htmlFor="smb-u">{t.auth.username}</label>
@@ -132,7 +146,7 @@ export function SambaUserModal({
                 type={showPass ? "text" : "password"}
                 className="input"
                 required
-                minLength={6}
+                minLength={3}
                 autoComplete="new-password"
                 aria-describedby="smb-p-hint"
                 value={password}
@@ -220,10 +234,6 @@ export function SambaUserModal({
         )}
 
         {err && <div className="badge badge-danger">{err}</div>}
-        <div className="topbar-group">
-          <button type="submit" className="btn btn-primary" disabled={busy}>{t.common.save}</button>
-          <button type="button" className="btn" onClick={onClose}>{t.common.cancel}</button>
-        </div>
       </form>
     </DialogModal>
   );

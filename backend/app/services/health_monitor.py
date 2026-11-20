@@ -7,6 +7,7 @@ from typing import Any
 
 from ..config import HubConfig
 from .backup_service import read_log_tail
+from .hardware_profiler import read_power_and_thermal
 from .runner import run_cmd
 
 
@@ -18,7 +19,7 @@ def _last_backup_failed(cfg: HubConfig) -> tuple[bool, str]:
         ["systemctl", "show", mb.service_unit, "--property=Result,ActiveState,SubState"],
         timeout=4,
     )
-    if res.returncode == 0 and "Result=exit-code" in res.stdout or "SubState=failed" in res.stdout:
+    if res.returncode == 0 and ("Result=exit-code" in res.stdout or "SubState=failed" in res.stdout):
         tail = read_log_tail(mb.log_file, lines=20)
         err_ln = next((ln for ln in reversed(tail) if "ERROR:" in ln or "[FATAL]" in ln), "Service exited with error")
         return True, err_ln
@@ -145,5 +146,19 @@ def collect_system_alerts(
                 "detail_en": f"Path not found on disk: {w.path}",
                 "detail_fa": f"مسیر {w.path} روی دیسک پیدا نشد.",
             })
+
+    bat = read_power_and_thermal().get("battery") or {}
+    if bat.get("present") and bat.get("on_battery"):
+        pct = bat.get("percent")
+        pct_txt = f" ({pct}%)" if pct is not None else ""
+        alerts.append({
+            "code": "power_on_battery",
+            "severity": "warn",
+            "page": "overview",
+            "title_en": f"AC power lost — running on battery{pct_txt}",
+            "title_fa": f"برق شهری قطع شده — سرور روی باتری است{pct_txt}",
+            "detail_en": "Connect AC power soon or shut down safely from Overview.",
+            "detail_fa": "در صورت تداوم قطعی برق، از صفحه نمای کلی سرور را به‌صورت ایمن خاموش کنید.",
+        })
 
     return alerts

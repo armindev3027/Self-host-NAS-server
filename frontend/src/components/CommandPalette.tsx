@@ -27,7 +27,19 @@ export function CommandPalette({
   const filtered = items.filter((it) => it.label.toLowerCase().includes(query.trim().toLowerCase()));
 
   return (
-    <DialogModal open={open} title={t.common.quickJump} onClose={onClose} closeLabel={t.common.close}>
+    <DialogModal
+      open={open}
+      size="md"
+      icon={<Search size={18} />}
+      title={t.common.quickJump}
+      onClose={onClose}
+      closeLabel={t.common.close}
+      footer={
+        <button type="button" className="btn" onClick={onClose}>
+          {t.common.close}
+        </button>
+      }
+    >
       <div style={{ display: "flex", flexDirection: "column", gap: "0.75rem" }}>
         <div className="field">
           <label htmlFor="cmd-search" className="visually-hidden">{t.common.quickJump}</label>

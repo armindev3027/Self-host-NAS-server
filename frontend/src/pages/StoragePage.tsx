@@ -1,12 +1,14 @@
-import { RefreshCw } from "lucide-react";
+import { AlertTriangle, CheckCircle2, HardDrive, Lock, RefreshCw, ShieldCheck, Unlock, Usb } from "lucide-react";
 import { useEffect, useId, useState } from "react";
 import { apiFetch } from "../api/client";
 import type { DiskTopology, DiskVolume, IsolationReport, MountUsage, PhysicalDrive, PreflightAlert, SmartDisk } from "../api/types";
 import { ConfirmModal } from "../components/ConfirmModal";
+import { DialogModal } from "../components/DialogModal";
 import { DriveTopology } from "../components/DriveTopology";
 import { MountModal } from "../components/MountModal";
 import { PreflightAlerts } from "../components/PreflightAlerts";
 import { PrepareRawDiskModal } from "../components/PrepareRawDiskModal";
+import { ProDisclosure } from "../components/ProDisclosure";
 import { ProgressBar } from "../components/ProgressBar";
 import { PageSkeleton } from "../components/Skeleton";
 import { SquircleIcon } from "../components/SquircleIcon";
@@ -27,14 +29,24 @@ interface StoragePayload {
     archive_path: string;
     single_disk_mode: boolean;
   };
+  live_pool_data?: {
+    has_data: boolean;
+    has_cloud: boolean;
+    has_immich: boolean;
+    live_path: string;
+  };
 }
 
 export function StoragePage({ onNotify }: { onNotify?: (msg: string) => void }) {
   const { lang, t } = useI18n();
   const [data, setData] = useState<StoragePayload | null>(null);
+  const [editUnlocked, setEditUnlocked] = useState(false);
   const [mountTarget, setMountTarget] = useState<DiskVolume | null>(null);
   const [rawTarget, setRawTarget] = useState<PhysicalDrive | null>(null);
+  const [ejectTarget, setEjectTarget] = useState<DiskVolume | null>(null);
+  const [ejectBusy, setEjectBusy] = useState(false);
   const [pendingRole, setPendingRole] = useState<{ mp: string; role: "live" | "pc" | "backup" } | null>(null);
+  const [pendingPcBackupConfirm, setPendingPcBackupConfirm] = useState<{ mp: string; role: "pc" | "backup" } | null>(null);
   const [busyRole, setBusyRole] = useState(false);
   const smartCapId = useId();
   const lvmCapId = useId();
@@ -47,15 +59,27 @@ export function StoragePage({ onNotify }: { onNotify?: (msg: string) => void }) 
     load(false);
   }, []);
 
-  const applyRole = async (mp: string, role: "live" | "pc" | "backup") => {
+  const anyModalOpen = Boolean(mountTarget || rawTarget || ejectTarget || pendingRole || pendingPcBackupConfirm);
+  useEffect(() => {
+    if (anyModalOpen) return;
+    const id = window.setInterval(() => {
+      if (document.visibilityState === "visible") {
+        load(false);
+      }
+    }, 12000);
+    return () => window.clearInterval(id);
+  }, [anyModalOpen]);
+
+  const applyRole = async (mp: string, role: "live" | "pc" | "backup", migrateExisting = false) => {
     setBusyRole(true);
     try {
       const r = await apiFetch<{ message: string }>("/api/storage/assign-role", {
         method: "POST",
-        body: JSON.stringify({ mount_path: mp, role }),
+        body: JSON.stringify({ mount_path: mp, role, migrate_existing: migrateExisting }),
       });
       onNotify?.(r.message);
       setPendingRole(null);
+      setPendingPcBackupConfirm(null);
       load(true);
     } catch (ex) {
       onNotify?.(ex instanceof Error ? ex.message : "Failed to update storage role");
@@ -64,7 +88,49 @@ export function StoragePage({ onNotify }: { onNotify?: (msg: string) => void }) 
     }
   };
 
+  const executeEject = async () => {
+    if (!ejectTarget?.mountpoint) return;
+    setEjectBusy(true);
+    try {
+      const r = await apiFetch<{ message: string }>("/api/storage/unmount-partition", {
+        method: "POST",
+        body: JSON.stringify({ mountpoint: ejectTarget.mountpoint }),
+      });
+      onNotify?.(r.message);
+      setEjectTarget(null);
+      load(true);
+    } catch (ex) {
+      onNotify?.(ex instanceof Error ? ex.message : "Failed to eject partition");
+    } finally {
+      setEjectBusy(false);
+    }
+  };
+
   if (!data) return <PageSkeleton cards={3} rows={4} />;
+
+  const unmountedVolumes = (data.topology?.volumes ?? []).filter((v) => v.is_unmounted && !v.is_os && !v.is_swap);
+  const allDrivesHealthy = data.smart.length === 0 || data.smart.every((d) => d.passed !== false);
+
+  const explainMountRole = (role: string) => {
+    if (role === "live") {
+      return lang === "fa"
+        ? "فضای اصلی عکس‌های گوشی (Immich) و پوشه‌های ابری CloudData"
+        : "Primary storage for Immich photos and CloudData files";
+    }
+    if (role === "backup") {
+      return lang === "fa"
+        ? "هارد دوم مخصوص بکاپ آینه‌ای و سطل بازیافت ۳۰ روزه"
+        : "Secondary disk holding mirror backups & 30-day archive";
+    }
+    if (role === "pc_data") {
+      return lang === "fa"
+        ? "فضای اشتراکی شبکه مخصوص فایل‌های کامپیوتر ویندوزی شما"
+        : "Dedicated LAN network folder space for your Windows PC";
+    }
+    return lang === "fa"
+      ? "پارتیشن سیستم‌عامل لینوکس (به‌صورت خودکار قفل و محافظت‌شده)"
+      : "Linux OS partition (automatically protected)";
+  };
 
   return (
     <>
@@ -79,134 +145,242 @@ export function StoragePage({ onNotify }: { onNotify?: (msg: string) => void }) 
         </button>
       </div>
 
+      {/* Reassuring plain-language overview banner for non-technical users */}
+      <section className={allDrivesHealthy ? "alert-item alert-ok" : "alert-item alert-warn"}>
+        <div className="card-header" style={{ flexWrap: "wrap", inlineSize: "100%" }}>
+          <div style={{ display: "flex", alignItems: "center", gap: "0.55rem", fontWeight: 600, fontSize: "0.94rem" }}>
+            {allDrivesHealthy ? (
+              <CheckCircle2 size={18} style={{ color: "var(--ok)" }} aria-hidden="true" />
+            ) : (
+              <AlertTriangle size={18} style={{ color: "var(--warn)" }} aria-hidden="true" />
+            )}
+            <span>
+              {allDrivesHealthy
+                ? lang === "fa"
+                  ? "همه هاردها و فضاهای ذخیره‌سازی شما متصل و سالم هستند"
+                  : "All drives and storage pools are connected and healthy"
+                : lang === "fa"
+                  ? "هشدار سلامت هارد شناسایی شد — جزئیات زیر را بررسی کنید"
+                  : "Drive health warning detected — inspect details below"}
+            </span>
+          </div>
+          {!data.assigned_roles?.backup_path || data.isolation.single_disk_ok ? (
+            <StatusBadge kind="info" label={t.storage.singleDiskReady} />
+          ) : (
+            <StatusBadge
+              kind={data.isolation.isolated ? "ok" : "warn"}
+              label={data.isolation.isolated ? t.wizard.isolatedOk : t.wizard.sameDiskWarn}
+            />
+          )}
+        </div>
+        <p className="field-hint" style={{ color: "var(--text-primary)" }}>
+          {lang === "fa"
+            ? "در استفاده روزمره از موبایل و کامپیوتر نیازی به تغییر دادن تنظیمات یا زدن دکمه‌های این بخش نیست. تغییرات نقش پارتیشن‌ها برای جلوگیری از خطای سهوی به‌صورت پیش‌فرض قفل است."
+            : "For everyday use, no actions are required here. Disk role reassignment is safety-locked by default to prevent accidental data loss."}
+        </p>
+      </section>
+
+      {Boolean(data.alerts?.length) && <PreflightAlerts alerts={data.alerts!} />}
+
+      {/* Friendly Mount Summary Cards (Simple Mode first) */}
       <section className="card">
         <div className="card-header">
           <div style={{ display: "flex", alignItems: "center", gap: "0.65rem" }}>
             <SquircleIcon kind="os" size={18} />
             <div>
-              <h2 className="card-title">{t.storage.topologyTitle}</h2>
-              <p className="stat-meta">{t.storage.topologySub}</p>
+              <h2 className="card-title">{lang === "fa" ? "فضاهای فعال ذخیره‌سازی شما" : "Your Active Storage Spaces"}</h2>
+              <p className="stat-meta">{t.storage.mounts}</p>
             </div>
           </div>
-          <StatusBadge
-            kind={data.isolation.isolated ? "ok" : "warn"}
-            label={data.isolation.isolated ? t.wizard.isolatedOk : t.wizard.sameDiskWarn}
-          />
+          <span className="badge badge-ok ltr">
+            {data.smart.length} {lang === "fa" ? "هارد فیزیکی" : "Drives"}
+          </span>
         </div>
 
-        {Boolean(data.alerts?.length) && <PreflightAlerts alerts={data.alerts!} />}
-
-        <DriveTopology
-          topology={data.topology}
-          livePath={data.assigned_roles?.live_path}
-          pcPath={data.assigned_roles?.pc_data_path}
-          backupPath={data.assigned_roles?.backup_path}
-          onAssignRole={(mp, role) => {
-            if (role === "live") {
-              setPendingRole({ mp, role });
-            } else {
-              applyRole(mp, role);
-            }
-          }}
-          onRequestMount={(vol) => setMountTarget(vol)}
-          onPrepareRaw={(drv) => setRawTarget(drv)}
-        />
-      </section>
-
-      <section className="card">
-        <h2 className="card-title">{t.storage.mounts}</h2>
-        <div className="card-grid">
+        <div className="card-grid" style={{ gridTemplateColumns: "repeat(auto-fit, minmax(260px, 1fr))" }}>
           {data.mounts.map((m) => (
-            <div key={m.path} style={{ display: "flex", flexDirection: "column", gap: "0.45rem" }}>
+            <div key={m.path} className="drive-box" style={{ gap: "0.55rem" }}>
               <div className="card-header">
-                <span style={{ display: "inline-flex", alignItems: "center", gap: "0.4rem", fontWeight: 600 }}>
+                <span style={{ display: "inline-flex", alignItems: "center", gap: "0.4rem", fontWeight: 700, fontSize: "0.92rem" }}>
                   {m.label}
                   {m.role === "os" && <StatusBadge kind="os" label={t.storage.osBadge} />}
                 </span>
-                <StatusBadge kind={m.mounted ? "ok" : "danger"} label={m.mounted ? t.common.healthy : t.common.offline} pulse />
+                <StatusBadge kind={m.mounted ? "ok" : "danger"} label={m.mounted ? t.common.healthy : t.common.offline} pulse={m.mounted} />
               </div>
+              <span className="field-hint">{explainMountRole(m.role)}</span>
               <ProgressBar pct={m.pct} />
               <div className="stat-meta num">
-                <span className="ltr">{m.used_h} / {m.total_h} · Free {m.free_h}</span> · <span className="mono ltr">{m.path}</span>
+                <span className="ltr">{m.used_h} / {m.total_h} · Free {m.free_h}</span>
               </div>
+              <code className="mono ltr" style={{ fontSize: "0.74rem", color: "var(--accent)" }}>{m.path}</code>
             </div>
           ))}
         </div>
-      </section>
 
-      <section className="card">
-        <h2 id={smartCapId} className="card-title">{t.storage.physicalDrives}</h2>
-        <div tabIndex={0} role="region" aria-labelledby={smartCapId} className="table-wrapper">
-          <table className="data-table">
-            <caption className="visually-hidden">{t.storage.physicalDrives}</caption>
-            <thead>
-              <tr>
-                <th scope="col">{t.storage.colDevice}</th>
-                <th scope="col">{t.storage.colModel}</th>
-                <th scope="col">{t.storage.colCapacity}</th>
-                <th scope="col">{t.storage.temp}</th>
-                <th scope="col">{t.storage.hours}</th>
-                <th scope="col">{t.storage.badSectors}</th>
-                <th scope="col">SMART</th>
-              </tr>
-            </thead>
-            <tbody>
-              {data.smart.map((d) => (
-                <tr key={d.device}>
-                  <th scope="row"><span className="mono ltr">{d.device}</span></th>
-                  <td><span className="ltr">{d.model}</span></td>
-                  <td className="num"><span className="ltr">{d.size_h}</span></td>
-                  <td className="num"><span className="ltr">{d.temp_c != null ? `${d.temp_c}°C` : "—"}</span></td>
-                  <td className="num"><span className="ltr">{d.power_hours != null ? `${d.power_hours}h` : "—"}</span></td>
-                  <td className="num">{d.reallocated + d.pending + d.uncorrectable}</td>
-                  <td>
-                    <StatusBadge
-                      kind={d.passed === true ? "ok" : d.passed === false ? "danger" : "neutral"}
-                      label={d.passed === true ? "PASSED" : d.passed === false ? "WARN" : "N/A"}
-                    />
-                  </td>
-                </tr>
+        {unmountedVolumes.length > 0 && (
+          <div className="alert-item alert-info">
+            <div style={{ display: "flex", alignItems: "center", gap: "0.5rem", fontWeight: 600 }}>
+              <Usb size={16} aria-hidden="true" />
+              <span>
+                {lang === "fa"
+                  ? "یک فلش یا هارد اکسترنال جدید متصل است (هنوز مانت نشده):"
+                  : "A newly connected unmounted drive was detected:"}
+              </span>
+            </div>
+            <div className="vol-list">
+              {unmountedVolumes.map((uv) => (
+                <div key={uv.dev_path} className="vol-item">
+                  <span className="mono ltr" style={{ fontSize: "0.84rem" }}>
+                    {uv.label || uv.dev_path} · {uv.fstype || "?"} · {uv.size_h}
+                  </span>
+                  <button type="button" className="btn btn-sm btn-primary" onClick={() => setMountTarget(uv)}>
+                    {t.storage.mountSafeBtn}
+                  </button>
+                </div>
               ))}
-            </tbody>
-          </table>
-        </div>
+            </div>
+          </div>
+        )}
       </section>
 
-      {data.lvm.lvs.length > 0 && (
-        <section className="accordion" aria-label={t.storage.lvmPools}>
-          <details>
-            <summary>
-              <span>{t.storage.lvmAdvancedTitle}</span>
-              <span className="badge badge-neutral ltr">{data.lvm.lvs.length} LVs</span>
-            </summary>
-            <div style={{ paddingBlockEnd: "0.9rem", display: "flex", flexDirection: "column", gap: "0.65rem" }}>
-              <p className="field-hint">{t.storage.lvmExplain}</p>
-              <div tabIndex={0} role="region" aria-labelledby={lvmCapId} className="table-wrapper">
-                <table className="data-table" id={lvmCapId}>
-                  <thead>
-                    <tr>
-                      <th scope="col">{t.storage.colVolume}</th>
-                      <th scope="col">{t.storage.colVg}</th>
-                      <th scope="col">{t.storage.colSize}</th>
-                      <th scope="col">{t.storage.colAttr}</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {data.lvm.lvs.map((lv) => (
-                      <tr key={`${lv.vg_name}-${lv.lv_name}`}>
-                        <th scope="row" className="mono ltr">{lv.lv_name}</th>
-                        <td className="mono ltr">{lv.vg_name}</td>
-                        <td className="num"><span className="ltr">{lv.lv_size}</span></td>
-                        <td><span className="mono ltr">{lv.lv_attr}</span></td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
+      {/* Progressive Disclosure: Physical Drive Topology (with Safety Lock) & Technical SMART/LVM */}
+      <ProDisclosure
+        title={
+          lang === "fa"
+            ? "گزینه‌های بیشتر (حرفه‌ای): نقشه پارتیشن‌ها، تغییر نقش هاردها و جدول فنی SMART / LVM"
+            : "More Options (Pro): Physical Partition Roles, Drive Eject & SMART / LVM Tables"
+        }
+      >
+        <section className="card" style={{ boxShadow: "none" }}>
+          <div className="card-header" style={{ flexWrap: "wrap", gap: "0.75rem" }}>
+            <div style={{ display: "flex", alignItems: "center", gap: "0.65rem" }}>
+              <HardDrive size={18} style={{ color: "var(--accent)" }} aria-hidden="true" />
+              <div>
+                <h2 className="card-title">{t.storage.topologyTitle}</h2>
+                <p className="stat-meta">{t.storage.topologySub}</p>
               </div>
             </div>
-          </details>
+            <button
+              type="button"
+              className={editUnlocked ? "btn btn-sm btn-danger" : "btn btn-sm btn-primary"}
+              onClick={() => setEditUnlocked((v) => !v)}
+            >
+              {editUnlocked ? <Lock size={14} aria-hidden="true" /> : <Unlock size={14} aria-hidden="true" />}
+              <span>
+                {editUnlocked
+                  ? lang === "fa"
+                    ? "قفل کردن دکمه‌های تغییر نقش (حالت امن)"
+                    : "Lock Role Buttons (Safe Mode)"
+                  : lang === "fa"
+                    ? "باز کردن قفل تغییر نقش و جداسازی دیسک"
+                    : "Unlock Role & Eject Controls"}
+              </span>
+            </button>
+          </div>
+
+          {editUnlocked && (
+            <div className="alert-item alert-info">
+              <strong style={{ fontSize: "0.84rem", display: "inline-flex", alignItems: "center", gap: "0.4rem" }}>
+                <ShieldCheck size={15} aria-hidden="true" />
+                {lang === "fa" ? "راهنمای دکمه‌های نقش:" : "Role Guide:"}
+              </strong>
+              <span className="field-hint" style={{ color: "var(--text-primary)" }}>
+                {lang === "fa"
+                  ? "• فضای اصلی (Live): محل نگهداری عکس‌های Immich و فایل‌های ابری · فضای PC: پوشه مجزای ویندوز · مقصد بکاپ: هارد دوم آینه‌ای · جداسازی امن: قطع بدون آسیب کابل درایو."
+                  : "• Live Pool: Main Immich & CloudData disk · PC Pool: Dedicated Windows LAN space · Backup: Secondary mirror drive · Safe Eject: Unmount safely before unplugging."}
+              </span>
+            </div>
+          )}
+
+          <DriveTopology
+            topology={data.topology}
+            livePath={data.assigned_roles?.live_path}
+            pcPath={data.assigned_roles?.pc_data_path}
+            backupPath={data.assigned_roles?.backup_path}
+            rolesLocked={!editUnlocked}
+            onAssignRole={(mp, role) => {
+              if (role === "live" && mp !== data.assigned_roles?.live_path) {
+                setPendingRole({ mp, role });
+              } else if (role === "pc" || role === "backup") {
+                setPendingPcBackupConfirm({ mp, role });
+              }
+            }}
+            onRequestMount={(vol) => setMountTarget(vol)}
+            onPrepareRaw={(drv) => setRawTarget(drv)}
+            onEject={(vol) => setEjectTarget(vol)}
+          />
         </section>
-      )}
+
+        <section className="card" style={{ boxShadow: "none" }}>
+          <h2 id={smartCapId} className="card-title">{t.storage.physicalDrives}</h2>
+          <div tabIndex={0} role="region" aria-labelledby={smartCapId} className="table-wrapper">
+            <table className="data-table">
+              <caption className="visually-hidden">{t.storage.physicalDrives}</caption>
+              <thead>
+                <tr>
+                  <th scope="col">{t.storage.colDevice}</th>
+                  <th scope="col">{t.storage.colModel}</th>
+                  <th scope="col">{t.storage.colCapacity}</th>
+                  <th scope="col">{t.storage.temp}</th>
+                  <th scope="col">{t.storage.hours}</th>
+                  <th scope="col">{t.storage.badSectors}</th>
+                  <th scope="col">SMART</th>
+                </tr>
+              </thead>
+              <tbody>
+                {data.smart.map((d) => (
+                  <tr key={d.device}>
+                    <th scope="row"><span className="mono ltr">{d.device}</span></th>
+                    <td><span className="ltr">{d.model}</span></td>
+                    <td className="num"><span className="ltr">{d.size_h}</span></td>
+                    <td className="num"><span className="ltr">{d.temp_c != null ? `${d.temp_c}°C` : "—"}</span></td>
+                    <td className="num"><span className="ltr">{d.power_hours != null ? `${d.power_hours}h` : "—"}</span></td>
+                    <td className="num">{d.reallocated + d.pending + d.uncorrectable}</td>
+                    <td>
+                      <StatusBadge
+                        kind={d.passed === true ? "ok" : d.passed === false ? "danger" : "neutral"}
+                        label={d.passed === true ? "PASSED" : d.passed === false ? "WARN" : "N/A"}
+                      />
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </section>
+
+        {data.lvm.lvs.length > 0 && (
+          <section className="card" style={{ boxShadow: "none" }} aria-label={t.storage.lvmPools}>
+            <div className="card-header">
+              <h2 className="card-title">{t.storage.lvmPools}</h2>
+              <span className="badge badge-neutral ltr">{data.lvm.lvs.length} LVs</span>
+            </div>
+            <p className="field-hint">{t.storage.lvmExplain}</p>
+            <div tabIndex={0} role="region" aria-labelledby={lvmCapId} className="table-wrapper">
+              <table className="data-table" id={lvmCapId}>
+                <thead>
+                  <tr>
+                    <th scope="col">{t.storage.colVolume}</th>
+                    <th scope="col">{t.storage.colVg}</th>
+                    <th scope="col">{t.storage.colSize}</th>
+                    <th scope="col">{t.storage.colAttr}</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {data.lvm.lvs.map((lv) => (
+                    <tr key={`${lv.vg_name}-${lv.lv_name}`}>
+                      <th scope="row" className="mono ltr">{lv.lv_name}</th>
+                      <td className="mono ltr">{lv.vg_name}</td>
+                      <td className="num"><span className="ltr">{lv.lv_size}</span></td>
+                      <td><span className="mono ltr">{lv.lv_attr}</span></td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </section>
+        )}
+      </ProDisclosure>
 
       <MountModal
         volume={mountTarget}
@@ -226,21 +400,123 @@ export function StoragePage({ onNotify }: { onNotify?: (msg: string) => void }) 
         }}
       />
 
-      <ConfirmModal
+      <DialogModal
         open={Boolean(pendingRole)}
-        title={t.storage.assignLive}
-        message={
-          lang === "fa"
-            ? `مسیر فضای اصلی و زنده (Immich و CloudData) به ${pendingRole?.mp ?? ""} تغییر کند؟ در صورت جابجایی دیسک فعال، پس از ذخیره استک‌ها را از بخش سرویس‌ها همگام کنید.`
-            : `Set primary Live Pool path to ${pendingRole?.mp ?? ""}? Re-sync managed stacks from Services afterwards if moving an active pool.`
+        size="md"
+        icon={<AlertTriangle size={18} />}
+        title={data.live_pool_data?.has_data ? t.storage.migrateTitle : t.storage.assignLive}
+        subtitle={lang === "fa" ? "انتخاب نحوه انتقال اطلاعات فضای اصلی" : "Live Pool Migration"}
+        onClose={() => !busyRole && setPendingRole(null)}
+        closeLabel={t.common.close}
+        footer={
+          <button type="button" className="btn" disabled={busyRole} onClick={() => setPendingRole(null)}>
+            {t.common.cancel}
+          </button>
         }
-        confirmLabel={t.storage.assignLive}
-        danger={false}
+      >
+        <div style={{ display: "flex", flexDirection: "column", gap: "0.9rem" }}>
+          <div className="alert-item alert-warn" style={{ flexDirection: "row", alignItems: "flex-start", gap: "0.6rem" }}>
+            <AlertTriangle size={18} style={{ flexShrink: 0, marginBlockStart: "0.1rem", color: "var(--warn)" }} aria-hidden="true" />
+            <div style={{ display: "flex", flexDirection: "column", gap: "0.25rem" }}>
+              <strong className="mono ltr" style={{ fontSize: "0.84rem" }}>
+                {data.assigned_roles?.live_path || "—"} → {pendingRole?.mp ?? ""}
+              </strong>
+              <p className="field-hint" style={{ color: "var(--text-primary)" }}>{t.storage.migrateDesc}</p>
+            </div>
+          </div>
+
+          <div style={{ display: "flex", flexDirection: "column", gap: "0.5rem" }}>
+            {data.live_pool_data?.has_data && (
+              <>
+                <button
+                  type="button"
+                  className="btn btn-primary"
+                  disabled={busyRole}
+                  onClick={() => pendingRole && applyRole(pendingRole.mp, "backup", false)}
+                >
+                  {t.storage.migrateOptionBackup}
+                </button>
+                <button
+                  type="button"
+                  className="btn"
+                  disabled={busyRole}
+                  onClick={() => pendingRole && applyRole(pendingRole.mp, "live", true)}
+                >
+                  {busyRole ? t.common.loading : t.storage.migrateOptionMove}
+                </button>
+              </>
+            )}
+            <button
+              type="button"
+              className={data.live_pool_data?.has_data ? "btn btn-danger" : "btn btn-primary"}
+              disabled={busyRole}
+              onClick={() => pendingRole && applyRole(pendingRole.mp, "live", false)}
+            >
+              {busyRole ? t.common.loading : data.live_pool_data?.has_data ? t.storage.migrateOptionSwitchOnly : t.storage.assignLive}
+            </button>
+          </div>
+        </div>
+      </DialogModal>
+
+      <ConfirmModal
+        open={Boolean(pendingPcBackupConfirm)}
+        title={
+          pendingPcBackupConfirm?.role === "backup"
+            ? lang === "fa" ? "تایید تغییر مقصد بکاپ خودکار" : "Confirm Backup Drive Change"
+            : lang === "fa" ? "تایید تغییر مسیر فضای کامپیوتر (PC Pool)" : "Confirm PC Pool Change"
+        }
+        message={
+          pendingPcBackupConfirm?.role === "backup"
+            ? lang === "fa"
+              ? `مسیر ${pendingPcBackupConfirm?.mp ?? ""} به عنوان هارد دوم بکاپ آینه‌ای تنظیم می‌شود.`
+              : `Assigns ${pendingPcBackupConfirm?.mp ?? ""} as the mirror backup destination.`
+            : lang === "fa"
+              ? `مسیر ${pendingPcBackupConfirm?.mp ?? ""} به عنوان فضای شبکه اختصاصی PC تنظیم می‌شود.`
+              : `Assigns ${pendingPcBackupConfirm?.mp ?? ""} as the dedicated PC network pool.`
+        }
+        bullets={
+          lang === "fa"
+            ? [
+                "فایل‌های فعلی داخل این پارتیشن فرمت یا پاک نمی‌شوند.",
+                pendingPcBackupConfirm?.role === "backup"
+                  ? "بکاپ آینه‌ای خودکار ۵ بار در روز به پوشه Server_Backups در این مسیر ذخیره خواهد شد."
+                  : "اشتراک شبکه Samba و مسیرهای سیستمی به این پارتیشن هدایت می‌شوند.",
+              ]
+            : undefined
+        }
+        confirmLabel={t.common.save}
+        danger={true}
+        requireSecondStep={true}
         busy={busyRole}
-        onCancel={() => setPendingRole(null)}
+        onCancel={() => setPendingPcBackupConfirm(null)}
         onConfirm={() => {
-          if (pendingRole) applyRole(pendingRole.mp, pendingRole.role);
+          if (pendingPcBackupConfirm) {
+            applyRole(pendingPcBackupConfirm.mp, pendingPcBackupConfirm.role, false);
+          }
         }}
+      />
+
+      <ConfirmModal
+        open={Boolean(ejectTarget)}
+        title={`${t.storage.ejectConfirmTitle}: ${ejectTarget?.mountpoint ?? ""}`}
+        message={t.storage.ejectConfirmMsg}
+        bullets={
+          lang === "fa"
+            ? [
+                "اگر در حال کپی فایل روی این درایو هستید ابتدا صبر کنید کامل شود.",
+                "در صورت نیاز به جدا کردن کابل هارد/فلش، پس از دریافت پیام موفقیت کابل را بکشید.",
+              ]
+            : [
+                "Ensure no file transfers or Samba copies are currently writing to this volume.",
+                "Unplug the drive cable only after receiving the success confirmation.",
+              ]
+        }
+        confirmLabel={t.storage.ejectBtn}
+        danger
+        requireSecondStep
+        busy={ejectBusy}
+        onCancel={() => setEjectTarget(null)}
+        onConfirm={executeEject}
       />
     </>
   );

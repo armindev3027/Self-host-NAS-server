@@ -5,24 +5,40 @@ from __future__ import annotations
 import datetime
 import os
 import platform
+import re
+import threading
+import time
+from collections import deque
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, Request
+from pydantic import BaseModel
 
 from ..config import HubConfig, load_config
-from ..deps import require_auth
+from ..deps import require_auth, require_csrf
 from ..services.backup_service import get_backup_summary
 from ..services.disk_service import fmt_bytes, get_mount_usage, get_smart_disks
-from ..services.docker_service import list_containers
-from ..services.hardware_profiler import get_hardware_profile
+from ..services.docker_service import get_journal_tail, list_containers
+from ..services.hardware_profiler import get_hardware_profile, read_power_and_thermal
 from ..services.health_monitor import collect_system_alerts
 from ..services.immich_service import get_immich_stats
-from ..services.notification_center import get_unread_count
+from ..services.notification_center import add_notification, get_unread_count
+from ..services.runner import run_cmd
+from ..services.samba_manager import parse_smb_conf
 from ..services.samba_service import get_primary_lan_ip
 
 router = APIRouter(prefix="/api/system", tags=["system"], dependencies=[Depends(require_auth)])
+
+_TELEMETRY_LOCK = threading.Lock()
+_PREV_CPU: tuple[int, int] | None = None
+_PREV_NET: tuple[float, int, int] | None = None
+_HISTORY_LOCK = threading.Lock()
+_TELEMETRY_HISTORY: deque[dict[str, Any]] = deque(maxlen=240)
+_LAST_HISTORY_TS: float = 0.0
+_SAMPLER_STOP = threading.Event()
+_SAMPLER_THREAD: threading.Thread | None = None
 
 
 def _collect_pool_mounts(cfg: HubConfig) -> list[dict[str, Any]]:
@@ -35,6 +51,70 @@ def _collect_pool_mounts(cfg: HubConfig) -> list[dict[str, Any]]:
     if cfg.storage.backup_path:
         mounts.append(get_mount_usage(cfg.storage.backup_path, "Backup & Archive", "backup"))
     return mounts
+
+
+def _sample_cpu_and_net() -> dict[str, Any]:
+    global _PREV_CPU, _PREV_NET
+
+    def read_cpu() -> tuple[int, int] | None:
+        try:
+            first = Path("/proc/stat").read_text(encoding="utf-8").splitlines()[0]
+            if first.startswith("cpu "):
+                vals = [int(x) for x in first.split()[1:9]]
+                if len(vals) >= 5:
+                    idle = vals[3] + vals[4]
+                    return idle, sum(vals)
+        except (OSError, ValueError, IndexError):
+            pass
+        return None
+
+    def read_net() -> tuple[int, int]:
+        rx = tx = 0
+        try:
+            for ln in Path("/proc/net/dev").read_text(encoding="utf-8").splitlines()[2:]:
+                if ":" not in ln:
+                    continue
+                iface, rest = ln.split(":", 1)
+                name = iface.strip()
+                if name == "lo" or name.startswith(("docker", "br-", "veth")):
+                    continue
+                cols = rest.split()
+                if len(cols) >= 9:
+                    rx += int(cols[0])
+                    tx += int(cols[8])
+        except (OSError, ValueError):
+            pass
+        return rx, tx
+
+    with _TELEMETRY_LOCK:
+        now = time.time()
+        cur_cpu = read_cpu()
+        if _PREV_CPU is None and cur_cpu is not None:
+            _PREV_CPU = cur_cpu
+            time.sleep(0.08)
+            cur_cpu = read_cpu()
+        cpu_pct = 0.0
+        if _PREV_CPU is not None and cur_cpu is not None:
+            d_idle = max(0, cur_cpu[0] - _PREV_CPU[0])
+            d_total = max(1, cur_cpu[1] - _PREV_CPU[1])
+            cpu_pct = round((1.0 - (d_idle / d_total)) * 100.0, 1)
+            _PREV_CPU = cur_cpu
+
+        cur_rx, cur_tx = read_net()
+        rx_bps = tx_bps = 0.0
+        if _PREV_NET is not None and now > _PREV_NET[0]:
+            dt = now - _PREV_NET[0]
+            rx_bps = max(0.0, (cur_rx - _PREV_NET[1]) / dt)
+            tx_bps = max(0.0, (cur_tx - _PREV_NET[2]) / dt)
+        _PREV_NET = (now, cur_rx, cur_tx)
+
+    return {
+        "cpu_pct": cpu_pct,
+        "net_rx_bps": round(rx_bps, 1),
+        "net_tx_bps": round(tx_bps, 1),
+        "net_rx_h": f"{fmt_bytes(rx_bps)}/s",
+        "net_tx_h": f"{fmt_bytes(tx_bps)}/s",
+    }
 
 
 def _read_host_metrics() -> dict[str, Any]:
@@ -58,8 +138,10 @@ def _read_host_metrics() -> dict[str, Any]:
     days, rem = divmod(uptime_sec, 86400)
     hours, rem = divmod(rem, 3600)
     mins = rem // 60
+    hostname = platform.node()
     return {
-        "hostname": platform.node(),
+        "hostname": hostname,
+        "mdns_host": f"{hostname}.local",
         "now": f"{datetime.datetime.now():%Y-%m-%d %H:%M:%S}",
         "uptime_sec": uptime_sec,
         "uptime_human": f"{days}d {hours}h {mins}m" if days else f"{hours}h {mins}m",
@@ -67,7 +149,59 @@ def _read_host_metrics() -> dict[str, Any]:
         "mem_total_h": fmt_bytes(mem_total),
         "mem_used_h": fmt_bytes(mem_used),
         "mem_pct": mem_pct,
+        **_sample_cpu_and_net(),
+        **read_power_and_thermal(),
     }
+
+
+def _record_telemetry_sample(
+    host_metrics: dict[str, Any],
+    max_disk_temp: int | None = None,
+    min_interval: float = 15.0,
+) -> list[dict[str, Any]]:
+    global _LAST_HISTORY_TS
+    now = time.time()
+    cutoff = now - 3600.0
+    with _HISTORY_LOCK:
+        while _TELEMETRY_HISTORY and _TELEMETRY_HISTORY[0]["ts"] < cutoff:
+            _TELEMETRY_HISTORY.popleft()
+        if not _TELEMETRY_HISTORY or (now - _LAST_HISTORY_TS) >= min_interval:
+            _LAST_HISTORY_TS = now
+            _TELEMETRY_HISTORY.append({
+                "ts": int(now),
+                "time": datetime.datetime.now().strftime("%H:%M"),
+                "cpu_pct": float(host_metrics.get("cpu_pct", 0.0) or 0.0),
+                "mem_pct": float(host_metrics.get("mem_pct", 0.0) or 0.0),
+                "net_rx_kbps": round(float(host_metrics.get("net_rx_bps", 0.0) or 0.0) / 1024.0, 1),
+                "net_tx_kbps": round(float(host_metrics.get("net_tx_bps", 0.0) or 0.0) / 1024.0, 1),
+                "temp_c": host_metrics.get("cpu_temp_c") if host_metrics.get("cpu_temp_c") is not None else max_disk_temp,
+            })
+        return list(_TELEMETRY_HISTORY)
+
+
+def start_telemetry_sampler() -> None:
+    global _SAMPLER_THREAD
+    if os.environ.get("SELFHOST_NAS_SKIP_BG_DEPLOY") or _SAMPLER_THREAD is not None:
+        return
+    _SAMPLER_STOP.clear()
+
+    def _loop() -> None:
+        while not _SAMPLER_STOP.is_set():
+            try:
+                host = _read_host_metrics()
+                _record_telemetry_sample(host, min_interval=28.0)
+            except Exception:
+                pass
+            _SAMPLER_STOP.wait(30.0)
+
+    _SAMPLER_THREAD = threading.Thread(target=_loop, daemon=True, name="nas-telemetry-sampler")
+    _SAMPLER_THREAD.start()
+
+
+def stop_telemetry_sampler() -> None:
+    global _SAMPLER_THREAD
+    _SAMPLER_STOP.set()
+    _SAMPLER_THREAD = None
 
 
 @router.get("/overview")
@@ -118,14 +252,26 @@ def get_overview(request: Request) -> dict[str, Any]:
             "builtin": False,
         })
 
+    host_metrics = _read_host_metrics()
+    max_disk_temp = max((d["temp_c"] for d in smart if d["temp_c"] is not None), default=None)
+    telemetry_history = _record_telemetry_sample(host_metrics, max_disk_temp)
+    try:
+        _, live_smb = parse_smb_conf()
+        shares_quick = [
+            {"name": name, "unc": f"\\\\{ip}\\{name}", "description": info.get("comment", "")}
+            for name, info in live_smb.items()
+        ]
+    except Exception:
+        shares_quick = []
+
     return {
-        "host": _read_host_metrics(),
+        "host": host_metrics,
         "host_ip": ip,
         "mounts": mounts,
         "smart_summary": {
             "count": len(smart),
             "all_passed": bool(smart) and all(d["passed"] is not False for d in smart),
-            "max_temp": max((d["temp_c"] for d in smart if d["temp_c"] is not None), default=None),
+            "max_temp": max_disk_temp,
         },
         "containers_summary": {
             "total": len(containers),
@@ -134,10 +280,12 @@ def get_overview(request: Request) -> dict[str, Any]:
         "immich": immich,
         "backup": backup,
         "apps": apps,
+        "shares": shares_quick,
         "alerts": alerts,
         "unread_notifications": get_unread_count(),
         "hardware": get_hardware_profile(),
         "modules": cfg.modules.model_dump(),
+        "telemetry_history": telemetry_history,
     }
 
 
@@ -153,3 +301,89 @@ def get_alerts() -> dict[str, Any]:
 @router.get("/logs")
 def read_logs(unit: str | None = None, lines: int = 100) -> dict[str, Any]:
     return {"lines": get_journal_tail(unit=unit, lines=lines).splitlines()}
+
+
+@router.get("/network-info")
+def get_network_info(request: Request) -> dict[str, Any]:
+    hostname = platform.node()
+    mdns_host = f"{hostname}.local"
+    ip = get_primary_lan_ip(request.headers.get("host", ""))
+    iface = "eth0"
+    gateway = ""
+    cidr = f"{ip}/24"
+
+    r_route = run_cmd(["ip", "route", "get", "1.1.1.1"], timeout=4)
+    if r_route.returncode == 0:
+        m_gw = re.search(r"\bvia\s+([0-9.]+)", r_route.stdout)
+        m_dev = re.search(r"\bdev\s+(\S+)", r_route.stdout)
+        m_src = re.search(r"\bsrc\s+([0-9.]+)", r_route.stdout)
+        if m_gw:
+            gateway = m_gw.group(1)
+        if m_dev:
+            iface = m_dev.group(1)
+        if m_src:
+            ip = m_src.group(1)
+            cidr = f"{ip}/24"
+
+    r_addr = run_cmd(["ip", "-o", "-4", "addr", "show", "dev", iface], timeout=4)
+    if r_addr.returncode == 0:
+        m_cidr = re.search(r"\binet\s+([0-9.]+/\d+)", r_addr.stdout)
+        if m_cidr:
+            cidr = m_cidr.group(1)
+
+    gw_val = gateway or f"{'.'.join(ip.split('.')[:3])}.1"
+    netplan_yaml = "\n".join([
+        "network:",
+        "  version: 2",
+        "  ethernets:",
+        f"    {iface}:",
+        "      dhcp4: false",
+        f"      addresses: [{cidr}]",
+        "      routes:",
+        "        - to: default",
+        f"          via: {gw_val}",
+        "      nameservers:",
+        f"        addresses: [{gw_val}, 1.1.1.1]",
+    ])
+    return {
+        "hostname": hostname,
+        "mdns_host": mdns_host,
+        "mdns_url": f"http://{mdns_host}/",
+        "ip": ip,
+        "interface": iface,
+        "gateway": gw_val,
+        "cidr": cidr,
+        "netplan_yaml": netplan_yaml,
+    }
+
+
+class PowerActionRequest(BaseModel):
+    action: Literal["reboot", "poweroff"]
+
+
+@router.post("/power", dependencies=[Depends(require_csrf)])
+def trigger_power_action(body: PowerActionRequest, current_user: str = Depends(require_auth)) -> dict[str, Any]:
+    cfg = load_config()
+    add_notification(
+        cfg,
+        category="services",
+        severity="warn",
+        code=f"system_{body.action}",
+        title_en=f"Server {body.action} initiated",
+        title_fa="فرمان ریستارت سرور ثبت شد" if body.action == "reboot" else "فرمان خاموش کردن ایمن سرور ثبت شد",
+        detail_en=f"Requested by {current_user}",
+        detail_fa=f"توسط کاربر {current_user}",
+        source="power",
+        dispatch_external=True,
+    )
+
+    if not os.environ.get("SELFHOST_NAS_SKIP_BG_DEPLOY"):
+        def _exec_power() -> None:
+            if cfg.modules.immich.enabled:
+                run_cmd(["docker", "stop", cfg.modules.immich.server_container, cfg.modules.immich.postgres_container], timeout=20)
+            run_cmd(["sync"], timeout=8)
+            run_cmd(["systemctl", body.action], timeout=10)
+
+        threading.Timer(1.2, _exec_power).start()
+
+    return {"ok": True, "action": body.action, "message": f"Safe {body.action} scheduled"}

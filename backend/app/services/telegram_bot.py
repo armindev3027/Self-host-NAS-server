@@ -98,7 +98,7 @@ def format_status_report(cfg: HubConfig, *, daily: bool = False) -> str:
         imm = get_immich_stats(cfg)
         if imm.get("healthy"):
             lines.append(
-                f"📸 Immich: {imm.get('photos', 0) + imm.get('videos', 0)} items ({imm.get('users', 0)} users)"
+                f"📸 Immich: {imm.get('assets') or 0} items ({imm.get('albums') or 0} albums, {imm.get('users') or 0} users)"
             )
 
     if alerts:
@@ -131,7 +131,7 @@ def _format_backup_report(cfg: HubConfig) -> str:
     bk = get_backup_summary(cfg, include_dir_walk=False)
     timer = bk.get("timer", {})
     lines = ["🛡 وضعیت بکاپ آینه‌ای" if fa else "🛡 Mirror Backup Status"]
-    lines.append(f"⏱ Next: {timer.get('next_run', '—')} | Last: {timer.get('last_trigger', '—')}")
+    lines.append(f"⏱ Next: {timer.get('next_run') or '—'} | Last: {timer.get('last_trigger') or '—'}")
     for p in bk.get("pairs", []):
         st = "✅" if p.get("synced") else "⏳"
         lines.append(f"{st} {p['key']}: {p['dst'].get('human', '?')} ({p['dst'].get('files', 0)} files)")

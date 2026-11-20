@@ -44,6 +44,51 @@ def read_mem_and_swap() -> dict[str, Any]:
     }
 
 
+def read_power_and_thermal() -> dict[str, Any]:
+    """Read host CPU package/zone temperature and laptop battery/UPS status if present."""
+    cpu_temp_c: int | None = None
+    thermal_root = Path("/sys/class/thermal")
+    if thermal_root.is_dir():
+        temps: list[int] = []
+        pkg_temps: list[int] = []
+        for zone in thermal_root.glob("thermal_zone*"):
+            try:
+                raw_t = int((zone / "temp").read_text(encoding="utf-8").strip())
+                c = round(raw_t / 1000) if raw_t > 200 else raw_t
+                if 5 <= c <= 125:
+                    ztype = ((zone / "type").read_text(encoding="utf-8").strip().lower() if (zone / "type").is_file() else "")
+                    if any(k in ztype for k in ("x86_pkg", "cpu", "core", "k10temp", "soc")):
+                        pkg_temps.append(c)
+                    temps.append(c)
+            except (OSError, ValueError):
+                continue
+        if pkg_temps:
+            cpu_temp_c = max(pkg_temps)
+        elif temps:
+            cpu_temp_c = max(temps)
+
+    battery: dict[str, Any] = {"present": False, "percent": None, "status": "AC", "on_battery": False}
+    ps_root = Path("/sys/class/power_supply")
+    if ps_root.is_dir():
+        for bat in sorted(ps_root.glob("BAT*")):
+            try:
+                cap_file = bat / "capacity"
+                stat_file = bat / "status"
+                pct = int(cap_file.read_text(encoding="utf-8").strip()) if cap_file.is_file() else None
+                status = stat_file.read_text(encoding="utf-8").strip() if stat_file.is_file() else "Unknown"
+                battery = {
+                    "present": True,
+                    "percent": pct,
+                    "status": status,
+                    "on_battery": status.lower() == "discharging",
+                }
+                break
+            except (OSError, ValueError):
+                continue
+
+    return {"cpu_temp_c": cpu_temp_c, "battery": battery}
+
+
 def _check_listening_ports(ports: list[int]) -> dict[int, str]:
     """Return mapping of port -> process description for active TCP listeners."""
     res = run_cmd(["ss", "-tlnpH"], timeout=4)
@@ -147,6 +192,7 @@ def get_hardware_profile() -> dict[str, Any]:
         "arch": arch,
         "ram_gb": ram_gb,
         **mem,
+        **read_power_and_thermal(),
         "root_free": root_free,
         "root_free_h": fmt_bytes(root_free),
         "docker_ready": docker_ok and compose_ok,
@@ -186,9 +232,30 @@ def recommend_storage_roles(
         return {
             "recommended_live_path": best_live,
             "recommended_backup_path": backup_candidate,
-            "single_disk_mode": False,
+            "single_disk_mode": not bool(backup_candidate) and best_live.startswith("/srv/"),
             "single_disk_candidate": SINGLE_DISK_POOL if root_free_bytes >= 20 * 1024**3 else "",
             "mirror_recommended": bool(backup_candidate),
+            "plan_mode": "dual_disk" if backup_candidate else "single_disk",
+            "plan_title_en": (
+                f"Dual-Disk Protected Setup ({best_live} -> {backup_candidate})"
+                if backup_candidate
+                else f"Single-Drive NAS Setup ({best_live})"
+            ),
+            "plan_title_fa": (
+                f"چیدمان ایمن دو هارده ({best_live} ← بکاپ روی {backup_candidate})"
+                if backup_candidate
+                else f"راه‌اندازی تک‌دیسک روی {best_live} (بدون نیاز به هارد دوم)"
+            ),
+            "plan_desc_en": (
+                "Isolated live storage and second physical backup drive detected automatically."
+                if backup_candidate
+                else "Runs Immich, FileBrowser, and Samba on this drive cleanly without requiring a second backup disk."
+            ),
+            "plan_desc_fa": (
+                "هارد اصلی و هارد بکاپ روی دو دیسک فیزیکی مجزا تشخیص داده شدند؛ بکاپ خودکار آماده فعال‌سازی است."
+                if backup_candidate
+                else "تمام سرویس‌های اصلی روی همین درایو راه‌اندازی می‌شوند؛ در صورت اتصال هارد دوم در آینده، بکاپ آینه‌ای قابل فعال‌سازی است."
+            ),
         }
 
     # No separate mounted /mnt|/srv|/media partition found -> single-disk / fallback if space permits
@@ -199,6 +266,11 @@ def recommend_storage_roles(
         "single_disk_mode": True,
         "single_disk_candidate": SINGLE_DISK_POOL,
         "mirror_recommended": False,
+        "plan_mode": "single_disk",
+        "plan_title_en": f"Single-Disk Personal PC / Server Setup ({SINGLE_DISK_POOL})",
+        "plan_title_fa": f"راه‌اندازی سریع تک‌دیسک ({SINGLE_DISK_POOL})",
+        "plan_desc_en": "Uses a dedicated folder on your primary drive so you can run a full NAS on a single disk with zero formatting.",
+        "plan_desc_fa": "از یک پوشه اختصاصی روی همین سیستم استفاده می‌کند تا بدون نیاز به هارد اضافه یا فرمت دیسک، سرور NAS کامل را بالا بیاورید.",
         "has_unmounted": any(v.get("is_unmounted") for v in topology.get("volumes", [])),
         "has_raw_disks": any(d.get("is_raw") for d in topology.get("drives", [])),
     }

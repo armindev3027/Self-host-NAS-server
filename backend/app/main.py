@@ -16,9 +16,11 @@ from .services.telegram_bot import start_background_guardian, stop_background_gu
 @asynccontextmanager
 async def _lifespan(_app: FastAPI):
     start_background_guardian()
+    system.start_telemetry_sampler()
     try:
         yield
     finally:
+        system.stop_telemetry_sampler()
         stop_background_guardian()
 
 

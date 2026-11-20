@@ -37,30 +37,44 @@ def verify_password(password: str, password_hash: str) -> bool:
         return False
 
 
-def create_session_token(username: str, ttl_sec: int = SESSION_TTL_SEC) -> str:
-    payload = {
+def password_fingerprint(password_hash: str) -> str:
+    if not password_hash:
+        return ""
+    return hashlib.sha256(password_hash.encode("utf-8")).hexdigest()[:10]
+
+
+def create_session_token(username: str, ttl_sec: int = SESSION_TTL_SEC, password_hash: str = "") -> str:
+    payload: dict[str, object] = {
         "u": username,
         "exp": int(time.time()) + ttl_sec,
         "nonce": secrets.token_hex(8),
     }
+    if password_hash:
+        payload["ph"] = password_fingerprint(password_hash)
     raw = json.dumps(payload, separators=(",", ":")).encode("utf-8")
     b64 = base64.urlsafe_b64encode(raw).decode("ascii").rstrip("=")
     sig = hmac.new(_get_secret(), b64.encode("ascii"), hashlib.sha256).hexdigest()
     return f"{b64}.{sig}"
 
 
-def verify_session_token(token: str) -> str | None:
+def verify_session_token_claims(token: str) -> tuple[str | None, str]:
     if not token or "." not in token:
-        return None
+        return None, ""
     b64, sig = token.split(".", 1)
     expected = hmac.new(_get_secret(), b64.encode("ascii"), hashlib.sha256).hexdigest()
     if not hmac.compare_digest(sig, expected):
-        return None
+        return None, ""
     padding = "=" * (-len(b64) % 4)
     try:
         payload = json.loads(base64.urlsafe_b64decode(b64 + padding).decode("utf-8"))
     except Exception:
-        return None
+        return None, ""
     if int(payload.get("exp", 0)) < int(time.time()):
-        return None
-    return str(payload.get("u") or "") or None
+        return None, ""
+    uname = str(payload.get("u") or "") or None
+    return uname, str(payload.get("ph") or "")
+
+
+def verify_session_token(token: str) -> str | None:
+    uname, _ = verify_session_token_claims(token)
+    return uname

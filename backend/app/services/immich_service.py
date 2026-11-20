@@ -21,6 +21,8 @@ def get_immich_stats(cfg: HubConfig, request_host: str = "") -> dict[str, Any]:
         "port": mod.port,
         "healthy": False,
         "assets": None,
+        "photos": None,
+        "videos": None,
         "albums": None,
         "users": None,
         "latest_asset": None,
@@ -30,23 +32,39 @@ def get_immich_stats(cfg: HubConfig, request_host: str = "") -> dict[str, Any]:
     if ping.returncode == 0 and "pong" in ping.stdout:
         res["healthy"] = True
 
-    sql = (
-        'SELECT (SELECT count(*) FROM asset), '
-        '(SELECT count(*) FROM album), '
-        '(SELECT count(*) FROM "user"), '
-        '(SELECT coalesce(to_char(max("createdAt"), \'YYYY-MM-DD HH24:MI\'), \'\') FROM asset);'
+    sql_candidates = (
+        (
+            "SELECT (SELECT count(*) FROM asset), "
+            "(SELECT count(*) FROM asset WHERE type = 'IMAGE'), "
+            "(SELECT count(*) FROM asset WHERE type = 'VIDEO'), "
+            '(SELECT count(*) FROM album), '
+            '(SELECT count(*) FROM "user"), '
+            '(SELECT coalesce(to_char(max("createdAt"), \'YYYY-MM-DD HH24:MI\'), \'\') FROM asset);'
+        ),
+        (
+            "SELECT (SELECT count(*) FROM assets), "
+            "(SELECT count(*) FROM assets WHERE type = 'IMAGE'), "
+            "(SELECT count(*) FROM assets WHERE type = 'VIDEO'), "
+            '(SELECT count(*) FROM albums), '
+            '(SELECT count(*) FROM users), '
+            '(SELECT coalesce(to_char(max("createdAt"), \'YYYY-MM-DD HH24:MI\'), \'\') FROM assets);'
+        ),
     )
-    q = run_cmd(
-        ["docker", "exec", mod.postgres_container, "psql", "-U", "postgres", "-d", "immich", "-t", "-A", "-c", sql],
-        timeout=5,
-    )
-    if q.returncode == 0 and "|" in q.stdout:
-        parts = q.stdout.strip().splitlines()[-1].split("|")
-        if len(parts) >= 4:
-            res["assets"] = int(parts[0] or 0)
-            res["albums"] = int(parts[1] or 0)
-            res["users"] = int(parts[2] or 0)
-            res["latest_asset"] = parts[3] or None
+    for sql in sql_candidates:
+        q = run_cmd(
+            ["docker", "exec", mod.postgres_container, "psql", "-U", "postgres", "-d", "immich", "-t", "-A", "-c", sql],
+            timeout=5,
+        )
+        if q.returncode == 0 and "|" in q.stdout:
+            parts = q.stdout.strip().splitlines()[-1].split("|")
+            if len(parts) >= 6:
+                res["assets"] = int(parts[0] or 0)
+                res["photos"] = int(parts[1] or 0)
+                res["videos"] = int(parts[2] or 0)
+                res["albums"] = int(parts[3] or 0)
+                res["users"] = int(parts[4] or 0)
+                res["latest_asset"] = parts[5] or None
+                break
     return res
 
 
@@ -55,24 +73,32 @@ def list_immich_users(cfg: HubConfig) -> list[dict[str, Any]]:
     mod = cfg.modules.immich
     if not mod.enabled:
         return []
-    q = run_cmd(
-        [
-            "docker",
-            "exec",
-            mod.postgres_container,
-            "psql",
-            "-U",
-            "postgres",
-            "-d",
-            "immich",
-            "-t",
-            "-A",
-            "-c",
-            'SELECT name, email, "isAdmin" FROM "user" ORDER BY "createdAt";',
-        ],
-        timeout=5,
-    )
-    if q.returncode != 0:
+    q = None
+    for sql in (
+        'SELECT name, email, "isAdmin" FROM "user" ORDER BY "createdAt";',
+        'SELECT name, email, "isAdmin" FROM users ORDER BY "createdAt";',
+    ):
+        attempt = run_cmd(
+            [
+                "docker",
+                "exec",
+                mod.postgres_container,
+                "psql",
+                "-U",
+                "postgres",
+                "-d",
+                "immich",
+                "-t",
+                "-A",
+                "-c",
+                sql,
+            ],
+            timeout=5,
+        )
+        if attempt.returncode == 0:
+            q = attempt
+            break
+    if q is None or q.returncode != 0:
         return []
     users: list[dict[str, Any]] = []
     for line in q.stdout.splitlines():

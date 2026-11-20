@@ -18,7 +18,14 @@ from ..services.disk_service import (
 )
 from ..services.stack_generator import ensure_mount_guards
 from ..services.stack_orchestrator import prepare_storage_skeleton
-from ..services.storage_preflight import analyze_storage_preflight, mount_partition_safely, prepare_raw_disk_safely
+from ..services.storage_preflight import (
+    analyze_storage_preflight,
+    check_existing_pool_data,
+    migrate_live_pool_data,
+    mount_partition_safely,
+    prepare_raw_disk_safely,
+    unmount_partition_safely,
+)
 
 router = APIRouter(prefix="/api/storage", tags=["storage"], dependencies=[Depends(require_auth)])
 
@@ -40,6 +47,11 @@ class PrepareRawDiskRequest(BaseModel):
 class AssignRoleRequest(BaseModel):
     mount_path: str = ""
     role: Literal["live", "pc", "backup", "clear_pc", "clear_backup"]
+    migrate_existing: bool = False
+
+
+class UnmountPartitionRequest(BaseModel):
+    mountpoint: str
 
 
 @router.get("/overview")
@@ -71,6 +83,7 @@ def get_storage_overview(refresh: bool = False) -> dict:
             "archive_path": cfg.storage.archive_path,
             "single_disk_mode": cfg.storage.single_disk_mode,
         },
+        "live_pool_data": check_existing_pool_data(cfg.storage.live_path),
     }
 
 
@@ -121,6 +134,11 @@ def assign_storage_role(body: AssignRoleRequest) -> dict:
     if body.role == "live":
         if not mp:
             raise HTTPException(status_code=400, detail="Mount path is required")
+        old_live = cfg.storage.live_path.strip()
+        if body.migrate_existing and old_live and old_live != mp:
+            ok_mig, msg_mig = migrate_live_pool_data(old_live, mp)
+            if not ok_mig:
+                raise HTTPException(status_code=400, detail=msg_mig)
         cfg.storage.live_path = mp
         cfg.storage.single_disk_mode = mp.startswith("/srv/")
     elif body.role == "pc":
@@ -149,6 +167,21 @@ def assign_storage_role(body: AssignRoleRequest) -> dict:
         "ok": True,
         "message": f"Storage role updated ({body.role})",
         "isolation": preflight["isolation"],
+        "topology": preflight["topology"],
+        "alerts": preflight["alerts"],
+    }
+
+
+@router.post("/unmount-partition", dependencies=[Depends(require_csrf)])
+def unmount_partition(body: UnmountPartitionRequest) -> dict:
+    cfg = load_config()
+    ok, msg = unmount_partition_safely(cfg, body.mountpoint)
+    if not ok:
+        raise HTTPException(status_code=400, detail=msg)
+    preflight = analyze_storage_preflight(load_config())
+    return {
+        "ok": True,
+        "message": msg,
         "topology": preflight["topology"],
         "alerts": preflight["alerts"],
     }

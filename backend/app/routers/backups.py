@@ -12,11 +12,13 @@ from pydantic import BaseModel, Field
 from ..config import load_config
 from ..deps import require_auth, require_csrf
 from ..services.backup_service import (
+    ensure_restore_readme,
     get_backup_summary,
     list_archive_entries,
     prune_deleted_now,
     resolve_safe_backup_download,
     restore_archive_entry,
+    run_local_db_config_snapshot,
     trigger_backup_run,
     trigger_verify,
     update_schedule,
@@ -49,6 +51,14 @@ def run_backup_now() -> dict:
     return {"ok": True, "message": msg}
 
 
+@router.post("/local-snapshot", dependencies=[Depends(require_csrf)])
+def create_local_snapshot() -> dict:
+    ok, msg = run_local_db_config_snapshot(load_config())
+    if not ok:
+        raise HTTPException(status_code=400, detail=msg)
+    return {"ok": True, "message": msg}
+
+
 @router.post("/verify", dependencies=[Depends(require_csrf)])
 def verify_backup(body: VerifyRequest) -> dict:
     ok, msg = trigger_verify(load_config(), deep=body.deep)
@@ -74,9 +84,10 @@ def prune_deleted() -> dict:
 @router.get("/readme")
 def get_readme(download: bool = False):
     cfg = load_config()
-    readme_file = Path(cfg.modules.mirror_backup.backup_root) / "README_RESTORE.txt"
-    if not readme_file.is_file():
-        raise HTTPException(status_code=404, detail="README_RESTORE.txt not found")
+    try:
+        readme_file = ensure_restore_readme(cfg)
+    except (FileNotFoundError, OSError):
+        raise HTTPException(status_code=404, detail="Backup root is not configured")
     txt = readme_file.read_text(encoding="utf-8", errors="replace")
     if download:
         return PlainTextResponse(

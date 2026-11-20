@@ -10,19 +10,22 @@ import {
   ServerCog,
   Settings,
   ShieldCheck,
-  UserCheck,
+  User,
   Users,
 } from "lucide-react";
 import { useEffect, useState, type ReactNode } from "react";
 import type { PageKey, SystemAlert } from "../api/types";
 import { useI18n } from "../i18n";
+import { ConfirmModal } from "./ConfirmModal";
 import { ThemeLangBar } from "./ThemeLangBar";
 
 export function Shell({
   appName,
   username,
+  userRole,
   page,
   onNavigate,
+  onOpenUserAccount,
   onOpenPalette,
   onLogout,
   showBackups,
@@ -33,8 +36,10 @@ export function Shell({
 }: {
   appName: string;
   username?: string;
+  userRole?: "owner" | "admin" | "";
   page: PageKey;
   onNavigate: (p: PageKey) => void;
+  onOpenUserAccount?: () => void;
   onOpenPalette: () => void;
   onLogout: () => void;
   showBackups: boolean;
@@ -46,6 +51,7 @@ export function Shell({
   const { lang, t } = useI18n();
   const [mobileNav, setMobileNav] = useState(false);
   const [alertsOpen, setAlertsOpen] = useState(false);
+  const [logoutConfirmOpen, setLogoutConfirmOpen] = useState(false);
 
   useEffect(() => {
     if (!mobileNav) return;
@@ -118,16 +124,40 @@ export function Shell({
           </ul>
         </nav>
 
-        <div style={{ marginBlockStart: "auto", paddingTop: "0.75rem", borderBlockStart: "1px solid var(--border-hairline)", display: "flex", flexDirection: "column", gap: "0.4rem" }}>
-          {username && (
-            <div style={{ display: "flex", alignItems: "center", gap: "0.5rem", padding: "0.35rem 0.75rem", fontSize: "0.78rem", color: "var(--text-secondary)" }}>
-              <UserCheck size={14} aria-hidden="true" style={{ color: "var(--accent)", flexShrink: 0 }} />
-              <span className="mono ltr" style={{ overflow: "hidden", textOverflow: "ellipsis" }}>{username}</span>
-            </div>
-          )}
-          <button type="button" className="nav-btn" onClick={onLogout}>
+        <div className="sidebar-footer">
+          <button
+            type="button"
+            className="user-profile-btn"
+            onClick={() => {
+              setMobileNav(false);
+              if (onOpenUserAccount) onOpenUserAccount();
+              else onNavigate("settings");
+            }}
+            title={lang === "fa" ? "مدیریت حساب کاربری و ادمین‌ها" : "Manage Account & Admins"}
+          >
+            <span className="user-avatar" aria-hidden="true">
+              {username ? username.slice(0, 1) : <User size={14} />}
+            </span>
+            <span style={{ display: "flex", flexDirection: "column", minWidth: 0, flex: 1 }}>
+              <strong className="mono ltr" style={{ fontSize: "0.82rem", lineHeight: 1.2, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                {username || "Admin"}
+              </strong>
+              <span style={{ fontSize: "0.68rem", lineHeight: 1.2, color: "var(--text-muted)" }}>
+                {userRole === "owner"
+                  ? lang === "fa" ? "مالک اصلی" : "Owner"
+                  : lang === "fa" ? "مدیر سیستم" : "Admin"}
+              </span>
+            </span>
+          </button>
+
+          <button
+            type="button"
+            className="sidebar-logout-btn"
+            onClick={() => setLogoutConfirmOpen(true)}
+            aria-label={t.common.signOut}
+            title={t.common.signOut}
+          >
             <LogOut size={16} aria-hidden="true" />
-            <span>{t.common.signOut}</span>
           </button>
         </div>
       </aside>
@@ -216,6 +246,24 @@ export function Shell({
           {children}
         </main>
       </div>
+
+      <ConfirmModal
+        open={logoutConfirmOpen}
+        title={lang === "fa" ? "خروج از حساب کاربری" : "Sign Out"}
+        message={
+          lang === "fa"
+            ? `آیا می‌خواهید از حساب «${username || "Admin"}» خارج شوید؟`
+            : `Sign out of account '${username || "Admin"}'?`
+        }
+        confirmLabel={t.common.signOut}
+        danger
+        requireSecondStep={false}
+        onCancel={() => setLogoutConfirmOpen(false)}
+        onConfirm={() => {
+          setLogoutConfirmOpen(false);
+          onLogout();
+        }}
+      />
     </div>
   );
 }

@@ -1,5 +1,5 @@
-import { AlertTriangle, CheckCircle2, Info } from "lucide-react";
-import { useEffect, useState, type FormEvent } from "react";
+import { AlertTriangle, CheckCircle2, FolderPlus, Info } from "lucide-react";
+import { useEffect, useId, useState, type FormEvent } from "react";
 import { apiFetch } from "../api/client";
 import type { SambaShareItem, SambaUserItem, ShareLocationOption } from "../api/types";
 import { useI18n } from "../i18n";
@@ -36,6 +36,7 @@ export function ShareModal({
   onSaved: (msg: string) => void;
 }) {
   const { lang, t } = useI18n();
+  const formId = useId();
   const [name, setName] = useState("");
   const [locChoice, setLocChoice] = useState<LocationChoice>("cloud");
   const [customPath, setCustomPath] = useState("");
@@ -126,11 +127,19 @@ export function ShareModal({
   return (
     <DialogModal
       open={open}
+      size="md"
+      icon={<FolderPlus size={18} />}
       title={editing ? `${t.shares.editShareBtn}: ${editing.name}` : t.shares.newShareBtn}
       onClose={onClose}
       closeLabel={t.common.close}
+      footer={
+        <>
+          <button type="button" className="btn" onClick={onClose} disabled={busy}>{t.common.cancel}</button>
+          <button type="submit" form={formId} className="btn btn-primary" disabled={busy}>{t.common.save}</button>
+        </>
+      }
     >
-      <form onSubmit={onSubmit} style={{ display: "flex", flexDirection: "column", gap: "0.9rem" }}>
+      <form id={formId} onSubmit={onSubmit} style={{ display: "flex", flexDirection: "column", gap: "0.9rem" }}>
         <div className="field">
           <label htmlFor="sh-name">{lang === "fa" ? "نام پوشه در شبکه" : "Network Share Name"}</label>
           <span id="sh-name-hint" className="field-hint ltr">A-Z, a-z, 0-9, _ or - (no spaces)</span>
@@ -377,10 +386,6 @@ export function ShareModal({
         </fieldset>
 
         {err && <div className="badge badge-danger">{err}</div>}
-        <div className="dialog-foot dialog-foot-sticky">
-          <button type="submit" className="btn btn-primary" disabled={busy}>{t.common.save}</button>
-          <button type="button" className="btn" onClick={onClose}>{t.common.cancel}</button>
-        </div>
       </form>
     </DialogModal>
   );

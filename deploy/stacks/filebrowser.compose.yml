@@ -9,5 +9,5 @@ services:
     volumes:
       - "${NAS_LIVE_PATH:-/mnt/disk1}/CloudData:/srv"
       - "${NAS_PC_PATH:-/mnt/pc_data}:/pc_data"
-      - "${NAS_BACKUP_PATH:-/mnt/storage2}:/mnt/storage2"
+      - "${NAS_BACKUP_PATH:-/mnt/storage2}:/mnt/storage2:ro"
       - "${NAS_LIVE_PATH:-/mnt/disk1}/appdata/filebrowser:/home/filebrowser/data"

@@ -115,6 +115,17 @@ def test_create_samba_user_validation_and_api(client: TestClient, cfg_env: Path,
             create_dir=False,
         )
         assert ok_prot_rw is False
+        ok_trav_rw, _ = upsert_samba_share(
+            cfg=cfg,
+            name="TravImmichRW",
+            path_str=f"{cfg.storage.live_path}/CloudData/../immich/upload",
+            comment="",
+            valid_users=["alex"],
+            read_only=False,
+            guest_ok=False,
+            create_dir=False,
+        )
+        assert ok_trav_rw is False
         ok_prot_ro, _ = upsert_samba_share(
             cfg=cfg,
             name="PhotosRO",

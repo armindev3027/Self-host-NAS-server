@@ -5,7 +5,7 @@ from __future__ import annotations
 from fastapi import HTTPException, Request, status
 
 from .config import HubConfig, find_admin, get_all_admins, load_config
-from .security import SESSION_COOKIE, verify_session_token
+from .security import SESSION_COOKIE, password_fingerprint, verify_session_token_claims
 
 
 def get_cfg() -> HubConfig:
@@ -30,9 +30,9 @@ def require_auth(request: Request) -> str:
             detail="Admin account not initialized",
         )
     token = request.cookies.get(SESSION_COOKIE, "")
-    username = verify_session_token(token)
+    username, ph = verify_session_token_claims(token)
     admin = find_admin(cfg, username or "") if username else None
-    if not admin:
+    if not admin or (ph and ph != password_fingerprint(admin.password_hash)):
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Authentication required",

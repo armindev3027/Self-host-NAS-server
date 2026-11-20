@@ -4,12 +4,20 @@ import { useEffect, useId, useRef, type ReactNode } from "react";
 export function DialogModal({
   open,
   title,
+  subtitle,
+  icon,
+  size = "md",
+  footer,
   onClose,
   closeLabel,
   children,
 }: {
   open: boolean;
   title: string;
+  subtitle?: string;
+  icon?: ReactNode;
+  size?: "sm" | "md" | "lg";
+  footer?: ReactNode;
   onClose: () => void;
   closeLabel: string;
   children: ReactNode;
@@ -35,7 +43,9 @@ export function DialogModal({
       const r = el.getBoundingClientRect();
       return e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom;
     };
-    const onDown = (e: PointerEvent) => { downOutside = isOutside(e); };
+    const onDown = (e: PointerEvent) => {
+      downOutside = isOutside(e);
+    };
     const onUp = (e: PointerEvent) => {
       if (downOutside && isOutside(e)) el.close();
     };
@@ -50,7 +60,7 @@ export function DialogModal({
   return (
     <dialog
       ref={ref}
-      className="hub-dialog"
+      className={`hub-dialog hub-dialog-${size}`}
       aria-labelledby={titleId}
       onClose={() => {
         if (ref.current) ref.current.returnValue = "";
@@ -59,12 +69,19 @@ export function DialogModal({
       {...({ closedby: "any" } as Record<string, string>)}
     >
       <div className="dialog-head">
-        <h2 id={titleId} className="card-title">{title}</h2>
-        <button type="button" className="btn btn-sm" onClick={onClose} aria-label={closeLabel}>
+        <div className="dialog-head-title-wrap">
+          {icon && <div className="dialog-icon-wrap" aria-hidden="true">{icon}</div>}
+          <div style={{ minWidth: 0 }}>
+            <h2 id={titleId} className="card-title">{title}</h2>
+            {subtitle && <div className="dialog-sub">{subtitle}</div>}
+          </div>
+        </div>
+        <button type="button" className="btn btn-sm dialog-close-btn" onClick={onClose} aria-label={closeLabel}>
           <X size={15} aria-hidden="true" />
         </button>
       </div>
       <div className="dialog-body">{children}</div>
+      {footer && <div className="dialog-foot">{footer}</div>}
     </dialog>
   );
 }

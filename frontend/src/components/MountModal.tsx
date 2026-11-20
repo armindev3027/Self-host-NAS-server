@@ -1,4 +1,5 @@
-import { useEffect, useState, type FormEvent } from "react";
+import { HardDrive } from "lucide-react";
+import { useEffect, useId, useState, type FormEvent } from "react";
 import { apiFetch } from "../api/client";
 import type { DiskVolume } from "../api/types";
 import { useI18n } from "../i18n";
@@ -14,6 +15,7 @@ export function MountModal({
   onMounted: (mountedTarget: string, message: string) => void;
 }) {
   const { t } = useI18n();
+  const formId = useId();
   const [name, setName] = useState("nas_disk");
   const [addFstab, setAddFstab] = useState(true);
   const [busy, setBusy] = useState(false);
@@ -46,9 +48,22 @@ export function MountModal({
   };
 
   return (
-    <DialogModal open={Boolean(volume)} title={t.storage.mountModalTitle} onClose={onClose} closeLabel={t.common.close}>
+    <DialogModal
+      open={Boolean(volume)}
+      size="sm"
+      icon={<HardDrive size={18} />}
+      title={t.storage.mountModalTitle}
+      onClose={onClose}
+      closeLabel={t.common.close}
+      footer={
+        <>
+          <button type="button" className="btn" onClick={onClose} disabled={busy}>{t.common.cancel}</button>
+          <button type="submit" form={formId} className="btn btn-primary" disabled={busy}>{t.storage.mountSafeBtn}</button>
+        </>
+      }
+    >
       {volume && (
-        <form onSubmit={submit} style={{ display: "flex", flexDirection: "column", gap: "0.9rem" }}>
+        <form id={formId} onSubmit={submit} style={{ display: "flex", flexDirection: "column", gap: "0.9rem" }}>
           <p className="field-hint">{t.storage.mountHint}</p>
           <div className="badge badge-info ltr" style={{ alignSelf: "flex-start" }}>
             {volume.dev_path} · {volume.fstype} · {volume.size_h}
@@ -76,10 +91,6 @@ export function MountModal({
             <span>{t.storage.mountFstabLabel}</span>
           </label>
           {err && <div className="badge badge-danger">{err}</div>}
-          <div className="topbar-group">
-            <button type="submit" className="btn btn-primary" disabled={busy}>{t.storage.mountSafeBtn}</button>
-            <button type="button" className="btn" onClick={onClose}>{t.common.cancel}</button>
-          </div>
         </form>
       )}
     </DialogModal>

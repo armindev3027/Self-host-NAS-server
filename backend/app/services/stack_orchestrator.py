@@ -12,8 +12,17 @@ from typing import Any
 import yaml
 
 from ..config import HubConfig, save_config
+from .backup_service import ensure_restore_readme
 from .hardware_profiler import get_hardware_profile
 from .runner import run_cmd
+
+_LOGGING_LINES = [
+    "    logging:",
+    '      driver: "json-file"',
+    "      options:",
+    '        max-size: "10m"',
+    '        max-file: "3"',
+]
 
 _DEPLOY_LOCK = threading.Lock()
 _DEPLOY_STATE: dict[str, Any] = {
@@ -39,6 +48,24 @@ def _safe_touch_marker(pool: Path, content: str) -> None:
         pass
 
 
+def _detect_existing_fb_data_dir(cfg: HubConfig) -> str:
+    """Preserve adopted FileBrowser data path (e.g. filebrowser-quantum) if present."""
+    live = cfg.storage.live_path.rstrip("/\\")
+    res = run_cmd(
+        [
+            "docker", "inspect", cfg.modules.filebrowser.container, "--format",
+            '{{range .Mounts}}{{if eq .Destination "/home/filebrowser/data"}}{{.Source}}{{end}}{{end}}',
+        ],
+        timeout=4,
+    )
+    if res.returncode == 0 and res.stdout.strip():
+        return res.stdout.strip()
+    quantum_dir = Path(live) / "appdata" / "filebrowser-quantum"
+    if live and quantum_dir.is_dir():
+        return str(quantum_dir)
+    return f"{live}/appdata/filebrowser" if live else "/srv/selfhost-nas/appdata/filebrowser"
+
+
 def prepare_storage_skeleton(cfg: HubConfig, role_filter: set[str] | None = None) -> None:
     """Create standard pool subdirectories safely only for Hub-managed enabled modules."""
     live = cfg.storage.live_path.strip()
@@ -55,7 +82,7 @@ def prepare_storage_skeleton(cfg: HubConfig, role_filter: set[str] | None = None
                 run_cmd(["chgrp", "sambashare", str(cloud_p)], timeout=4)
                 run_cmd(["chmod", "2775", str(cloud_p)], timeout=4)
         if cfg.modules.filebrowser.enabled and ownership.get("filebrowser") != "adopted_external":
-            (live_p / "appdata" / "filebrowser").mkdir(parents=True, exist_ok=True)
+            Path(_detect_existing_fb_data_dir(cfg)).mkdir(parents=True, exist_ok=True)
         if cfg.modules.immich.enabled and ownership.get("immich") != "adopted_external":
             for sub in ("immich/upload", "immich/pgdata", "immich/model-cache"):
                 (live_p / sub).mkdir(parents=True, exist_ok=True)
@@ -71,6 +98,11 @@ def prepare_storage_skeleton(cfg: HubConfig, role_filter: set[str] | None = None
         _safe_touch_marker(Path(bk), "selfhost-nas-backup\n")
         if cfg.storage.archive_path:
             Path(cfg.storage.archive_path).mkdir(parents=True, exist_ok=True)
+        if cfg.modules.mirror_backup.enabled:
+            try:
+                ensure_restore_readme(cfg)
+            except OSError:
+                pass
 
 
 def _container_workdir(name: str) -> tuple[bool, str]:
@@ -163,9 +195,10 @@ def render_filebrowser_compose(cfg: HubConfig) -> str:
     bk = cfg.storage.backup_path.rstrip("/\\")
     fb = cfg.modules.filebrowser
 
+    fb_data_dir = _detect_existing_fb_data_dir(cfg)
     vols = [
         f"      - {live}/CloudData:/srv",
-        f"      - {live}/appdata/filebrowser:/home/filebrowser/data",
+        f"      - {fb_data_dir}:/home/filebrowser/data",
     ]
     if pc:
         vols.append(f"      - {pc}:/pc_data")
@@ -186,6 +219,7 @@ def render_filebrowser_compose(cfg: HubConfig) -> str:
         f'      - "127.0.0.1:{fb.backend_port}:80"',
         "    volumes:",
         *vols,
+        *_LOGGING_LINES,
         "",
     ])
 
@@ -225,6 +259,7 @@ def render_immich_compose(cfg: HubConfig, hw: dict[str, Any]) -> str:
         "      - database",
         "    networks:",
         "      - immich",
+        *_LOGGING_LINES,
         "",
     ])
 
@@ -245,6 +280,7 @@ def render_immich_compose(cfg: HubConfig, hw: dict[str, Any]) -> str:
             *(["    mem_limit: " + f"{max(768, int(mem_mb * 0.45))}m"] if mem_mb else []),
             "    networks:",
             "      - immich",
+            *_LOGGING_LINES,
             "",
         ])
 
@@ -255,6 +291,7 @@ def render_immich_compose(cfg: HubConfig, hw: dict[str, Any]) -> str:
         "    restart: unless-stopped",
         "    networks:",
         "      - immich",
+        *_LOGGING_LINES,
         "",
         "  database:",
         f"    container_name: {im.postgres_container}",
@@ -269,6 +306,7 @@ def render_immich_compose(cfg: HubConfig, hw: dict[str, Any]) -> str:
         f"      - {live}/immich/pgdata:/var/lib/postgresql/data",
         "    networks:",
         "      - immich",
+        *_LOGGING_LINES,
         "",
         "networks:",
         "  immich:",
@@ -290,7 +328,7 @@ def write_stack_manifests(cfg: HubConfig, hw: dict[str, Any] | None = None) -> d
         compose_p = fb_dir / "docker-compose.yml"
         compose_p.write_text(render_filebrowser_compose(cfg), encoding="utf-8")
         if os.path.isdir(cfg.storage.live_path):
-            cfg_target = Path(cfg.storage.live_path) / "appdata" / "filebrowser" / "config.yaml"
+            cfg_target = Path(_detect_existing_fb_data_dir(cfg)) / "config.yaml"
             if not cfg_target.exists():
                 cfg_target.parent.mkdir(parents=True, exist_ok=True)
                 cfg_target.write_text(render_filebrowser_config_yaml(cfg), encoding="utf-8")
@@ -389,3 +427,89 @@ def trigger_reconcile_stacks(cfg: HubConfig, force_hub_manage: bool = False) -> 
 def get_deploy_status() -> dict[str, Any]:
     with _DEPLOY_LOCK:
         return dict(_DEPLOY_STATE)
+
+
+def _find_compose_file(key: str, container_name: str) -> Path | None:
+    hub_file = get_stacks_dir() / key / "docker-compose.yml"
+    if hub_file.is_file():
+        return hub_file
+    res = run_cmd(
+        [
+            "docker", "inspect", container_name, "--format",
+            '{{index .Config.Labels "com.docker.compose.project.config_files"}}',
+        ],
+        timeout=5,
+    )
+    if res.returncode == 0 and res.stdout.strip():
+        first = res.stdout.strip().split(",")[0].strip()
+        p = Path(first)
+        if p.is_file():
+            return p
+    return None
+
+
+def _update_worker(cfg: HubConfig) -> None:
+    results: dict[str, str] = {}
+    try:
+        targets: list[tuple[str, str]] = []
+        if cfg.modules.filebrowser.enabled:
+            targets.append(("filebrowser", cfg.modules.filebrowser.container))
+        if cfg.modules.immich.enabled:
+            targets.append(("immich", cfg.modules.immich.server_container))
+
+        for key, cname in targets:
+            cfile = _find_compose_file(key, cname)
+            if not cfile:
+                results[key] = "skipped"
+                continue
+            _set_deploy_status(key, f"Pulling latest {key} image")
+            pull = run_cmd(["docker", "compose", "-f", str(cfile), "pull"], timeout=900)
+            if pull.returncode != 0:
+                raise RuntimeError(pull.stderr.strip() or f"Pull failed for {key}")
+            _set_deploy_status(key, f"Recreating {key} containers")
+            up = run_cmd(["docker", "compose", "-f", str(cfile), "up", "-d"], timeout=300)
+            if up.returncode != 0:
+                raise RuntimeError(up.stderr.strip() or f"Restart failed for {key}")
+            results[key] = "updated"
+
+        with _DEPLOY_LOCK:
+            _DEPLOY_STATE["results"] = results
+            _DEPLOY_STATE["phase"] = "done"
+            _DEPLOY_STATE["message"] = "Containers updated"
+            _DEPLOY_STATE["ts"] = time.time()
+    except Exception as exc:
+        with _DEPLOY_LOCK:
+            _DEPLOY_STATE["error"] = str(exc)
+            _DEPLOY_STATE["phase"] = "error"
+            _DEPLOY_STATE["message"] = str(exc)
+    finally:
+        with _DEPLOY_LOCK:
+            _DEPLOY_STATE["running"] = False
+
+
+def trigger_update_containers(cfg: HubConfig) -> tuple[bool, str]:
+    with _DEPLOY_LOCK:
+        if _DEPLOY_STATE["running"]:
+            return False, "Another deployment or update is already in progress"
+        _DEPLOY_STATE["running"] = True
+        _DEPLOY_STATE["error"] = None
+        _DEPLOY_STATE["phase"] = "updating"
+        _DEPLOY_STATE["message"] = "Checking & pulling container updates"
+        _DEPLOY_STATE["results"] = {}
+    threading.Thread(target=_update_worker, args=(cfg,), daemon=True).start()
+    return True, "Container update started"
+
+
+def cleanup_system_space() -> tuple[bool, str]:
+    """Prune dangling Docker images and vacuum old systemd journal logs safely."""
+    notes: list[str] = []
+    img_res = run_cmd(["docker", "image", "prune", "-f"], timeout=60)
+    if img_res.returncode == 0:
+        last = next((ln.strip() for ln in reversed(img_res.stdout.splitlines()) if ln.strip()), "Docker pruned")
+        notes.append(last)
+    j_res = run_cmd(["journalctl", "--vacuum-size=100M"], timeout=30)
+    if j_res.returncode == 0:
+        notes.append("System journal capped at 100 MB")
+    if not notes:
+        return False, img_res.stderr.strip() or "Cleanup unavailable"
+    return True, " · ".join(notes)
