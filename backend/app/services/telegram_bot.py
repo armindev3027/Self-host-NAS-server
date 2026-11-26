@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import datetime
+import logging
 import os
 import threading
 import time
@@ -20,6 +21,9 @@ from .notifications import _build_client, send_telegram_text
 
 _STOP_EVENT = threading.Event()
 _BG_THREAD: threading.Thread | None = None
+_TG_THREAD: threading.Thread | None = None
+_BOT_STARTED_AT: float = time.time()
+_LOGGER = logging.getLogger(__name__)
 
 
 def _read_quick_metrics() -> dict[str, Any]:
@@ -53,7 +57,7 @@ def _read_quick_metrics() -> dict[str, Any]:
 
 
 def _collect_mounts(cfg: HubConfig) -> list[dict[str, Any]]:
-    subpool_ok = cfg.storage.single_disk_mode or cfg.storage.live_path.startswith("/srv/")
+    subpool_ok = True  # Dedicated folders may live under a mounted data volume.
     mounts = [get_mount_usage("/", "OS Root", "os")]
     if cfg.storage.live_path:
         mounts.append(get_mount_usage(cfg.storage.live_path, "Live Pool", "live", allow_subpool=subpool_ok))
@@ -193,7 +197,10 @@ def handle_bot_command(cfg: HubConfig, text: str) -> str:
     if cmd == "/alerts":
         return _format_alerts_report(cfg)
     if cmd == "/run_backup":
-        ok, msg = trigger_backup_run(cfg)
+        try:
+            ok, msg = trigger_backup_run(cfg)
+        except Exception as exc:
+            ok, msg = False, str(exc)
         add_notification(
             cfg,
             category="backups",
@@ -218,12 +225,27 @@ def handle_bot_command(cfg: HubConfig, text: str) -> str:
 def process_telegram_update(cfg: HubConfig, update: dict[str, Any]) -> bool:
     """Validate chat_id against allowlist and respond if authorized."""
     msg = update.get("message") or {}
-    chat_id = str((msg.get("chat") or {}).get("id", "")).strip()
+    chat = msg.get("chat") or {}
+    chat_id = str(chat.get("id", "")).strip()
     allowed_chat = cfg.notifications.telegram_chat_id.strip()
     text = str(msg.get("text") or "").strip()
     if not allowed_chat or chat_id != allowed_chat or not text.startswith("/"):
         return False
-    reply = handle_bot_command(cfg, text)
+    msg_date = msg.get("date")
+    if isinstance(msg_date, (int, float)) and not isinstance(msg_date, bool) and msg_date < (_BOT_STARTED_AT - 60):
+        return False
+    cmd = text.split()[0].split("@")[0].lower()
+    chat_type = str(chat.get("type") or "").strip().lower()
+    is_group = chat_type in ("group", "supergroup") or allowed_chat.startswith("-")
+    if is_group and cmd == "/run_backup":
+        fa = cfg.app.language == "fa"
+        reply = (
+            "⚠️ دستور /run_backup در چت گروهی غیرفعال است؛ فقط از چت خصوصی مالک مجاز است."
+            if fa
+            else "⚠️ /run_backup is disabled in group chats; use the private owner chat."
+        )
+    else:
+        reply = handle_bot_command(cfg, text)
     ok, _ = send_telegram_text(
         cfg.notifications.telegram_bot_token,
         allowed_chat,
@@ -234,13 +256,27 @@ def process_telegram_update(cfg: HubConfig, update: dict[str, Any]) -> bool:
 
 
 def _guardian_loop() -> None:
-    offset: int | None = None
-    last_health_check = 0.0
+    last_health_check = float("-inf")
+    last_capacity_check = float("-inf")
     last_digest_date = ""
 
     while not _STOP_EVENT.is_set():
-        cfg = load_config()
-        now = time.time()
+        try:
+            cfg = load_config()
+        except Exception:
+            _LOGGER.exception("Guardian failed loading configuration; retrying")
+            _STOP_EVENT.wait(5.0)
+            continue
+        now = time.monotonic()
+        if cfg.app.wizard_completed and now - last_capacity_check >= 20:
+            last_capacity_check = now
+            try:
+                from .capacity_guard import enforce_capacity_guard
+                enforce_capacity_guard(cfg)
+            except Exception:
+                # The operation journal records guarded stop failures. Health
+                # alerts continue to report low headroom; never auto-resume.
+                pass
 
         # 1. Periodic health monitoring (every 10 minutes)
         if cfg.app.wizard_completed and (now - last_health_check) >= 600:
@@ -254,7 +290,7 @@ def _guardian_loop() -> None:
             except Exception:
                 pass
 
-        # 2. Daily digest check (once per day at configured HH:MM)
+        # 2. Daily digest check (once per day within a 15-minute window of target HH:MM)
         notif = cfg.notifications
         if (
             notif.daily_summary_enabled
@@ -263,9 +299,15 @@ def _guardian_loop() -> None:
         ):
             now_dt = datetime.datetime.now()
             today_str = now_dt.strftime("%Y-%m-%d")
-            hm_now = now_dt.strftime("%H:%M")
             target_hm = notif.daily_summary_time.strip() or "22:30"
-            if last_digest_date != today_str and hm_now == target_hm:
+            try:
+                t_hour, t_min = map(int, target_hm.split(":", 1))
+                now_mins = now_dt.hour * 60 + now_dt.minute
+                target_mins = t_hour * 60 + t_min
+                in_window = 0 <= (now_mins - target_mins) <= 15
+            except ValueError:
+                in_window = False
+            if last_digest_date != today_str and in_window:
                 last_digest_date = today_str
                 try:
                     report = format_status_report(cfg, daily=True)
@@ -278,39 +320,57 @@ def _guardian_loop() -> None:
                 except Exception:
                     pass
 
-        # 3. Two-way Telegram Bot long polling (only when enabled)
-        token = notif.telegram_bot_token.strip()
-        if notif.telegram_bot_enabled and token and notif.telegram_chat_id.strip():
-            params: dict[str, Any] = {"timeout": 12, "allowed_updates": ["message"]}
-            if offset is not None:
-                params["offset"] = offset
-            try:
-                with _build_client(proxy_url=notif.telegram_proxy_url, timeout=18.0) as client:
-                    resp = client.get(f"https://api.telegram.org/bot{token}/getUpdates", params=params)
-                if resp.is_success:
-                    data = resp.json()
-                    for upd in data.get("result") or []:
-                        uid = int(upd.get("update_id", 0))
-                        if offset is None or uid >= offset:
-                            offset = uid + 1
-                        process_telegram_update(cfg, upd)
-                    continue
-            except Exception:
-                _STOP_EVENT.wait(8.0)
-                continue
-
         _STOP_EVENT.wait(5.0)
 
 
+def _telegram_poll_loop() -> None:
+    offset: int | None = None
+    while not _STOP_EVENT.is_set():
+        try:
+            cfg = load_config()
+        except Exception:
+            _STOP_EVENT.wait(5.0)
+            continue
+        notif = cfg.notifications
+        token = notif.telegram_bot_token.strip()
+        if not (notif.telegram_bot_enabled and token and notif.telegram_chat_id.strip()):
+            _STOP_EVENT.wait(5.0)
+            continue
+        payload: dict[str, Any] = {"timeout": 12, "allowed_updates": ["message"]}
+        if offset is not None:
+            payload["offset"] = offset
+        try:
+            with _build_client(proxy_url=notif.telegram_proxy_url, timeout=18.0) as client:
+                resp = client.post(f"https://api.telegram.org/bot{token}/getUpdates", json=payload)
+            if resp.is_success:
+                data = resp.json()
+                for upd in data.get("result") or []:
+                    uid = int(upd.get("update_id", 0))
+                    if offset is None or uid >= offset:
+                        offset = uid + 1
+                    try:
+                        process_telegram_update(cfg, upd)
+                    except Exception:
+                        _LOGGER.exception("Failed handling Telegram update %s", uid)
+                continue
+            _LOGGER.warning("Telegram getUpdates returned HTTP %s", resp.status_code)
+            _STOP_EVENT.wait(5.0)
+        except Exception:
+            _STOP_EVENT.wait(8.0)
+
+
 def start_background_guardian() -> None:
-    global _BG_THREAD
+    global _BG_THREAD, _TG_THREAD, _BOT_STARTED_AT
     if os.environ.get("SELFHOST_NAS_SKIP_BG_DEPLOY"):
         return
-    if _BG_THREAD is not None and _BG_THREAD.is_alive():
-        return
     _STOP_EVENT.clear()
-    _BG_THREAD = threading.Thread(target=_guardian_loop, name="nas-guardian", daemon=True)
-    _BG_THREAD.start()
+    _BOT_STARTED_AT = time.time()
+    if _BG_THREAD is None or not _BG_THREAD.is_alive():
+        _BG_THREAD = threading.Thread(target=_guardian_loop, name="nas-guardian", daemon=True)
+        _BG_THREAD.start()
+    if _TG_THREAD is None or not _TG_THREAD.is_alive():
+        _TG_THREAD = threading.Thread(target=_telegram_poll_loop, name="nas-telegram-poll", daemon=True)
+        _TG_THREAD.start()
 
 
 def stop_background_guardian() -> None:

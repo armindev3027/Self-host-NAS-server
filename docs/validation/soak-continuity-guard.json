@@ -1,0 +1,32 @@
+{
+  "recorded_at_utc": "2026-11-23T08:53:43.284801+00:00",
+  "scope": "Test-harness continuity validation; no NAS production behavior changed",
+  "observed_discontinuity": {
+    "wall_hours": 11.949,
+    "active_monotonic_hours": 2.619,
+    "difference_hours": 9.33,
+    "successful_rounds_retained": 11,
+    "successful_test_executions_retained": 462,
+    "continuous_run_confirmed": false,
+    "cause": "Not established; host sleep, Docker/VM suspension or wall-clock correction are possibilities"
+  },
+  "guard_tests_passed": 8,
+  "guard_test_scope": [
+    "normal clock progression and small corrections",
+    "observed frozen-monotonic-clock pattern",
+    "negative elapsed values and backwards wall time",
+    "interruption recorded during test execution before incrementing success counters",
+    "interruption recorded while waiting without reporting profile completion"
+  ],
+  "guard_policy": "Absolute wall/active elapsed-time difference above 120 seconds interrupts the profile; checks run around each round, during idle checkpoints and before completion",
+  "power_settings_observed": {
+    "automatic_sleep_on_ac_seconds": 0,
+    "automatic_sleep_on_battery_seconds": 3600,
+    "power_settings_changed": false
+  },
+  "source_sha256": {
+    "scripts/soak_runner.py": "3b38169f5d8133158f303906981148b6bebf75d22f9cffaa81c222f330e5c5f4",
+    "scripts/lab_soak.py": "7080002d4543ffb37fbc4d078048f5ff4b0ed5cb395a7ce1e67ccdf868894dc2",
+    "backend/tests/test_soak_continuity.py": "ede902b7c49d04b6e56ca51c57116ceb540a6b145a78229a98172a2867a5e385"
+  }
+}

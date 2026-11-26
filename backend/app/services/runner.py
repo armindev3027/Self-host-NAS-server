@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import subprocess
+from ..operations import subprocess_lock_options
 from dataclasses import dataclass
 
 
@@ -23,6 +24,7 @@ def run_cmd(args: list[str], timeout: int = 15, input_text: str | None = None) -
             text=True,
             timeout=timeout,
             check=False,
+            **subprocess_lock_options(),
         )
         return CmdResult(proc.returncode, proc.stdout, proc.stderr)
     except FileNotFoundError as exc:

@@ -3,18 +3,29 @@
 from __future__ import annotations
 
 import os
+import logging
 from contextlib import asynccontextmanager
 from pathlib import Path
 
 from fastapi import FastAPI, HTTPException
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, JSONResponse
+from .config import ConfigConflictError, recover_storage_config
+from .services.storage_transaction import StorageRecoveryError
+from .operations import CoordinationUnavailable, OperationBusy, RecoveryRequired, operation_history
+from .services.protected_storage import ProtectedDataError
+from .services.capacity_guard import CapacityError
 
-from .routers import auth, backups, notifications, services, settings, shares, storage, system, wizard
+from .routers import auth, backups, notifications, operations, services, settings, shares, storage, system, wizard
 from .services.telegram_bot import start_background_guardian, stop_background_guardian
 
 
 @asynccontextmanager
 async def _lifespan(_app: FastAPI):
+    try:
+        recover_storage_config()
+    except (StorageRecoveryError, OperationBusy, CoordinationUnavailable, OSError):
+        logging.getLogger(__name__).exception('Storage configuration needs recovery; management remains available and mutations stay blocked')
+    operation_history()
     start_background_guardian()
     system.start_telemetry_sampler()
     try:
@@ -32,6 +43,52 @@ app = FastAPI(
     lifespan=_lifespan,
 )
 
+
+@app.exception_handler(StorageRecoveryError)
+async def storage_recovery_required(_request, exc: StorageRecoveryError):
+    return JSONResponse(status_code=409, content={"code": "storage_recovery_required", "detail": str(exc)})
+
+
+@app.middleware("http")
+async def security_response_headers(request, call_next):
+    response = await call_next(request)
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    response.headers["X-Frame-Options"] = "DENY"
+    response.headers["Referrer-Policy"] = "same-origin"
+    if request.url.path.startswith("/api/"):
+        response.headers["Cache-Control"] = "no-store"
+    return response
+
+
+@app.exception_handler(CapacityError)
+async def capacity_conflict(_request, exc: CapacityError):
+    return JSONResponse(status_code=409, content={"code": "insufficient_headroom", "detail": str(exc)})
+
+
+@app.exception_handler(ConfigConflictError)
+async def config_conflict(_request, exc: ConfigConflictError):
+    return JSONResponse(status_code=409, content={"detail": str(exc)})
+
+
+@app.exception_handler(OperationBusy)
+async def operation_busy(_request, exc: OperationBusy):
+    return JSONResponse(status_code=409, content={"code": "operation_busy", "detail": str(exc)})
+
+
+@app.exception_handler(RecoveryRequired)
+async def recovery_required(_request, exc: RecoveryRequired):
+    return JSONResponse(status_code=409, content={"code": "operation_review_required", "detail": str(exc)})
+
+
+@app.exception_handler(CoordinationUnavailable)
+async def coordination_unavailable(_request, exc: CoordinationUnavailable):
+    return JSONResponse(status_code=503, content={"code": "operation_coordination_unavailable", "detail": str(exc)})
+
+
+@app.exception_handler(ProtectedDataError)
+async def protected_data_conflict(_request, exc: ProtectedDataError):
+    return JSONResponse(status_code=409, content={"code": getattr(exc, "code", "protected_data"), "detail": str(exc)})
+
 app.include_router(auth.router)
 app.include_router(wizard.router)
 app.include_router(system.router)
@@ -41,6 +98,7 @@ app.include_router(backups.router)
 app.include_router(shares.router)
 app.include_router(settings.router)
 app.include_router(notifications.router)
+app.include_router(operations.router)
 
 
 @app.get("/api/health")

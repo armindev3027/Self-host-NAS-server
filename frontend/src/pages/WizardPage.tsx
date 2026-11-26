@@ -20,6 +20,7 @@ import { ProDisclosure } from "../components/ProDisclosure";
 import { SquircleIcon } from "../components/SquircleIcon";
 import { StatusBadge } from "../components/StatusBadge";
 import { ThemeLangBar } from "../components/ThemeLangBar";
+import { StoragePlanPreview, type StoragePlan } from "../components/StoragePlanPreview";
 import { useI18n } from "../i18n";
 import { useThemeMode } from "../utils/theme";
 
@@ -42,7 +43,7 @@ interface WizardStatePayload {
   storage_recommendation?: StorageRecommendation;
 }
 
-export function WizardPage({ onCompleted }: { onCompleted: () => void }) {
+export function WizardPage({ onCompleted, owner = false }: { onCompleted: () => void; owner?: boolean }) {
   const { lang, t } = useI18n();
   const { theme } = useThemeMode();
   const [step, setStep] = useState(1);
@@ -71,10 +72,13 @@ export function WizardPage({ onCompleted }: { onCompleted: () => void }) {
   const [busy, setBusy] = useState(false);
   const [deployMsg, setDeployMsg] = useState("");
   const [err, setErr] = useState("");
+  const [preview, setPreview] = useState<StoragePlan | null>(null);
 
   const loadWizardState = () => {
+    setErr("");
     apiFetch<WizardStatePayload>("/api/wizard/state")
       .then((data) => {
+        setErr("");
         setMounts(data.candidate_mounts);
         setTopology(data.topology ?? null);
         setAlerts(data.alerts ?? []);
@@ -112,7 +116,7 @@ export function WizardPage({ onCompleted }: { onCompleted: () => void }) {
         setSchedMode(data.config.modules.mirror_backup.schedule_mode);
         setSingleTime(data.config.modules.mirror_backup.single_time);
       })
-      .catch(() => undefined);
+      .catch((e) => setErr(e instanceof Error ? e.message : "Failed to load setup wizard state"));
   };
 
   useEffect(() => {
@@ -133,19 +137,25 @@ export function WizardPage({ onCompleted }: { onCompleted: () => void }) {
   }, [livePath, pcPath, backupPath]);
 
   const applySetup = async () => {
+    if (!preview?.selected?.eligible || preview.selected.path !== livePath) {
+      setErr(lang === "fa" ? "ابتدا پیش‌نمایش فضای انتخابی را بررسی کنید." : "Check the selected storage proposal first.");
+      return;
+    }
     setBusy(true);
     setErr("");
     setDeployMsg("");
     try {
-      const res = await apiFetch<{ ok: boolean; deploy_queued?: boolean }>("/api/wizard/apply", {
+      const res = await apiFetch<{ ok: boolean; deploy_queued?: boolean; deploy_message?: string }>("/api/wizard/apply", {
         method: "POST",
         body: JSON.stringify({
+          plan_version: preview.version,
           app_name: appName,
           language: lang,
           theme,
           live_path: livePath,
           pc_data_path: pcPath,
           backup_path: backupPath,
+          backup_root: preview.recommended_backup_path === backupPath ? preview.recommended_backup_root : "",
           single_disk_mode: livePath.startsWith("/srv/"),
           enable_immich: immichOn,
           immich_ml_enabled: immichMlOn,
@@ -157,18 +167,22 @@ export function WizardPage({ onCompleted }: { onCompleted: () => void }) {
           schedule_mode: schedMode,
           single_time: singleTime,
           deploy_stacks: true,
-          sync_admin_to_lan: syncAdminLan && adminLanPass.length >= 3,
+          sync_admin_to_lan: syncAdminLan && adminLanPass.length >= 12,
           admin_lan_password: adminLanPass,
         }),
       });
       if (res.deploy_queued) {
-        setDeployMsg(t.wizard.deployingStacks);
+        setDeployMsg(res.deploy_message || t.wizard.deployingStacks);
         for (let i = 0; i < 6; i++) {
           await new Promise((r) => window.setTimeout(r, 1200));
           const st = await apiFetch<DeployStatus>("/api/services/deploy-status").catch(() => null);
-          if (!st || !st.running) break;
+          if (!st) throw new Error(lang === "fa" ? "وضعیت راه‌اندازی قابل دریافت نیست؛ گزارش عملیات را بررسی کنید." : "Deployment status is unavailable; check the operation history.");
+          if (st.error) throw new Error(st.error);
+          if (!st.running) break;
           setDeployMsg(st.message || t.wizard.deployingStacks);
         }
+      } else if (res.deploy_message) {
+        setDeployMsg(res.deploy_message);
       }
       onCompleted();
     } catch (e) {
@@ -211,6 +225,8 @@ export function WizardPage({ onCompleted }: { onCompleted: () => void }) {
             </li>
           </ol>
         </nav>
+
+        <StoragePlanPreview path={livePath} owner={owner} onSelect={setLivePath} onPlan={setPreview} enableImmich={immichOn} enableFilebrowser={fbOn} enableSamba={sambaOn} />
 
         {step === 1 && (
           <div style={{ display: "flex", flexDirection: "column", gap: "0.95rem" }}>
@@ -427,7 +443,7 @@ export function WizardPage({ onCompleted }: { onCompleted: () => void }) {
                       id="wiz-lan-pw"
                       type="password"
                       className="input"
-                      minLength={3}
+                      minLength={12}
                       placeholder={t.auth.minLen}
                       value={adminLanPass}
                       onChange={(e) => setAdminLanPass(e.target.value)}
@@ -458,7 +474,7 @@ export function WizardPage({ onCompleted }: { onCompleted: () => void }) {
           {step < 3 ? (
             <button type="button" className="btn btn-primary" onClick={() => setStep((s) => s + 1)}>{t.wizard.next}</button>
           ) : (
-            <button type="button" className="btn btn-primary" disabled={busy} onClick={applySetup}>
+            <button type="button" className="btn btn-primary" disabled={!owner || busy || !preview?.selected?.eligible || preview.selected.path !== livePath} onClick={applySetup}>
               {busy ? t.common.loading : t.wizard.finish}
             </button>
           )}

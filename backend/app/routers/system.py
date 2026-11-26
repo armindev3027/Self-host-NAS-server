@@ -17,7 +17,8 @@ from fastapi import APIRouter, Depends, Request
 from pydantic import BaseModel
 
 from ..config import HubConfig, load_config
-from ..deps import require_auth, require_csrf
+from ..deps import require_auth, require_csrf, require_owner
+from ..operations import serialized, start_background
 from ..services.backup_service import get_backup_summary
 from ..services.disk_service import fmt_bytes, get_mount_usage, get_smart_disks
 from ..services.docker_service import get_journal_tail, list_containers
@@ -42,7 +43,7 @@ _SAMPLER_THREAD: threading.Thread | None = None
 
 
 def _collect_pool_mounts(cfg: HubConfig) -> list[dict[str, Any]]:
-    subpool_ok = cfg.storage.single_disk_mode or cfg.storage.live_path.startswith("/srv/")
+    subpool_ok = True  # Dedicated folders may live under a mounted data volume.
     mounts = [get_mount_usage("/", "OS Root", "os")]
     if cfg.storage.live_path:
         mounts.append(get_mount_usage(cfg.storage.live_path, "Live Pool", "live", allow_subpool=subpool_ok))
@@ -222,13 +223,14 @@ def get_overview(request: Request) -> dict[str, Any]:
         backup = f_backup.result()
     alerts = collect_system_alerts(cfg, mounts, smart, containers)
 
+    scheme = "https" if cfg.modules.caddy_https else "http"
     apps: list[dict[str, Any]] = []
     if cfg.modules.filebrowser.enabled:
         prefix = cfg.modules.filebrowser.base_path.rstrip("/")
         apps.append({
             "id": "filebrowser",
             "name": "Files & WebDAV",
-            "url": f"http://{ip}{prefix}/" if prefix else f"http://{ip}:{cfg.modules.filebrowser.backend_port}/",
+            "url": f"{scheme}://{ip}{prefix}/" if prefix else f"http://{ip}:{cfg.modules.filebrowser.backend_port}/",
             "description": "Web file manager",
             "healthy": any(c["name"] == cfg.modules.filebrowser.container and c["healthy"] for c in containers),
             "builtin": True,
@@ -270,7 +272,7 @@ def get_overview(request: Request) -> dict[str, Any]:
         "mounts": mounts,
         "smart_summary": {
             "count": len(smart),
-            "all_passed": bool(smart) and all(d["passed"] is not False for d in smart),
+            "all_passed": bool(smart) and all(d["passed"] is True for d in smart),
             "max_temp": max_disk_temp,
         },
         "containers_summary": {
@@ -298,7 +300,7 @@ def get_alerts() -> dict[str, Any]:
     return {"alerts": collect_system_alerts(cfg, mounts, smart, containers)}
 
 
-@router.get("/logs")
+@router.get("/logs",dependencies=[Depends(require_owner)])
 def read_logs(unit: str | None = None, lines: int = 100) -> dict[str, Any]:
     return {"lines": get_journal_tail(unit=unit, lines=lines).splitlines()}
 
@@ -345,10 +347,12 @@ def get_network_info(request: Request) -> dict[str, Any]:
         "      nameservers:",
         f"        addresses: [{gw_val}, 1.1.1.1]",
     ])
+    cfg = load_config()
+    scheme = "https" if cfg.modules.caddy_https else "http"
     return {
         "hostname": hostname,
         "mdns_host": mdns_host,
-        "mdns_url": f"http://{mdns_host}/",
+        "mdns_url": f"{scheme}://{mdns_host}/",
         "ip": ip,
         "interface": iface,
         "gateway": gw_val,
@@ -361,7 +365,8 @@ class PowerActionRequest(BaseModel):
     action: Literal["reboot", "poweroff"]
 
 
-@router.post("/power", dependencies=[Depends(require_csrf)])
+@router.post("/power", dependencies=[Depends(require_csrf), Depends(require_owner)])
+@serialized("power")
 def trigger_power_action(body: PowerActionRequest, current_user: str = Depends(require_auth)) -> dict[str, Any]:
     cfg = load_config()
     add_notification(
@@ -379,11 +384,18 @@ def trigger_power_action(body: PowerActionRequest, current_user: str = Depends(r
 
     if not os.environ.get("SELFHOST_NAS_SKIP_BG_DEPLOY"):
         def _exec_power() -> None:
+            time.sleep(1.2)
             if cfg.modules.immich.enabled:
-                run_cmd(["docker", "stop", cfg.modules.immich.server_container, cfg.modules.immich.postgres_container], timeout=20)
-            run_cmd(["sync"], timeout=8)
-            run_cmd(["systemctl", body.action], timeout=10)
+                stopped = run_cmd(["docker", "stop", cfg.modules.immich.server_container, cfg.modules.immich.postgres_container], timeout=60)
+                if stopped.returncode != 0:
+                    raise RuntimeError(stopped.stderr.strip() or "Could not stop the database safely; power action was cancelled")
+            synced = run_cmd(["sync"], timeout=30)
+            if synced.returncode != 0:
+                raise RuntimeError("Could not flush filesystem writes; power action was cancelled")
+            powered = run_cmd(["systemctl", body.action], timeout=10)
+            if powered.returncode != 0:
+                raise RuntimeError(powered.stderr.strip() or "Power action failed")
 
-        threading.Timer(1.2, _exec_power).start()
+        start_background("power", _exec_power)
 
     return {"ok": True, "action": body.action, "message": f"Safe {body.action} scheduled"}

@@ -1,0 +1,37 @@
+{
+  "passed": true,
+  "source_tree_only": true,
+  "baseline_is_verified_actual_main_clone": true,
+  "main_accounts": 2,
+  "added_recovered_accounts": 3,
+  "candidate_accounts": 5,
+  "fresh_native_readback_preserves_full_old_account_and_policy_union": true,
+  "native_destination_netbios_and_sid_context_retained": true,
+  "original_main_fixture_unchanged_during_candidate_preparation": true,
+  "sigkill_after_candidate_marker_refused_and_requires_review": true,
+  "completed_candidate_and_original_recovery_inputs_stay_verified": true,
+  "destination_is_main": false,
+  "access_enabled": false,
+  "activation_authorized": false,
+  "production_nas_contacted": false,
+  "pre_fixture_main_images_restored": true,
+  "variant": "debian12",
+  "recorded_at_utc": "2026-11-26T21:49:07.519055+00:00",
+  "source_sha256": {
+    "backend/app/services/main_samba_clone.py": "9be83fa16991560e5f339e0b3162cba05e663a159c6e101df22eadf1140ecae6",
+    "backend/app/services/main_samba_snapshot.py": "f1d2bf37d673441a6dc3cb05b211f1b74f3a2c7f7ae9182d68a6739bbb3389ee",
+    "backend/app/services/recovery_candidate.py": "a6ec630af50d7abaa2d4c5e1a79b28a0c266a583b6915ecb3cb3c241696f4b47",
+    "backend/app/services/samba_policy_restore.py": "3ec38bb1519fb121f5378c555b4a94c6fb513c23339eb450b98352b39baa499a",
+    "scripts/main_samba_clone_native.py": "30c48d9e917c6de84e55f815bd759106ba02cbc164f5d501fc7070724fcbfd6e",
+    "scripts/recovery_candidate_native.py": "367dc11b470b31c59bfbb4aa7dedcce3ec35dfaf34d93999dceca9d1ffc63098",
+    "scripts/lab_main_recovery_candidate.py": "39e30a0ff293729d8aa268f62a355ee121fa594f12159b4b9f0b62b4f0495505",
+    "scripts/lab_recovery_candidate.py": "949c0b04113ec629533fb1ad13d6e5b7f707565f8cc9a29e2e4b33585e0766de",
+    "scripts/lab_policy_restore.py": "d5b3996f860f033d0de72f8052b29eed887045df27277e9afc6c38984bd73356"
+  },
+  "limits": [
+    "Private candidate based on actual stopped main clone; no main-file replacement, live share/service activation or compatibility certificate",
+    "Owned VM fixture temporarily seeds main SAM/policies and restores original managed images; product pipeline only reads/copies source files",
+    "Controlled format-2 preparation from earlier encrypted staging, not a fresh encrypted-source full-host roundtrip",
+    "Source-tree proof only; no installed upgrade, reboot/physical power loss, new soak or reliability percentage"
+  ]
+}

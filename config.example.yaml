@@ -17,6 +17,10 @@ storage:
   backup_path: ""
   archive_path: ""
   single_disk_mode: false
+  system_reserve_gb: 15   # Planning allowance on the OS filesystem, not an enforced quota
+  minimum_free_gb: 1      # Reserve on dedicated data filesystems
+  capacity_guard_enabled: true # Stop Hub-managed writers at critical headroom; manual restart
+  protected_paths: []    # Enroll existing personal files/folders through the owner UI
   disk_warn_pct: 85
   temp_warn_c: 52
   custom_watch_dirs: []   # e.g. [{ name: "Projects", path: "/mnt/nas_data/Projects", backup_to_mirror: false }]

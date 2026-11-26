@@ -9,7 +9,7 @@ from ..config import HubConfig
 from .disk_service import get_mount_usage
 from .immich_service import list_immich_users
 from .runner import run_cmd
-from .samba_manager import get_smb_conf_path, list_samba_users, parse_smb_conf
+from .samba_manager import get_smb_conf_path, list_samba_users, parse_smb_conf, share_available
 
 
 def _path_under(path_str: str, root: str) -> bool:
@@ -28,13 +28,14 @@ def _share_visibility(path_str: str, cfg: HubConfig) -> tuple[bool, str | None, 
     bk_root = cfg.storage.backup_path.rstrip("/\\")
 
     web_source: str | None = None
+    archive_root = cfg.storage.archive_path.rstrip("/\\")
     if cfg.modules.filebrowser.enabled:
         if cloud_root and _path_under(path_str, cloud_root):
             web_source = "CloudData"
         elif pc_root and _path_under(path_str, pc_root):
             web_source = "PC_Data"
-        elif bk_root and _path_under(path_str, bk_root):
-            web_source = "Storage2_HDD2"
+        elif archive_root and _path_under(path_str, archive_root):
+            web_source = "Archive_Old"
 
     mirror = cfg.modules.mirror_backup
     auto_backed_up = bool(
@@ -83,11 +84,13 @@ def _build_share_locations(cfg: HubConfig) -> list[dict[str, Any]]:
         })
     if bk_root and bk_root != live_root:
         usage = get_mount_usage(bk_root, label="HDD2")
+        archive_root = cfg.storage.archive_path.rstrip("/\\")
+        archive_visible = bool(fb_on and archive_root)
         locations.append({
             "key": "archive",
             "base_path": bk_root,
-            "web_source": "Storage2_HDD2" if fb_on else None,
-            "web_visible": fb_on,
+            "web_source": "Archive_Old" if archive_visible else None,
+            "web_visible": archive_visible,
             "auto_backed_up": False,
             "recommended": False,
             "free_h": usage["free_h"],
@@ -131,6 +134,7 @@ def get_shares_overview(cfg: HubConfig, request_host: str = "") -> dict[str, Any
                 "read_only": bool(meta.get("read_only", False)),
                 "guest_ok": bool(meta.get("guest_ok", False)),
                 "valid_users": list(meta.get("valid_users") or []),
+                "available": share_available(meta.get('extra_lines', [])),
                 "in_smb_conf": True,
                 "web_visible": web_visible,
                 "web_source": web_source,
@@ -154,6 +158,7 @@ def get_shares_overview(cfg: HubConfig, request_host: str = "") -> dict[str, Any
                 "read_only": False,
                 "guest_ok": False,
                 "valid_users": [],
+                "available": False,
                 "in_smb_conf": False,
                 "web_visible": web_visible,
                 "web_source": web_source,
@@ -181,12 +186,13 @@ def get_shares_overview(cfg: HubConfig, request_host: str = "") -> dict[str, Any
                         })
 
     fb = cfg.modules.filebrowser
+    scheme = "https" if cfg.modules.caddy_https else "http"
     webdav_url = None
     web_files_url = None
     if fb.enabled:
         prefix = fb.base_path.rstrip("/")
-        web_files_url = f"http://{ip}{prefix}/" if prefix else f"http://{ip}:{fb.backend_port}/"
-        webdav_url = f"http://{ip}{prefix}/dav/{fb.webdav_source}/" if prefix else f"http://{ip}:{fb.backend_port}/dav/{fb.webdav_source}/"
+        web_files_url = f"{scheme}://{ip}{prefix}/" if prefix else f"http://{ip}:{fb.backend_port}/"
+        webdav_url = f"{scheme}://{ip}{prefix}/dav/{fb.webdav_source}/" if prefix else f"http://{ip}:{fb.backend_port}/dav/{fb.webdav_source}/"
 
     immich_users = list_immich_users(cfg) if cfg.modules.immich.enabled else []
 

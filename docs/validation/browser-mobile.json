@@ -1,0 +1,47 @@
+{
+  "passed": true,
+  "browser": "157.0.4341.60",
+  "profiles": [
+    {
+      "language": "en",
+      "viewport": {
+        "width": 390,
+        "height": 844
+      },
+      "visited": [
+        "Storage & SMART",
+        "Services",
+        "Users & Shares",
+        "Backups",
+        "Settings"
+      ],
+      "no_horizontal_page_overflow": true,
+      "menu_opens_and_closes": true,
+      "disconnection_guidance_visible": true,
+      "javascript_errors": []
+    },
+    {
+      "language": "fa",
+      "viewport": {
+        "width": 390,
+        "height": 844
+      },
+      "visited": [
+        "ذخیره‌سازی و SMART",
+        "سرویس‌ها",
+        "کاربران و اشتراک شبکه",
+        "بکاپ و بازیابی",
+        "تنظیمات"
+      ],
+      "no_horizontal_page_overflow": true,
+      "menu_opens_and_closes": true,
+      "disconnection_guidance_visible": true,
+      "javascript_errors": []
+    }
+  ],
+  "production_data_used": false,
+  "limits": [
+    "Emulated touch viewport in desktop Edge, not a physical phone",
+    "Navigation and connection-error smoke checks only; not a full usability/accessibility assessment"
+  ]
+}

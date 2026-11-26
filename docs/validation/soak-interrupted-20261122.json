@@ -1,0 +1,94 @@
+{
+  "state": "interrupted",
+  "phase": "stopped",
+  "started_at_utc": "2026-11-22T07:30:59.166420+00:00",
+  "requested_hours": 48.0,
+  "interval_seconds": 900,
+  "required_rounds": 192,
+  "completed_rounds": 14,
+  "passed_test_executions": 588,
+  "recent_rounds": [
+    {
+      "round": 1,
+      "tests": 42,
+      "duration_seconds": 95.02
+    },
+    {
+      "round": 2,
+      "tests": 42,
+      "duration_seconds": 97.34
+    },
+    {
+      "round": 3,
+      "tests": 42,
+      "duration_seconds": 96.08
+    },
+    {
+      "round": 4,
+      "tests": 42,
+      "duration_seconds": 97.06
+    },
+    {
+      "round": 5,
+      "tests": 42,
+      "duration_seconds": 97.43
+    },
+    {
+      "round": 6,
+      "tests": 42,
+      "duration_seconds": 97.34
+    },
+    {
+      "round": 7,
+      "tests": 42,
+      "duration_seconds": 98.17
+    },
+    {
+      "round": 8,
+      "tests": 42,
+      "duration_seconds": 97.12
+    },
+    {
+      "round": 9,
+      "tests": 42,
+      "duration_seconds": 98.92
+    },
+    {
+      "round": 10,
+      "tests": 42,
+      "duration_seconds": 96.34
+    },
+    {
+      "round": 11,
+      "tests": 42,
+      "duration_seconds": 97.12
+    },
+    {
+      "round": 12,
+      "tests": 42,
+      "duration_seconds": 96.28
+    },
+    {
+      "round": 13,
+      "tests": 42,
+      "duration_seconds": 97.13
+    },
+    {
+      "round": 14,
+      "tests": 42,
+      "duration_seconds": 96.58
+    }
+  ],
+  "production_data_used": false,
+  "limits": [
+    "Periodic real Restic/rsync/tar tests on synthetic temporary files; physical mounts/systemd writer boundaries are stubbed",
+    "A completed profile is not a statistical 99 percent reliability claim",
+    "Host/Docker pause, source changes or insufficient rounds invalidate completion"
+  ],
+  "updated_at_utc": "2026-11-22T10:53:20.444588+00:00",
+  "elapsed_seconds": 12141.59,
+  "error": "The test process was stopped before the profile completed",
+  "completed_profile": false,
+  "container_running": false,
+  "stop_reason": "Controlled stop requested by user before computer shutdown"
+}

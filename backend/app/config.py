@@ -3,14 +3,23 @@
 from __future__ import annotations
 
 import os
+import hashlib
 import threading
 from pathlib import Path
 from typing import Literal
 
 import yaml
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, PrivateAttr
+from .services import storage_transaction
+from .services.storage_transaction import reconcile_runtime as reconcile_storage_runtime
+from .services.atomic_file import replace_bytes
 
 _CONFIG_LOCK = threading.Lock()
+RESERVED_HOST_PORTS = {22, 80, 443, 445, 5432, 6379, 8090}
+
+
+class ConfigConflictError(RuntimeError):
+    """The configuration changed after this request read it."""
 
 
 class AppMeta(BaseModel):
@@ -25,6 +34,7 @@ class AdminUser(BaseModel):
     username: str
     password_hash: str
     role: Literal["owner", "admin"] = "admin"
+    session_version: int = Field(default=0, ge=0)
     created_at: str = ""
     last_login: str = ""
     last_ip: str = ""
@@ -42,6 +52,17 @@ class CustomWatchDir(BaseModel):
     backup_to_mirror: bool = False
 
 
+class ProtectedPath(BaseModel):
+    id: str
+    label: str
+    path: str
+    resolved_path: str
+    filesystem_uuid: str
+    filesystem_path: str
+    device_id: int
+    inode: int
+
+
 class StorageConfig(BaseModel):
     live_path: str = "/mnt/disk1"
     pc_data_path: str = ""
@@ -51,6 +72,16 @@ class StorageConfig(BaseModel):
     disk_warn_pct: int = 85
     temp_warn_c: int = 52
     custom_watch_dirs: list[CustomWatchDir] = Field(default_factory=list)
+    protected_paths: list[ProtectedPath] = Field(default_factory=list)
+    system_reserve_gb: int = Field(default=15, ge=5, le=200)
+    minimum_free_gb: float = Field(default=1, ge=0.25, le=200)
+    capacity_guard_enabled: bool = True
+    live_filesystem_uuid: str = ""
+    pc_data_filesystem_uuid: str = ""
+    backup_filesystem_uuid: str = ""
+    live_filesystem_path: str = ""
+    pc_data_filesystem_path: str = ""
+    backup_filesystem_path: str = ""
 
 
 class ImmichModule(BaseModel):
@@ -102,9 +133,9 @@ class MirrorBackupModule(BaseModel):
         default_factory=lambda: ["02:00", "07:00", "12:00", "17:00", "22:00"]
     )
     single_time: str = "02:00"
-    retention_days: int = 30
-    db_dumps_keep: int = 15
-    sys_configs_keep: int = 7
+    retention_days: int = Field(default=30, ge=1, le=3650)
+    db_dumps_keep: int = Field(default=15, ge=1, le=10000)
+    sys_configs_keep: int = Field(default=7, ge=1, le=10000)
     backup_root: str = "/mnt/storage2/Server_Backups"
     log_file: str = "/var/log/nas-mirror.log"
     timer_unit: str = "nas-mirror.timer"
@@ -142,6 +173,7 @@ class CustomApp(BaseModel):
 
 
 class HubConfig(BaseModel):
+    _revision: str | None = PrivateAttr(default=None)
     app: AppMeta = Field(default_factory=AppMeta)
     auth: AuthConfig = Field(default_factory=AuthConfig)
     storage: StorageConfig = Field(default_factory=StorageConfig)
@@ -159,27 +191,69 @@ def get_config_path() -> Path:
 
 def load_config() -> HubConfig:
     path = get_config_path()
-    if not path.is_file():
-        return HubConfig()
     with _CONFIG_LOCK:
-        with path.open("r", encoding="utf-8") as fh:
-            raw = yaml.safe_load(fh) or {}
-    return HubConfig.model_validate(raw)
+        if not path.is_file():
+            cfg = HubConfig()
+            cfg._revision = ""
+            return cfg
+        contents = path.read_bytes()
+    cfg = HubConfig.model_validate(yaml.safe_load(contents) or {})
+    cfg._revision = hashlib.sha256(contents).hexdigest()
+    return cfg
 
 
 def save_config(cfg: HubConfig) -> None:
     path = get_config_path()
     path.parent.mkdir(parents=True, exist_ok=True)
-    tmp_path = path.with_suffix(".yaml.tmp")
     dumped = yaml.safe_dump(cfg.model_dump(mode="json"), allow_unicode=True, sort_keys=False)
+    contents = dumped.encode("utf-8")
     with _CONFIG_LOCK:
-        with tmp_path.open("w", encoding="utf-8") as fh:
-            fh.write(dumped)
-        os.replace(tmp_path, path)
+        storage_transaction.require_settled()
+        current = hashlib.sha256(path.read_bytes()).hexdigest() if path.is_file() else ""
+        if cfg._revision is not None and current != cfg._revision:
+            raise ConfigConflictError("Settings changed in another request. Refresh and try again.")
+        replace_bytes(path, contents)
+        cfg._revision = hashlib.sha256(contents).hexdigest()
+
+
+def save_storage_config(cfg: HubConfig, files: dict) -> None:
+    """Publish role settings, Samba and startup guards as one recoverable change."""
+    from .operations import current_operation
+    operation=current_operation()
+    if operation is None or operation.kind!='storage':
+        raise storage_transaction.StorageRecoveryError('Storage configuration requires the NAS storage-operation lock')
+    save_managed_config(cfg,files)
+
+
+def save_managed_config(cfg: HubConfig, files: dict, *, apply=None, rollback=None) -> None:
+    from .operations import current_operation
+    operation=current_operation()
+    if operation is None or operation.kind not in ('storage','setup','settings','shares','backup_schedule'):
+        raise storage_transaction.StorageRecoveryError('Managed configuration requires a journaled administrative operation')
+    path = get_config_path()
+    contents = yaml.safe_dump(cfg.model_dump(mode='json'), allow_unicode=True, sort_keys=False).encode('utf-8')
+    with _CONFIG_LOCK:
+        before = path.read_bytes() if path.is_file() else None
+        revision = hashlib.sha256(before).hexdigest() if before is not None else ''
+        if cfg._revision is not None and revision != cfg._revision:
+            raise ConfigConflictError('Settings changed in another request. Refresh and try again.')
+        if path in files:
+            raise ValueError('Duplicate storage configuration destination')
+        storage_transaction.publish({**files, path: (before, contents, 0o600)}, operation.id,apply=apply,rollback=rollback)
+        cfg._revision = hashlib.sha256(contents).hexdigest()
+
+
+def recover_storage_config() -> None:
+    """Startup recovery; an orphaned child retaining the operation lock wins."""
+    from .operations import _HostLock
+    record = storage_transaction.read()
+    if record and record['phase'] == 'prepared':
+        lock = _HostLock()
         try:
-            os.chmod(path, 0o600)
-        except OSError:
-            pass
+            with _CONFIG_LOCK:
+                storage_transaction.recover(reconcile=reconcile_storage_runtime)
+        finally:
+            lock.close()
 
 
 def get_all_admins(cfg: HubConfig) -> list[AdminUser]:

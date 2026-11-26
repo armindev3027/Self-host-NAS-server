@@ -1,0 +1,43 @@
+{
+  "passed": true,
+  "source_tree_only": false,
+  "account_count": 3,
+  "actual_encrypted_staging": true,
+  "read_only_cli_keeps_file_hashes_metadata_and_journal": true,
+  "changed_permissions_refused": true,
+  "mode_restoration_does_not_hide_history": true,
+  "private_root_and_main_configuration_credentials_unchanged": true,
+  "staging_directory": "/srv/selfhost-nas/Credentials-Test-4982abb86f674cb78d5ed5460d49b8e0/Recovered",
+  "ownership_journal": "/srv/selfhost-nas/Ownership-Verify-ecc1fae2851d4915ac47e1ad85aae8f1/state/recoveries/cfd4280944f44d87896de3e84260cc55.ownership.json",
+  "access_enabled": false,
+  "activation_authorized": false,
+  "recorded_at_utc": "2026-11-26T16:02:53.524492+00:00",
+  "variant": "debian12",
+  "production_nas_contacted": false,
+  "installed_release": true,
+  "source_sha256": {
+    "backend/app/services/recovery_ownership.py": "d6db5fed5573a89a3c3e7acf28be8fa580c472dea47b936e08f5444bb3b389a0",
+    "scripts/recovery_ownership.py": "9637a12c79c595ac827cdbeb48ea85d40dcb67fbc40f047fdd1f29b330d9010b",
+    "backend/tests/test_recovery_ownership.py": "9bd052810ee7299a202bbac332d19c3b137e0bd507216f9296ba46f4ad07cee1",
+    "scripts/lab_ownership_verify.py": "5eaca97976eee9a068512a21ffc5fb74383e18aa6f91c6188f71de67a7965dbb"
+  },
+  "limits": [
+    "Installed backend/CLI/runtime",
+    "No access activation, live publication or new 48-hour profile",
+    "Private source journals are local provenance, not signatures against a malicious root operator"
+  ],
+  "installed_source_sha256": {
+    "backend/app/services/recovery_ownership.py": "d6db5fed5573a89a3c3e7acf28be8fa580c472dea47b936e08f5444bb3b389a0",
+    "scripts/recovery_ownership.py": "9637a12c79c595ac827cdbeb48ea85d40dcb67fbc40f047fdd1f29b330d9010b",
+    "backend/tests/test_recovery_ownership.py": "9bd052810ee7299a202bbac332d19c3b137e0bd507216f9296ba46f4ad07cee1"
+  },
+  "post_reboot_verification": {
+    "installed_ownership_before_and_after_upgrade_verified": true,
+    "earlier_private_credentials_verified": true,
+    "no_new_main_samba_credentials": true,
+    "access_enabled": false,
+    "activation_authorized": false
+  },
+  "post_reboot_at_utc": "2026-11-26T16:05:19.736969+00:00",
+  "postboot_harness_sha256": "997c2ddb6cbe1680e86967bde0dbb32eed20160b865796b2c98845ee307fae21"
+}

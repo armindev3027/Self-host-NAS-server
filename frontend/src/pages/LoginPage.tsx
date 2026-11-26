@@ -1,5 +1,5 @@
 import { Eye, EyeOff } from "lucide-react";
-import { useState, type FormEvent } from "react";
+import { useEffect, useState, type FormEvent } from "react";
 import { apiFetch } from "../api/client";
 import { SquircleIcon } from "../components/SquircleIcon";
 import { ThemeLangBar } from "../components/ThemeLangBar";
@@ -7,25 +7,35 @@ import { useI18n } from "../i18n";
 
 export function LoginPage({
   initialized,
+  setupTokenRequired = false,
   appName,
   onSuccess,
 }: {
   initialized: boolean;
+  setupTokenRequired?: boolean;
   appName: string;
   onSuccess: () => void;
 }) {
-  const { t } = useI18n();
+  const { t, lang } = useI18n();
   const [username, setUsername] = useState("admin");
   const [password, setPassword] = useState("");
   const [confirm, setConfirm] = useState("");
   const [showPass, setShowPass] = useState(false);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  const [setupToken, setSetupToken] = useState(() => new URLSearchParams(window.location.hash.slice(1)).get("setup") || "");
+  useEffect(() => {
+    const values = new URLSearchParams(window.location.hash.slice(1));
+    if (values.has("setup")) {
+      values.delete("setup");
+      window.history.replaceState(null, "", window.location.pathname + window.location.search + (values.toString() ? "#" + values.toString() : ""));
+    }
+  }, []);
 
   const onSubmit = async (e: FormEvent) => {
     e.preventDefault();
     setError("");
-    if (!initialized && password.length < 3) {
+    if (!initialized && password.length < 12) {
       setError(t.auth.minLen);
       return;
     }
@@ -37,7 +47,7 @@ export function LoginPage({
     try {
       await apiFetch(initialized ? "/api/auth/login" : "/api/auth/setup", {
         method: "POST",
-        body: JSON.stringify({ username: username.trim(), password }),
+        body: JSON.stringify({ username: username.trim(), password, ...(!initialized && setupTokenRequired ? { setup_token: setupToken.trim() } : {}) }),
       });
       onSuccess();
     } catch (err) {
@@ -65,6 +75,11 @@ export function LoginPage({
         </div>
 
         <p className="page-sub">{initialized ? t.auth.loginSub : t.auth.createSub}</p>
+        {!initialized && setupTokenRequired && <div className="field">
+          <label htmlFor="auth-setup-token">{lang === "fa" ? "کد نصب" : "Installation code"}</label>
+          <input id="auth-setup-token" className="input" type="password" autoComplete="off" value={setupToken} maxLength={128} required onChange={e => setSetupToken(e.target.value)} />
+          <p className="field-hint">{lang === "fa" ? "لینک خصوصی انتهای نصب، این کد را خودکار وارد می‌کند. کد فقط برای ساخت اولین حساب است و نباید آن را منتشر کنید." : "The private link at the end of installation fills this code. It only creates the first owner; keep it private."}</p>
+        </div>}
 
         <div className="field">
           <label htmlFor="auth-user">{t.auth.username}</label>
@@ -92,7 +107,7 @@ export function LoginPage({
               className="input"
               autoComplete={initialized ? "current-password" : "new-password"}
               required
-              minLength={initialized ? undefined : 3}
+              minLength={initialized ? undefined : 12}
               value={password}
               onChange={(e) => setPassword(e.target.value)}
             />
@@ -117,7 +132,7 @@ export function LoginPage({
               className="input"
               autoComplete="new-password"
               required
-              minLength={3}
+              minLength={12}
               value={confirm}
               onChange={(e) => setConfirm(e.target.value)}
             />

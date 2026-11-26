@@ -1,0 +1,35 @@
+{
+  "recorded_at_utc": "2026-11-26T07:00:29.454550+00:00",
+  "passed_bounded_cases": true,
+  "production_nas_contacted": false,
+  "simultaneous_native_smb_clients": 3,
+  "pre_backup_upload_download_pairs": 48,
+  "shared_renames": 12,
+  "shared_deletes": 12,
+  "successful_post_resume_upload_download_pairs": 3,
+  "private_share_and_parent_alias_isolation_verified": true,
+  "all_three_writes_during_actual_quiescence_refused": true,
+  "scheduled_mirror_generation_verified": true,
+  "source_final_hashes_verified": 39,
+  "verified_backup_files_recovered_on_second_vm": 36,
+  "source_config_restored": true,
+  "filebrowser_recovered_accounts": 3,
+  "filebrowser_source_container_removed_before_recovery": true,
+  "native_production_source_fingerprints_still_match": true,
+  "source_sha256": {
+    "scripts/lab_concurrent_smb.py": "08e4fd72fbde5ccac87eb28eaa5306a0e4a01ceb80433fc402b336b1e1d853f3",
+    "scripts/filebrowser_recovery_drill.py": "5075cf4ff9d2c2c820fe886d440fa02e4549b8ff3423e833e70c3eefd939eb09"
+  },
+  "evidence": [
+    "concurrent-smb-cross-host.json",
+    "filebrowser-recovery.json"
+  ],
+  "remaining_boundaries": [
+    "This is not complete automatic NAS disaster recovery or restoration of Samba/Linux identities and password state",
+    "The external bundle control-file selection currently covers Hub config/environment/stack definitions; it does not export Samba passdb or a full Linux identity map",
+    "FileBrowser non-owner path scopes are not proven merely by successful account logins",
+    "Distinct filenames are used; arbitrary simultaneous edits of the same file are not claimed atomic",
+    "The heavy Immich rerun was not attempted on the current host: approximately 8 GiB free is below its 25 GiB guard; earlier separate same-version evidence remains",
+    "Synthetic virtual devices share host hardware; no actual phone data or physical-controller fault claim"
+  ]
+}

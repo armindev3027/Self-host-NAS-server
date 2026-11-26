@@ -1,0 +1,81 @@
+{
+  "state": "interrupted",
+  "phase": "stopped",
+  "started_at_utc": "2026-11-22T20:51:29.793152+00:00",
+  "requested_hours": 48.0,
+  "interval_seconds": 900,
+  "required_rounds": 192,
+  "completed_rounds": 11,
+  "passed_test_executions": 462,
+  "recent_rounds": [
+    {
+      "round": 1,
+      "tests": 42,
+      "duration_seconds": 99.07
+    },
+    {
+      "round": 2,
+      "tests": 42,
+      "duration_seconds": 95.94
+    },
+    {
+      "round": 3,
+      "tests": 42,
+      "duration_seconds": 97.45
+    },
+    {
+      "round": 4,
+      "tests": 42,
+      "duration_seconds": 97.3
+    },
+    {
+      "round": 5,
+      "tests": 42,
+      "duration_seconds": 94.7
+    },
+    {
+      "round": 6,
+      "tests": 42,
+      "duration_seconds": 96.07
+    },
+    {
+      "round": 7,
+      "tests": 42,
+      "duration_seconds": 97.61
+    },
+    {
+      "round": 8,
+      "tests": 42,
+      "duration_seconds": 95.48
+    },
+    {
+      "round": 9,
+      "tests": 42,
+      "duration_seconds": 94.1
+    },
+    {
+      "round": 10,
+      "tests": 42,
+      "duration_seconds": 94.91
+    },
+    {
+      "round": 11,
+      "tests": 42,
+      "duration_seconds": 95.43
+    }
+  ],
+  "production_data_used": false,
+  "limits": [
+    "Periodic real Restic/rsync/tar tests on synthetic temporary files; physical mounts/systemd writer boundaries are stubbed",
+    "A completed profile is not a statistical 99 percent reliability claim",
+    "Host/Docker pause, source changes or insufficient rounds invalidate completion"
+  ],
+  "updated_at_utc": "2026-11-23T08:48:54.710742+00:00",
+  "elapsed_seconds": 9458.5,
+  "container_running": false,
+  "completed_profile": false,
+  "continuity_verified": false,
+  "wall_vs_monotonic_difference_seconds": 33586.42,
+  "stop_reason": "Unexplained wall-clock/active-time discontinuity; interrupted before updating continuity detection",
+  "as_of_utc": "2026-11-23T08:49:15.751099+00:00"
+}

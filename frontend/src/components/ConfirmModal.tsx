@@ -1,5 +1,5 @@
 import { AlertTriangle, ShieldAlert } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useLayoutEffect, useState } from "react";
 import { useI18n } from "../i18n";
 import { DialogModal } from "./DialogModal";
 
@@ -33,7 +33,9 @@ export function ConfirmModal({
 
   const needsTwoStep = requireSecondStep ?? danger;
 
-  useEffect(() => {
+  // Reset before the dialog can receive a click. A passive effect could
+  // otherwise erase a fast user's acknowledgement after it was checked.
+  useLayoutEffect(() => {
     if (open) {
       setStepTwoChecked(false);
     }

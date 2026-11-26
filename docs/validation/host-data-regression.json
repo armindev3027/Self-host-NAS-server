@@ -1,0 +1,50 @@
+{
+  "recorded_at_utc": "2026-11-26T07:53:33.329862+00:00",
+  "passed": true,
+  "production_nas_contacted": false,
+  "linux_suites": {
+    "root": {
+      "passed": 384,
+      "skipped": 0,
+      "log_sha256": "6e8a7f2ecf36d42e8e3887bbca3afd487e6766731a9bcfb6eee573ad38f12ec8",
+      "skip_reason": null
+    },
+    "ordinary_user": {
+      "passed": 383,
+      "skipped": 1,
+      "log_sha256": "b36d8ef4089ae53ce89f0dbd00e3db9d9c44eb57a84515ac90adbefc1b458de3",
+      "skip_reason": "Requires an actual root-owned pairing installation file"
+    }
+  },
+  "focused_host_recovery_tests": 28,
+  "network": "none",
+  "repository_mount": "read-only",
+  "container_root": "read-only",
+  "writable_tmpfs": {
+    "/tmp": "512 MiB",
+    "/var/tmp": "8 MiB executable test shims",
+    "/limited": "8 MiB full-disk fixture"
+  },
+  "image": "selfhost-nas-reliability:20261122",
+  "image_id": "sha256:e124e7850ec1b4f4cade1ef702442aabacc5182dcf13165ddf9bfed72bf738de",
+  "source_sha256": {
+    "backend/app/services/host_recovery.py": "5a0bc910db96afa6e8bb544c08e187ea12cf00cfb29bff0150aff6d3c6482a0a",
+    "backend/tests/test_host_recovery.py": "f9116fe285e47578454e1a22f1f2bec8a3fc561baff0ab9771b3fcfa77dfc8a1",
+    "scripts/host_recovery.py": "f254a80bf6938f6a16b4b5a111266ee970a2c69b4c3ba4fdbf18ce30dfe53b81",
+    "scripts/lab_host_data_recovery.py": "2f5ad1f422e5a8efcc0a7c279bd22a8827f7170b131cac9c7ee1bf7d88a5a29d",
+    "scripts/export_lab_evidence.py": "30aa7f0d3fa2af5b43f0c945da6bd1d215be155fc86644c1d0d3b2e715ec756c"
+  },
+  "late_change_regression": {
+    "reproduced_before_fix": true,
+    "fixed_and_tested": true,
+    "failure": "Earlier dataset changed during final dataset hashing could otherwise pass group completion",
+    "fix": "Final inventory and filesystem identity recheck across every dataset after all content hashes"
+  },
+  "owned_vms_powered_off": true,
+  "new_revision_installed_as_native_release": false,
+  "limits": [
+    "Native current-source CLI evidence is separate from previous installed-release matches",
+    "Earlier 48-hour profile is for its recorded previous revision",
+    "Verified private dataset copies do not activate accounts, ACLs, applications, databases or a full host"
+  ]
+}

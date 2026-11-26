@@ -29,7 +29,8 @@ export function SambaUserModal({
   const [password, setPassword] = useState("");
   const [showPass, setShowPass] = useState(false);
   const [createPriv, setCreatePriv] = useState(true);
-  const [syncFb, setSyncFb] = useState(true);
+  const [syncFb, setSyncFb] = useState(false);
+  const [resetWeb2fa, setResetWeb2fa] = useState(false);
   const [shareNames, setShareNames] = useState<string[]>([]);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
@@ -40,7 +41,8 @@ export function SambaUserModal({
     setPassword("");
     setShowPass(false);
     setCreatePriv(true);
-    setSyncFb(true);
+    setSyncFb(false);
+    setResetWeb2fa(false);
     if (mode === "access" && targetUser) {
       setShareNames(targetUser.allowed_shares.map((s) => s.name));
     } else {
@@ -61,7 +63,7 @@ export function SambaUserModal({
       if (mode === "password" && targetUser) {
         const res = await apiFetch<{ message: string }>(`/api/shares/users/${encodeURIComponent(targetUser.username)}/password`, {
           method: "PUT",
-          body: JSON.stringify({ new_password: password, sync_filebrowser: syncFb }),
+          body: JSON.stringify({ new_password: password, sync_filebrowser: syncFb, confirmed_reset_filebrowser_2fa: resetWeb2fa }),
         });
         onSaved(res.message);
       } else if (mode === "access" && targetUser) {
@@ -79,6 +81,7 @@ export function SambaUserModal({
             create_private_share: createPriv,
             share_names: shareNames,
             sync_filebrowser: syncFb,
+            confirmed_reset_filebrowser_2fa: resetWeb2fa,
           }),
         });
         onSaved(res.message);
@@ -109,7 +112,7 @@ export function SambaUserModal({
       footer={
         <>
           <button type="button" className="btn" onClick={onClose} disabled={busy}>{t.common.cancel}</button>
-          <button type="submit" form={formId} className="btn btn-primary" disabled={busy}>{t.common.save}</button>
+          <button type="submit" form={formId} className="btn btn-primary" disabled={busy || syncFb && !resetWeb2fa}>{t.common.save}</button>
         </>
       }
     >
@@ -146,7 +149,7 @@ export function SambaUserModal({
                 type={showPass ? "text" : "password"}
                 className="input"
                 required
-                minLength={3}
+                minLength={12}
                 autoComplete="new-password"
                 aria-describedby="smb-p-hint"
                 value={password}
@@ -164,6 +167,8 @@ export function SambaUserModal({
             </div>
           </div>
         )}
+
+
 
         {(mode === "create" || mode === "access") && (
           <fieldset style={{ border: "1px solid var(--border-hairline)", borderRadius: "var(--radius-sm)", padding: "0.75rem" }}>
@@ -232,6 +237,11 @@ export function SambaUserModal({
             <span style={{ fontSize: "0.84rem" }}>{t.shares.syncFbLabel}</span>
           </label>
         )}
+
+        {syncFb && (mode === "create" || mode === "password") && <label>
+          <input type="checkbox" checked={resetWeb2fa} onChange={e => setResetWeb2fa(e.target.checked)} />
+          {lang === "fa" ? "تأیید می‌کنم بازیابی حساب مالک، ورود دومرحله‌ای FileBrowser را بازنشانی می‌کند؛ برای تغییر معمول رمز از تنظیمات FileBrowser استفاده می‌کنم." : "I confirm owner account recovery resets FileBrowser two-factor authentication. For an ordinary password change, use FileBrowser Settings."}
+        </label>}
 
         {err && <div className="badge badge-danger">{err}</div>}
       </form>

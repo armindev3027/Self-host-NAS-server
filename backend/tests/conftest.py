@@ -11,6 +11,16 @@ from fastapi.testclient import TestClient
 from app.main import app
 
 
+@pytest.fixture(autouse=True)
+def operation_state(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.setenv("SELFHOST_NAS_STATE_DIR", str(tmp_path / "operation-state"))
+    monkeypatch.setattr("app.services.capacity_guard.available_bytes", lambda _: 100 * 1024**3)
+    monkeypatch.setattr('app.config.reconcile_storage_runtime',lambda record: None)
+    from app.services import backup_service, stack_orchestrator
+    monkeypatch.setattr(backup_service, "_VERIFY_STATE", {"running": False, "phase": "", "ts": 0.0, "result": None, "error": None})
+    monkeypatch.setattr(stack_orchestrator, "_DEPLOY_STATE", {"running": False, "phase": "", "message": "", "error": None, "ts": 0.0, "results": {}})
+
+
 @pytest.fixture()
 def cfg_env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     cfg_file = tmp_path / "config.yaml"

@@ -1,0 +1,100 @@
+{
+  "recorded_at_utc": "2026-11-26T09:27:28.958613+00:00",
+  "passed": true,
+  "production_nas_contacted": false,
+  "native_environments": {
+    "ubuntu": {
+      "installed_source_files_matching_workspace": 136,
+      "installed_recovery_tests": {
+        "passed": true,
+        "tests": 92,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 0,
+        "restic_version": "restic 0.16.4 compiled with go1.22.2 on linux/amd64",
+        "installed_sha256": {
+          "backend/app/services/host_recovery.py": "5a0bc910db96afa6e8bb544c08e187ea12cf00cfb29bff0150aff6d3c6482a0a",
+          "backend/app/services/samba_identity.py": "06ba867582ea10551024af99694615a4d750411dc6e2c46327491ebfe2fca6e9",
+          "backend/app/services/encrypted_backup.py": "5e32081da993ff46c0678b518611e4323256a7f78214f84f9ca4756cb9db7d9e",
+          "scripts/host_recovery.py": "f254a80bf6938f6a16b4b5a111266ee970a2c69b4c3ba4fdbf18ce30dfe53b81",
+          "backend/app/services/recovery_ownership.py": "73eea1dba7a55bf7847fc3c741ca53c1de8c1aefefe052ed6cd6ab3241f593ac",
+          "scripts/recovery_ownership.py": "226cef5d45c9c6050b03e88e5878b61b3503e24fc79ff1606a1ea1c7adb2118d"
+        },
+        "scope": "Actual installed test files, backend and Python runtime; synthetic private temporary data; does not activate recovered services"
+      },
+      "post_update_reboot_passed": true,
+      "privilege_boundary_passed": true,
+      "frontend_tests_passed": true,
+      "owned_vm_powered_off": true,
+      "export_sha256": "0063dca7a0a3afe09ec2765bfd9c599f5c9c8f2a0a9a17f36103ce0137ff4de2"
+    },
+    "debian12": {
+      "installed_source_files_matching_workspace": 136,
+      "installed_recovery_tests": {
+        "passed": true,
+        "tests": 92,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 0,
+        "restic_version": "restic 0.14.0 compiled with go1.19.8 on linux/amd64",
+        "installed_sha256": {
+          "backend/app/services/host_recovery.py": "5a0bc910db96afa6e8bb544c08e187ea12cf00cfb29bff0150aff6d3c6482a0a",
+          "backend/app/services/samba_identity.py": "06ba867582ea10551024af99694615a4d750411dc6e2c46327491ebfe2fca6e9",
+          "backend/app/services/encrypted_backup.py": "5e32081da993ff46c0678b518611e4323256a7f78214f84f9ca4756cb9db7d9e",
+          "scripts/host_recovery.py": "f254a80bf6938f6a16b4b5a111266ee970a2c69b4c3ba4fdbf18ce30dfe53b81",
+          "backend/app/services/recovery_ownership.py": "73eea1dba7a55bf7847fc3c741ca53c1de8c1aefefe052ed6cd6ab3241f593ac",
+          "scripts/recovery_ownership.py": "226cef5d45c9c6050b03e88e5878b61b3503e24fc79ff1606a1ea1c7adb2118d"
+        },
+        "scope": "Actual installed test files, backend and Python runtime; synthetic private temporary data; does not activate recovered services"
+      },
+      "post_update_reboot_passed": true,
+      "privilege_boundary_passed": true,
+      "frontend_tests_passed": true,
+      "owned_vm_powered_off": true,
+      "export_sha256": "36b1eb153d0e17c70dea5a16704093c4b657a32ecf9f5dc66d0761e10553c0a6"
+    }
+  },
+  "full_linux_suites": {
+    "root": {
+      "passed": 408,
+      "skipped": 0,
+      "log_sha256": "598f30209da259b4261055ba471043f1243e90f8d0af1b58244c376ec3091525",
+      "skip_reasons": {}
+    },
+    "ordinary_user": {
+      "passed": 402,
+      "skipped": 6,
+      "log_sha256": "2b96a32a541421276c4ce95f2ccef764b695b4c725f30376b330f75202e70ac3",
+      "skip_reasons": {
+        "actual_chown_requires_root": 5,
+        "actual_root_owned_pairing_fixture": 1
+      }
+    }
+  },
+  "focused_private_ownership_cases": 24,
+  "native_private_homes": 3,
+  "installed_native_proof_sha256": "75e76d09bf530c2bfc4b53ad828d4a36c1c60f618e81e529f4b969fbff5d36ad",
+  "source_sha256": {
+    "backend/app/services/recovery_ownership.py": "73eea1dba7a55bf7847fc3c741ca53c1de8c1aefefe052ed6cd6ab3241f593ac",
+    "backend/tests/test_recovery_ownership.py": "b30db7ea7a3c71f1871281393efcc21c1a7fca286db9b1caab579d550bd1666b",
+    "scripts/recovery_ownership.py": "226cef5d45c9c6050b03e88e5878b61b3503e24fc79ff1606a1ea1c7adb2118d",
+    "scripts/lab_recovery_ownership.py": "89f49cc397c3f987385ad5dbd0c6a9b0cfe595408b2fbe5d1e92195321b1cf67",
+    "scripts/lab_installed_recovery_tests.py": "72877ad7724cafdabd77649e233802bf6c5555c50ee82d2c63a10dfc6656409c"
+  },
+  "regression_environment": {
+    "network": "none",
+    "container_and_repository": "read-only",
+    "full_disk_fixture": "8 MiB disposable tmpfs"
+  },
+  "normalization_policy": "Owner-only copies behind a root-owned 0700 gate; not arbitrary original ACL restoration",
+  "observed_harness_followups": [
+    "Original managed private shares have 0775 masks and self force-user directives; explicit supported directives are normalized, arbitrary directives refused",
+    "The private single-disk live root was intentionally not relaxed; real owner/cross-user probes used a temporary bind alias that was removed"
+  ],
+  "limits": [
+    "No production access, account creation, share publication, credential or app/database/session activation",
+    "POSIX permission probes and SIGKILL are not complete hardware/power-loss coverage",
+    "Earlier 48-hour result is revision-specific and does not cover this newly added module",
+    "Independent security review, novice usability and real hardware validation remain separate gates"
+  ]
+}

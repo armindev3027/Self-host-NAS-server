@@ -43,11 +43,13 @@ export function OverviewPage({
   onRefresh,
   onNavigate,
   onNotify,
+  owner = false,
 }: {
   data: OverviewResponse;
   onRefresh: () => void;
   onNavigate: (p: PageKey) => void;
   onNotify?: (msg: string) => void;
+  owner?: boolean;
 }) {
   const { lang, t } = useI18n();
   const [copiedIp, setCopiedIp] = useState(false);
@@ -119,14 +121,18 @@ export function OverviewPage({
             <QrCode size={14} aria-hidden="true" />
             <span>{t.common.quickConnect}</span>
           </button>
-          <button type="button" className="btn btn-sm" onClick={() => setPowerModal("reboot")}>
-            <RotateCcw size={14} aria-hidden="true" />
-            <span className="hide-mobile">{t.common.rebootServer}</span>
-          </button>
-          <button type="button" className="btn btn-sm btn-danger" onClick={() => setPowerModal("poweroff")}>
-            <Power size={14} aria-hidden="true" />
-            <span className="hide-mobile">{t.common.poweroffServer}</span>
-          </button>
+          {owner && (
+            <>
+              <button type="button" className="btn btn-sm" onClick={() => setPowerModal("reboot")}>
+                <RotateCcw size={14} aria-hidden="true" />
+                <span className="hide-mobile">{t.common.rebootServer}</span>
+              </button>
+              <button type="button" className="btn btn-sm btn-danger" onClick={() => setPowerModal("poweroff")}>
+                <Power size={14} aria-hidden="true" />
+                <span className="hide-mobile">{t.common.poweroffServer}</span>
+              </button>
+            </>
+          )}
           <button type="button" className="btn btn-sm" onClick={onRefresh}>
             <RefreshCw size={14} aria-hidden="true" />
             <span>{t.common.refresh}</span>

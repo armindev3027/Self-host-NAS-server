@@ -1,0 +1,39 @@
+{
+  "passed": true,
+  "source_tree_only": true,
+  "private_same_namespace_native_merge": {
+    "passed": true,
+    "proof": {
+      "format": 1,
+      "private_merge_verified": true,
+      "existing_accounts": 2,
+      "added_accounts": 1,
+      "candidate_fingerprint": "7912269205c22fe3ce54fcc7e6b70d9bf975f2b799dbb81a3576aa0bd1578e31",
+      "activation_authorized": false,
+      "access_enabled": false
+    },
+    "all_existing_TDB_key_values_preserved": true,
+    "source_TDB_key_values_unchanged": true,
+    "fresh_process_exact_readback": true
+  },
+  "conflict": {
+    "conflict_refused_without_write": true
+  },
+  "sigkill_after_native_add_leaves_unsealed_clone": true,
+  "main_configuration_original_bundle_and_protected_file_unchanged": true,
+  "access_enabled": false,
+  "production_nas_contacted": false,
+  "variant": "ubuntu",
+  "recorded_at_utc": "2026-11-26T20:42:07.196478+00:00",
+  "source_sha256": {
+    "backend/app/services/samba_candidate_merge.py": "6b8d5cfaf63ffcc1cc7ef5077e041b9b7838c3467a1f7a9bdf8ce5ffaf3bf9a6",
+    "backend/app/services/samba_policy.py": "04fe183c33865d3b63262d8850b0a1034a0dfe88125f5493374e227cfa0146e0",
+    "backend/app/services/samba_policy_restore.py": "0aae88436dee73e6f9babd41d096f0e9f6179555102fe125a1fb5cfaf1824171",
+    "scripts/lab_samba_candidate_merge.py": "5415c7fbe51548d0d963aa5ad197726e8fab764ad06c0b6133c9f878dabf6e4d"
+  },
+  "limits": [
+    "Same-namespace private clones only; no SID translation or actual cross-host recovered-user merge",
+    "No main passdb/service publication, local UID/GID mapping workflow or completion marker integration",
+    "SIGKILL is not reboot/physical power loss; no installed upgrade or reliability percentage"
+  ]
+}

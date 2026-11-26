@@ -1,0 +1,38 @@
+{
+  "passed": true,
+  "source_tree_only": true,
+  "actual_encrypted_staging": true,
+  "matching_accounts": 3,
+  "fresh_locked_accounts_created_for_both_mappings": 6,
+  "matching_inputs_report_blockers_exit_2": true,
+  "independently_valid_other_mapping_refused_exit_1": true,
+  "active_operation_refused_exit_1": true,
+  "private_data_credentials_and_journal_unchanged": true,
+  "main_samba_configuration_credentials_and_live_root_unchanged": true,
+  "blocker_codes": [
+    "additional_source_shares_not_restored",
+    "ancestor_access_not_prepared",
+    "publication_transaction_not_implemented",
+    "source_account_policies_not_captured"
+  ],
+  "access_enabled": false,
+  "activation_authorized": false,
+  "staging_directory": "/srv/selfhost-nas/Credentials-Test-4982abb86f674cb78d5ed5460d49b8e0/Recovered",
+  "account_journal": "/srv/selfhost-nas/Activation-Assessment-0305118330c0455d8d240303efee6962/state/recovery-accounts/d52ca69b58a84e16832c450477c2d316.json",
+  "ownership_journal": "/srv/selfhost-nas/Activation-Assessment-0305118330c0455d8d240303efee6962/state/recoveries/5ed8285770124026a6dc08a34580c895.ownership.json",
+  "credential_bundle": "credentials",
+  "recorded_at_utc": "2026-11-26T16:24:34.800499+00:00",
+  "variant": "debian12",
+  "production_nas_contacted": false,
+  "source_sha256": {
+    "backend/app/services/recovery_activation.py": "18bf722be583ddb2edd8295fabfb86e4325d6584950859f876f0e27bd6145c99",
+    "scripts/recovery_activation.py": "c4a6709c9f5128dd73fde7c64fb1bee3de7f4ed49d78cdcbc0d8470ed1c91f8d",
+    "backend/tests/test_recovery_activation.py": "5f1889d8d0c89e04280ddb3ff91d10932021492415539cdc4b9244d257e469d4",
+    "scripts/lab_activation_assessment.py": "ede475e48d52ecd22f41354cc659d44d9e15e6eb97dcfae9ec8850d1bffe122c"
+  },
+  "limits": [
+    "Source-tree assessment and preparation using installed Python runtime; no installed-release upgrade",
+    "Missing account-policy capture deliberately blocks activation; live publication is not implemented",
+    "No network account access is enabled and no new 48-hour/physical-power-loss proof is claimed"
+  ]
+}

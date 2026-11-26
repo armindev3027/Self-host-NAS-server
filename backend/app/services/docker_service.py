@@ -6,8 +6,10 @@ import json
 import re
 from typing import Any
 
-from ..config import HubConfig
+from ..config import HubConfig, load_config
+from .protected_storage import assert_container_runtime_writable, verify_pool_identities
 from .runner import run_cmd
+from .capacity_guard import require_configured_capacity
 
 _NAME_RE = re.compile(r"^[a-zA-Z0-9_.-]+$")
 
@@ -52,7 +54,7 @@ def list_containers(cfg: HubConfig) -> list[dict[str, Any]]:
             "image": item.get("Image", ""),
             "state": state,
             "status": status_txt,
-            "healthy": "healthy" in status_txt.lower() or (state == "running" and "unhealthy" not in status_txt.lower()),
+            "healthy": state == "running" and not re.search(r"\b(unhealthy|starting)\b", status_txt.lower()),
             "ports": item.get("Ports", ""),
             "cpu": stat.get("CPUPerc", "0%"),
             "mem": stat.get("MemUsage", "-"),
@@ -64,6 +66,14 @@ def list_containers(cfg: HubConfig) -> list[dict[str, Any]]:
 def control_container(name: str, action: str) -> tuple[bool, str]:
     if not _NAME_RE.match(name) or action not in ("start", "stop", "restart"):
         return False, "Invalid container name or action"
+    cfg = load_config()
+    allowed = {cfg.modules.filebrowser.container, cfg.modules.immich.server_container, cfg.modules.immich.postgres_container, *cfg.modules.immich.containers, "selfhost-nas-caddy"}
+    if name not in allowed:
+        return False, "Container is not registered with this NAS"
+    if action in ("start", "restart"):
+        verify_pool_identities(cfg)
+        assert_container_runtime_writable(cfg)
+        require_configured_capacity(cfg)
     res = run_cmd(["docker", action, name], timeout=45)
     if res.returncode == 0:
         return True, f"Container '{name}' {action} succeeded"
@@ -97,6 +107,10 @@ def list_systemd_units(units: list[str]) -> list[dict[str, Any]]:
 def control_systemd_unit(unit: str, action: str, allowlist: list[str]) -> tuple[bool, str]:
     if unit not in allowlist or action not in ("start", "stop", "restart"):
         return False, "Unit not allowlisted or invalid action"
+    if action in ("start", "restart"):
+        cfg = load_config()
+        verify_pool_identities(cfg)
+        require_configured_capacity(cfg)
     res = run_cmd(["systemctl", action, unit], timeout=25)
     if res.returncode == 0:
         return True, f"Unit '{unit}' {action} succeeded"

@@ -1,0 +1,128 @@
+{
+  "recorded_at_utc": "2026-11-22T07:02:25.471499+00:00",
+  "passed": true,
+  "production_nas_contacted": false,
+  "native_source_files_matching_workspace_per_vm": 130,
+  "native_successful_real_copy_cycles_total": 96,
+  "native_expected_corruption_refusals_total": 24,
+  "native_expected_simulated_writer_resumption_refusals_total": 12,
+  "native_cycle_test_rounds_per_os": 2,
+  "native_tests_per_cycle_round": 17,
+  "frontend_request_unit_tests": 15,
+  "accepted_backup_response_loss_browser_test_passed": true,
+  "mobile_emulated_languages": [
+    "fa",
+    "en"
+  ],
+  "authenticated_workloads": {
+    "ubuntu": {
+      "passed": true,
+      "duration_seconds": 180.23,
+      "requests": 576,
+      "failures": 0,
+      "endpoint_counts": {
+        "/api/auth/state": 72,
+        "/api/system/overview": 72,
+        "/api/storage/overview": 72,
+        "/api/services/list": 72,
+        "/api/backups/summary": 72,
+        "/api/storage/protected": 72,
+        "/api/shares/overview": 72,
+        "/api/operations": 72
+      },
+      "latency_seconds": {
+        "median": 0.066,
+        "p95": 0.336,
+        "max": 0.595
+      },
+      "processes_before": {
+        "selfhost-nas.service": {
+          "pid": 4997,
+          "rss_kib": 34312
+        },
+        "selfhost-nas-core.service": {
+          "pid": 4995,
+          "rss_kib": 58308
+        }
+      },
+      "processes_after": {
+        "selfhost-nas.service": {
+          "pid": 4997,
+          "rss_kib": 34316
+        },
+        "selfhost-nas-core.service": {
+          "pid": 4995,
+          "rss_kib": 58412
+        }
+      },
+      "peak_sampled_rss_kib": {
+        "selfhost-nas.service": 34316,
+        "selfhost-nas-core.service": 58412
+      },
+      "management_pids_unchanged": true,
+      "original_sha256_unchanged": "01a4d51520c615e5857b2c70b4b03019af90b65685afc2ddd430b06c713dd59d",
+      "scope": "Bounded repeated authenticated reads with process and file-hash checks. No retry hides failures. This is not a multi-day soak, large-library workload or hardware test."
+    },
+    "debian": {
+      "passed": true,
+      "duration_seconds": 180.32,
+      "requests": 595,
+      "failures": 0,
+      "endpoint_counts": {
+        "/api/auth/state": 75,
+        "/api/system/overview": 75,
+        "/api/storage/overview": 75,
+        "/api/services/list": 74,
+        "/api/backups/summary": 74,
+        "/api/storage/protected": 74,
+        "/api/shares/overview": 74,
+        "/api/operations": 74
+      },
+      "latency_seconds": {
+        "median": 0.086,
+        "p95": 0.278,
+        "max": 0.429
+      },
+      "processes_before": {
+        "selfhost-nas.service": {
+          "pid": 2995,
+          "rss_kib": 33508
+        },
+        "selfhost-nas-core.service": {
+          "pid": 2993,
+          "rss_kib": 60100
+        }
+      },
+      "processes_after": {
+        "selfhost-nas.service": {
+          "pid": 2995,
+          "rss_kib": 33508
+        },
+        "selfhost-nas-core.service": {
+          "pid": 2993,
+          "rss_kib": 60572
+        }
+      },
+      "peak_sampled_rss_kib": {
+        "selfhost-nas.service": 33508,
+        "selfhost-nas-core.service": 62304
+      },
+      "management_pids_unchanged": true,
+      "original_sha256_unchanged": "01a4d51520c615e5857b2c70b4b03019af90b65685afc2ddd430b06c713dd59d",
+      "scope": "Bounded repeated authenticated reads with process and file-hash checks. No retry hides failures. This is not a multi-day soak, large-library workload or hardware test."
+    }
+  },
+  "total_successful_authenticated_reads": 1171,
+  "errors": 0,
+  "post_upgrade_reboots_and_browser_smoke_passed": [
+    "ubuntu",
+    "debian"
+  ],
+  "limits": [
+    "Bounded three-minute workload per VM and short copy cycles, not a multi-day soak",
+    "Synthetic files/accounts only; actual NAS and phone data untouched",
+    "Repeated-copy fault modules stub mount identity/service boundaries; separate actual Ubuntu SMB scheduled-mirror test covers native pause/resume and clock-order retention",
+    "Emulated mobile viewport in Edge, not physical phone or comprehensive accessibility/usability testing",
+    "No statistical claim of 99 percent overall reliability"
+  ]
+}

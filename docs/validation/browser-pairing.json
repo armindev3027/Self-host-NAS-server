@@ -1,0 +1,14 @@
+{
+  "passed": true,
+  "browser": "157.0.4341.60",
+  "native_pairing_required": true,
+  "uninvited_setup_rejected": true,
+  "private_fragment_autofilled_and_removed": true,
+  "paired_owner_authenticated": true,
+  "code_reuse_rejected": true,
+  "code_not_in_local_storage": true,
+  "production_data_used": false,
+  "limitations": [
+    "Separate fresh application configuration on the owned Ubuntu VM; not a new OS installation"
+  ]
+}

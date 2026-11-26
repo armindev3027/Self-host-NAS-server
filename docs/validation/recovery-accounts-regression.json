@@ -1,0 +1,112 @@
+{
+  "recorded_at_utc": "2026-11-26T13:27:42.938146+00:00",
+  "passed": true,
+  "production_nas_contacted": false,
+  "full_linux_suites": {
+    "root": {
+      "passed": 432,
+      "skipped": 0,
+      "log_sha256": "76acc696834892df73a954f33572f370b7cb924c542ab32d503c764d65441b82",
+      "skip_reasons": {}
+    },
+    "ordinary_user": {
+      "passed": 426,
+      "skipped": 6,
+      "log_sha256": "32b4e5ad84cc2bf5b0f6b1667f7a7e326ef2e6379ec2205fc62f8d67a068c53f",
+      "skip_reasons": {
+        "actual_chown_requires_root": 5,
+        "root_owned_pairing_fixture": 1
+      }
+    }
+  },
+  "native_environments": {
+    "ubuntu": {
+      "selected_installed_production_files_match": 138,
+      "installed_recovery_cases": {
+        "passed": true,
+        "tests": 116,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 0,
+        "restic_version": "restic 0.16.4 compiled with go1.22.2 on linux/amd64",
+        "installed_sha256": {
+          "backend/app/services/host_recovery.py": "5a0bc910db96afa6e8bb544c08e187ea12cf00cfb29bff0150aff6d3c6482a0a",
+          "backend/app/services/samba_identity.py": "06ba867582ea10551024af99694615a4d750411dc6e2c46327491ebfe2fca6e9",
+          "backend/app/services/encrypted_backup.py": "5e32081da993ff46c0678b518611e4323256a7f78214f84f9ca4756cb9db7d9e",
+          "scripts/host_recovery.py": "f254a80bf6938f6a16b4b5a111266ee970a2c69b4c3ba4fdbf18ce30dfe53b81",
+          "backend/app/services/recovery_ownership.py": "73eea1dba7a55bf7847fc3c741ca53c1de8c1aefefe052ed6cd6ab3241f593ac",
+          "scripts/recovery_ownership.py": "226cef5d45c9c6050b03e88e5878b61b3503e24fc79ff1606a1ea1c7adb2118d",
+          "backend/app/services/recovery_accounts.py": "9793803537a09e869bb2fc6c9b236a6e2c9257485ce514d9cdf50a77681e286c",
+          "scripts/recovery_accounts.py": "01fd32ad4e0b8761a8720accf5e9ceb783d6c3e90d01cce96886ba6d8d35cb35"
+        },
+        "scope": "Actual installed test files, backend and Python runtime; synthetic private temporary data; does not activate recovered services"
+      },
+      "privilege_boundary_passed": true,
+      "frontend_tests_passed": true,
+      "real_post_update_reboot_passed": true,
+      "owned_vm_powered_off": true,
+      "export_sha256": "b4e534945a6b9a1feba09edf2ce912651b570c1ca717bc0e706a7b0faad0155f"
+    },
+    "debian12": {
+      "selected_installed_production_files_match": 138,
+      "installed_recovery_cases": {
+        "passed": true,
+        "tests": 116,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 0,
+        "restic_version": "restic 0.14.0 compiled with go1.19.8 on linux/amd64",
+        "installed_sha256": {
+          "backend/app/services/host_recovery.py": "5a0bc910db96afa6e8bb544c08e187ea12cf00cfb29bff0150aff6d3c6482a0a",
+          "backend/app/services/samba_identity.py": "06ba867582ea10551024af99694615a4d750411dc6e2c46327491ebfe2fca6e9",
+          "backend/app/services/encrypted_backup.py": "5e32081da993ff46c0678b518611e4323256a7f78214f84f9ca4756cb9db7d9e",
+          "scripts/host_recovery.py": "f254a80bf6938f6a16b4b5a111266ee970a2c69b4c3ba4fdbf18ce30dfe53b81",
+          "backend/app/services/recovery_ownership.py": "73eea1dba7a55bf7847fc3c741ca53c1de8c1aefefe052ed6cd6ab3241f593ac",
+          "scripts/recovery_ownership.py": "226cef5d45c9c6050b03e88e5878b61b3503e24fc79ff1606a1ea1c7adb2118d",
+          "backend/app/services/recovery_accounts.py": "9793803537a09e869bb2fc6c9b236a6e2c9257485ce514d9cdf50a77681e286c",
+          "scripts/recovery_accounts.py": "01fd32ad4e0b8761a8720accf5e9ceb783d6c3e90d01cce96886ba6d8d35cb35"
+        },
+        "scope": "Actual installed test files, backend and Python runtime; synthetic private temporary data; does not activate recovered services"
+      },
+      "privilege_boundary_passed": true,
+      "frontend_tests_passed": true,
+      "real_post_update_reboot_passed": true,
+      "owned_vm_powered_off": true,
+      "export_sha256": "b9af080fa93d9014e278d9956f7795ab5e5f0ac59dc65698287cc5aaf4d3f343"
+    }
+  },
+  "focused_account_cases": 24,
+  "native_fresh_accounts": 3,
+  "installed_account_and_private_ownership_proof_sha256": "25fb8f596b8123532372959ee7d6d0ebb785717b060d611339bcd2aa6a79df6a",
+  "post_reboot_account_lock_uid_reservation_and_ownership_verified": true,
+  "no_new_samba_credentials_after_reboot": true,
+  "source_sha256": {
+    "backend/app/services/recovery_accounts.py": "9793803537a09e869bb2fc6c9b236a6e2c9257485ce514d9cdf50a77681e286c",
+    "backend/tests/test_recovery_accounts.py": "78a1cdab712dce40b265fd3b580a5437d1fa078152b97d014c442e27dbcb15e3",
+    "scripts/recovery_accounts.py": "01fd32ad4e0b8761a8720accf5e9ceb783d6c3e90d01cce96886ba6d8d35cb35",
+    "scripts/lab_recovery_accounts.py": "c7d71f2bd7d7ba4fce53b2f1ca9d6fb6b56a8acdfc72f82c5e239bc7a286e4ab",
+    "scripts/lab_installed_recovery_tests.py": "136bdfbe7df0966c23dbdc5aa1fc5208143c437d04623aceebfd6f9f4454a481"
+  },
+  "regression_environment": {
+    "network": "none",
+    "repository_and_container": "read-only",
+    "full_disk_fixture": "8 MiB disposable tmpfs"
+  },
+  "coverage_followups": [
+    "Missing native Samba config cannot skip old credential checks",
+    "Declared primary GIDs excluded even without matching group records",
+    "Numeric/named subordinate owners and ranges excluded or refused; nonlocal providers refused",
+    "Reservations precede every OS command; interrupted locked identities/IDs are not deleted or recycled"
+  ],
+  "cache_reclamation": {
+    "downloaded_archive_files_only": true,
+    "checksums_verified_before_removal": true,
+    "registered_vm_disks_or_snapshots_removed": false
+  },
+  "limits": [
+    "New locked identities only: no Samba credential import, login/share publication or application activation",
+    "Not a whole-filesystem/historical entitlement audit; reused or cohosted OS needs separate review",
+    "SIGKILL after successful useradd and warm reboot are not exhaustive physical power-loss coverage",
+    "The earlier 48-hour profile is revision-specific; no global 99-percent reliability claim"
+  ]
+}

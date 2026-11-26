@@ -1,0 +1,180 @@
+{
+  "recorded_at_utc": "2026-11-22T07:34:20.327542+00:00",
+  "completed_bounded_tests_passed": true,
+  "production_nas_contacted": false,
+  "backend_tests_passed": 335,
+  "non_root_tests_passed": 332,
+  "non_root_explicit_skips": 3,
+  "clock_regression_tests_before_fix_failed": 6,
+  "clock_regression_tests_after_fix_passed": 6,
+  "native_sources_match_workspace": true,
+  "authenticated_read_workloads": {
+    "ubuntu": {
+      "passed": true,
+      "duration_seconds": 600.21,
+      "requests": 1884,
+      "failures": 0,
+      "endpoint_counts": {
+        "/api/auth/state": 236,
+        "/api/system/overview": 236,
+        "/api/storage/overview": 236,
+        "/api/services/list": 236,
+        "/api/backups/summary": 235,
+        "/api/storage/protected": 235,
+        "/api/shares/overview": 235,
+        "/api/operations": 235
+      },
+      "latency_seconds": {
+        "median": 0.081,
+        "p95": 0.36,
+        "max": 0.836
+      },
+      "processes_before": {
+        "selfhost-nas.service": {
+          "pid": 899,
+          "rss_kib": 34308
+        },
+        "selfhost-nas-core.service": {
+          "pid": 897,
+          "rss_kib": 57092
+        }
+      },
+      "processes_after": {
+        "selfhost-nas.service": {
+          "pid": 899,
+          "rss_kib": 34348
+        },
+        "selfhost-nas-core.service": {
+          "pid": 897,
+          "rss_kib": 58824
+        }
+      },
+      "peak_sampled_rss_kib": {
+        "selfhost-nas.service": 34348,
+        "selfhost-nas-core.service": 58828
+      },
+      "management_pids_unchanged": true,
+      "original_sha256_unchanged": "01a4d51520c615e5857b2c70b4b03019af90b65685afc2ddd430b06c713dd59d",
+      "scope": "Bounded repeated authenticated reads with process and file-hash checks. No retry hides failures. This is not a multi-day soak, large-library workload or hardware test."
+    },
+    "debian": {
+      "passed": true,
+      "duration_seconds": 600.08,
+      "requests": 1937,
+      "failures": 0,
+      "endpoint_counts": {
+        "/api/auth/state": 243,
+        "/api/system/overview": 242,
+        "/api/storage/overview": 242,
+        "/api/services/list": 242,
+        "/api/backups/summary": 242,
+        "/api/storage/protected": 242,
+        "/api/shares/overview": 242,
+        "/api/operations": 242
+      },
+      "latency_seconds": {
+        "median": 0.054,
+        "p95": 0.314,
+        "max": 0.619
+      },
+      "processes_before": {
+        "selfhost-nas.service": {
+          "pid": 1733,
+          "rss_kib": 33184
+        },
+        "selfhost-nas-core.service": {
+          "pid": 1731,
+          "rss_kib": 56712
+        }
+      },
+      "processes_after": {
+        "selfhost-nas.service": {
+          "pid": 1733,
+          "rss_kib": 33584
+        },
+        "selfhost-nas-core.service": {
+          "pid": 1731,
+          "rss_kib": 60684
+        }
+      },
+      "peak_sampled_rss_kib": {
+        "selfhost-nas.service": 33584,
+        "selfhost-nas-core.service": 60684
+      },
+      "management_pids_unchanged": true,
+      "original_sha256_unchanged": "01a4d51520c615e5857b2c70b4b03019af90b65685afc2ddd430b06c713dd59d",
+      "scope": "Bounded repeated authenticated reads with process and file-hash checks. No retry hides failures. This is not a multi-day soak, large-library workload or hardware test."
+    }
+  },
+  "total_successful_reads": 3821,
+  "encrypted_power_cut": {
+    "passed": true,
+    "operation_id": "fcc1c94a53044e218f56d6a74434181b",
+    "cut_phase": "encrypting_external_backup",
+    "active_restic_backup_and_pack_bytes_observed": {
+      "active_restic_backup": true,
+      "encrypted_pack_bytes": 17805411
+    },
+    "source_bytes": 268435456,
+    "source_sha256_unchanged": "f4b7975bdb94cbecf231a42a7bb7a33709349d9c0407a1b68227de1ad2dd6e79",
+    "journal_status": "interrupted",
+    "no_success_result": true,
+    "partial_repository_verification_refused": true,
+    "partial_destination_reuse_refused": true,
+    "fresh_backup_and_staged_recovery_after_restart_passed": true,
+    "limits": [
+      "Hard VM cut, not physical controller/cache power loss",
+      "Generated 256 MiB file plus earlier synthetic data; no real phone library"
+    ]
+  },
+  "duplicate_backup_submissions": {
+    "passed": true,
+    "simultaneous_requests": 2,
+    "one_accepted_and_one_busy_refused": true,
+    "accepted_operation_verified": true,
+    "late_replay_status": "failed",
+    "completed_locator_unchanged": true,
+    "original_repository_still_verifies": true,
+    "original_sample_sha256_unchanged": "01a4d51520c615e5857b2c70b4b03019af90b65685afc2ddd430b06c713dd59d",
+    "limits": [
+      "Real local HTTP/worker/Restic on synthetic VM data",
+      "This proves exclusion and overwrite refusal, not a general idempotency-key protocol"
+    ]
+  },
+  "browser_repair_report": "browser-repair.json",
+  "multi_day_profile": {
+    "state": "succeeded",
+    "completed": true,
+    "hours": 48,
+    "checkpoint": "soak-checkpoint.json",
+    "completed_rounds": 192,
+    "required_rounds": 192,
+    "passed_test_executions": 9600,
+    "as_of_utc": "2026-11-26T06:38:49.205080+00:00",
+    "run_id": "5c2877a53e5e4d828f403b9f37e18d14",
+    "started_at_utc": "2026-11-23T08:51:59.120854+00:00",
+    "previous_run": {
+      "completed_rounds": 14,
+      "passed_test_executions": 588,
+      "counted_toward_current_48_hours": false
+    },
+    "continuity_guard": "Wall/active clock drift over 120 seconds interrupts the profile",
+    "previous_discontinuous_run": {
+      "completed_rounds": 11,
+      "successful_test_executions": 462,
+      "continuous_48_hours_confirmed": false,
+      "evidence": "soak-discontinuous-20261123.json"
+    },
+    "tests_per_round": 50,
+    "finished_at_utc": "2026-11-25T08:51:59.129734+00:00",
+    "elapsed_seconds": 172800.01,
+    "wall_elapsed_seconds": 172800.01,
+    "container_running": false,
+    "container_exit_code": 0,
+    "final_evidence": "soak-final.json"
+  },
+  "remaining_gates": [
+    "Independent security review and real novice-user study are not completed",
+    "Production NAS/hardware and real-data independent backup validation remain separate"
+  ]
+}

@@ -1,0 +1,91 @@
+{
+  "recorded_at_utc": "2026-11-26T16:09:05.319621+00:00",
+  "passed": true,
+  "production_nas_contacted": false,
+  "installed_release_upgraded": true,
+  "owned_vms_powered_off": true,
+  "product_code_or_tests_changed_this_followup": false,
+  "native_environments": {
+    "ubuntu": {
+      "report": "ubuntu-vm.json",
+      "report_sha256": "c8ea02d64ff8a52272831b1acca607a507409042c9e6b4b8bdfa96e764eaf205",
+      "selected_production_files_matching_workspace": 140,
+      "installed_selected_tests": 165,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0,
+      "frontend_request_safety_tests": 15,
+      "native_frontend_build_and_http_assets_passed": true,
+      "privilege_boundary_passed": true,
+      "actual_reboot_and_api_service_protected_file_checks_passed": true,
+      "installed_cli_proof": "ownership-verification-ubuntu-installed.json",
+      "installed_cli_proof_sha256": "68feba52d1b4646ea275a618f3bf9fbd5d95bce16a9100251f622fc37e9b95ec",
+      "pre_update_and_new_copies_plus_private_credentials_verified_after_reboot": true,
+      "no_main_credential_publication": true
+    },
+    "debian12": {
+      "report": "debian-vm.json",
+      "report_sha256": "2a421cd208bd11d5471445874718b1ae8c550175e69f3170fc855fbfd88233c7",
+      "selected_production_files_matching_workspace": 140,
+      "installed_selected_tests": 165,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0,
+      "frontend_request_safety_tests": 15,
+      "native_frontend_build_and_http_assets_passed": true,
+      "privilege_boundary_passed": true,
+      "actual_reboot_and_api_service_protected_file_checks_passed": true,
+      "installed_cli_proof": "ownership-verification-debian12-installed.json",
+      "installed_cli_proof_sha256": "f2e9751db7813e2a8d1f22d438aacdbbebbef6c7ebfeb7a8cd818ba9d0f136e5",
+      "pre_update_and_new_copies_plus_private_credentials_verified_after_reboot": true,
+      "no_main_credential_publication": true
+    }
+  },
+  "retained_full_container_regression": {
+    "root": {
+      "passed": 481,
+      "skipped": 0,
+      "log_sha256": "69b1ecc6e6387fd67d62ebe171fdcd4ce65680f5b99326695935ee559268dfbc",
+      "rerun_this_followup": false
+    },
+    "user": {
+      "passed": 449,
+      "skipped": 32,
+      "log_sha256": "97e6a20d3f74fe1ecd4ca0010dd405d3a73fb22ef18214235bfea264473f02e6",
+      "rerun_this_followup": false
+    },
+    "prior_summary_sha256": "3ec74662f79353d0065c157e4d612dfa4191eba0bc99d89b6f080b6fbd8d7bc7",
+    "ordinary_user_skip_reasons": [
+      "31 actual-root chown/private-copy verification cases run in the full root suite",
+      "One actual root-owned pairing fixture runs in root/native coverage"
+    ]
+  },
+  "source_sha256": {
+    "backend/app/services/recovery_ownership.py": "d6db5fed5573a89a3c3e7acf28be8fa580c472dea47b936e08f5444bb3b389a0",
+    "scripts/recovery_ownership.py": "9637a12c79c595ac827cdbeb48ea85d40dcb67fbc40f047fdd1f29b330d9010b",
+    "backend/tests/test_recovery_ownership.py": "9bd052810ee7299a202bbac332d19c3b137e0bd507216f9296ba46f4ad07cee1",
+    "scripts/lab_ownership_verify.py": "5eaca97976eee9a068512a21ffc5fb74383e18aa6f91c6188f71de67a7965dbb",
+    "scripts/lab_ownership_postboot.py": "997c2ddb6cbe1680e86967bde0dbb32eed20160b865796b2c98845ee307fae21",
+    "scripts/lab_installed_recovery_tests.py": "969e0cb991d7538e4fb070402a29a0069ff8c9b302c674d8f2c4db16c540c938",
+    "scripts/lab_native_node.py": "14c7016dd73a4817bed6181f9838d071c39ce2e4c0af4f271fbbe9a49ab34feb",
+    "scripts/export_lab_evidence.py": "b7c9ef3a5d42ed8e6208566d136f2906733e696d55860186bebc9fa1ed13ccc1"
+  },
+  "space_management": {
+    "historical_failed_boot_disk_bytes_moved": 1205862400,
+    "sha256_before_and_after": "8d0eba0d3097839f3f8a8c14d0eb98de6997d35398deee17a88270c3b90e437e",
+    "registered_medium_uuid_retained": "50f2a74a-3b1c-4dfd-a80c-b5ff575e125a",
+    "destination": "M:\\SelfHost-NAS-Lab-Archive\\deb93b2b03e64734891d50afdfbc80e6\\os.vdi",
+    "proof_sha256": "f38af69cc1fb135785decd7e84758c2abf1c32838f7f48639bbcaaebe83786d4",
+    "no_disk_or_snapshot_deleted": true,
+    "active_lab_disks_moved": false,
+    "C_free_bytes_after_tests": 7017971712
+  },
+  "limits": [
+    "All native data and accounts are owned synthetic fixtures; production NAS and phone library remain untouched",
+    "No live share/config/main-passdb publication or access activation",
+    "Portable credentials do not restore all source account policies or SID/group/session mappings; unsupported policies and general ACLs need review",
+    "Full application/database/session/host switching, independent security review, novice-user testing and physical hardware validation remain open",
+    "The earlier 48-hour profile covers its earlier recorded revision; no new soak or 99-percent reliability probability is claimed",
+    "The 165-case installed suites are selected recovery coverage; they are not the full 481-case container suite, and repeated cases across OSes are not new unique tests"
+  ]
+}

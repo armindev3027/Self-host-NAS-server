@@ -1,0 +1,61 @@
+{
+  "recorded_at_utc": "2026-11-26T15:39:41.597468+00:00",
+  "passed": true,
+  "production_nas_contacted": false,
+  "owned_vms_powered_off": true,
+  "source_tree_revision_only": true,
+  "installed_release_upgraded": false,
+  "suites": {
+    "root": {
+      "passed": 481,
+      "skipped": 0,
+      "log_sha256": "69b1ecc6e6387fd67d62ebe171fdcd4ce65680f5b99326695935ee559268dfbc"
+    },
+    "user": {
+      "passed": 449,
+      "skipped": 32,
+      "log_sha256": "97e6a20d3f74fe1ecd4ca0010dd405d3a73fb22ef18214235bfea264473f02e6",
+      "skip_reasons": [
+        "31 actual-root chown/private-copy verification cases run in the full root suite",
+        "One actual root-owned pairing fixture runs in root/native coverage"
+      ]
+    }
+  },
+  "native_proofs": {
+    "ubuntu": {
+      "report": "ownership-verification-ubuntu.json",
+      "report_sha256": "b380e6e2a81485c4d7bc7ca2df10c30037ffc89d81f539b5b64f26e98c162703",
+      "three_actual_locked_accounts": true,
+      "post_reboot_verified": true,
+      "installed_files_requiring_upgrade_since_preceding_export": [
+        "backend/app/services/recovery_ownership.py",
+        "scripts/recovery_ownership.py"
+      ]
+    },
+    "debian12": {
+      "report": "ownership-verification-debian12.json",
+      "report_sha256": "58d8e542b21366a8875e4829cd335fba2989782a17cabe1a1089ccc2d31b8c1a",
+      "three_actual_locked_accounts": true,
+      "post_reboot_verified": true,
+      "installed_files_requiring_upgrade_since_preceding_export": [
+        "backend/app/services/recovery_ownership.py",
+        "scripts/recovery_ownership.py"
+      ]
+    }
+  },
+  "source_sha256": {
+    "backend/app/services/recovery_ownership.py": "d6db5fed5573a89a3c3e7acf28be8fa580c472dea47b936e08f5444bb3b389a0",
+    "scripts/recovery_ownership.py": "9637a12c79c595ac827cdbeb48ea85d40dcb67fbc40f047fdd1f29b330d9010b",
+    "backend/tests/test_recovery_ownership.py": "9bd052810ee7299a202bbac332d19c3b137e0bd507216f9296ba46f4ad07cee1",
+    "scripts/lab_ownership_verify.py": "c2857c8606b4249465d883dd29a7a2cd377afcad4bf61441b517122aa7162431"
+  },
+  "limits": [
+    "Read-only inspection of recovered data/ownership/journal; existing operation-history reads may record abandoned work as interrupted",
+    "No activation authorization, live shares/config/passdb publication or account modification",
+    "Prior installed-release evidence is for older ownership code; this revision still needs native installation and installed-release validation",
+    "Older ownership journals without receipt/identity/filesystem/inventory bindings are refused, not upgraded",
+    "Private local journals are not signatures against a malicious root operator; inspection holds no lock for a future activation",
+    "General ACL/account policy restoration, apps/databases/sessions/full-host switching and independent/usability/hardware validation remain open",
+    "No new 48-hour profile and no measured 99-percent reliability probability"
+  ]
+}

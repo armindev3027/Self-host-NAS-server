@@ -30,9 +30,13 @@ logs/
 *.db
 *.log
 last_verify.json
+/.nas-release-id
 
 # OS & Editors
 .DS_Store
 Thumbs.db
 .vscode/
 .idea/
+
+# Disposable VM images, SSH keys and private laboratory state
+.nas-lab/

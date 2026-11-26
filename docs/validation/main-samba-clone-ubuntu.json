@@ -1,0 +1,33 @@
+{
+  "passed": true,
+  "source_tree_only": true,
+  "actual_stopped_main_source_files_not_synthetic_passdb": true,
+  "synthetic_main_accounts_seeded_for_preservation_test": 2,
+  "account_count": 2,
+  "database_secrets_and_policy_images_byte_identical": true,
+  "two_separate_native_clone_captures_and_current_unix_bindings": true,
+  "sealed_mutator_refusal": true,
+  "changed_clone_bytes_refused": true,
+  "actual_sigkill_after_private_database_copy": true,
+  "partial_clone_unsealed_and_operation_review_required": true,
+  "source_main_context_unchanged_during_clone_and_protected_data_unchanged": true,
+  "completed_clone_stays_verified": true,
+  "access_enabled": false,
+  "live_compatibility_verified": false,
+  "production_nas_contacted": false,
+  "pre_fixture_main_images_restored": true,
+  "variant": "ubuntu",
+  "recorded_at_utc": "2026-11-26T21:50:08.813099+00:00",
+  "source_sha256": {
+    "backend/app/services/main_samba_clone.py": "9be83fa16991560e5f339e0b3162cba05e663a159c6e101df22eadf1140ecae6",
+    "backend/app/services/main_samba_snapshot.py": "f1d2bf37d673441a6dc3cb05b211f1b74f3a2c7f7ae9182d68a6739bbb3389ee",
+    "backend/app/services/samba_policy_restore.py": "3ec38bb1519fb121f5378c555b4a94c6fb513c23339eb450b98352b39baa499a",
+    "scripts/main_samba_clone_native.py": "30c48d9e917c6de84e55f815bd759106ba02cbc164f5d501fc7070724fcbfd6e",
+    "scripts/lab_main_samba_clone.py": "5d14458871012cc7cbc26e6aa9a3919d734af3c01931adf33b47c4b5ad5def12"
+  },
+  "limits": [
+    "Stopped main context copied/verified privately only; no recovered-account merge, live share/service publication or compatibility certificate",
+    "Native SDK opens generated private clones; originals are read/hash/copied and compared before completion",
+    "Source-tree proof with installed runtime; no installed upgrade, actual reboot/physical power loss, new soak or reliability percentage"
+  ]
+}

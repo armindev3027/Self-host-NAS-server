@@ -382,6 +382,9 @@ export function ShareModal({
                 })}
               </div>
             )}
+            {!guestOk && validUsers.length === 0 && <p className="field-hint">
+              {lang === "fa" ? "تا کاربری انتخاب نشود، این اشتراک بسته می‌ماند؛ فایل‌ها حذف نمی‌شوند." : "This share stays closed until an account is selected. Files are retained."}
+            </p>}
           </div>
         </fieldset>
 

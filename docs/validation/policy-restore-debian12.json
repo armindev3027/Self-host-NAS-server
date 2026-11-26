@@ -1,0 +1,39 @@
+{
+  "passed": true,
+  "source_tree_only": true,
+  "synthetic_format2_receipt_from_prior_encrypted_staging_and_native_capture": true,
+  "fresh_accounts": 3,
+  "native_global_and_user_policies_restored_with_renamed_accounts_and_new_UIDs": true,
+  "workstation_hours_kickoff_counters_history_and_disabled_account_preserved": true,
+  "fresh_process_readback_verified": true,
+  "independent_SDK_readback_clone_matches": true,
+  "successful_policy_blocker_removed_but_activation_closed": true,
+  "sigkill_after_actual_private_global_policy_write": true,
+  "interrupted_bundle_private_without_ready": true,
+  "subsequent_mutations_require_review": true,
+  "original_good_bundle_remains_verified_and_unchanged": true,
+  "main_configuration_credentials_and_protected_original_unchanged": true,
+  "access_enabled": false,
+  "activation_authorized": false,
+  "remaining_blocker_codes": [
+    "additional_source_shares_not_restored",
+    "ancestor_access_not_prepared",
+    "publication_transaction_not_implemented"
+  ],
+  "recorded_at_utc": "2026-11-26T19:43:44.351218+00:00",
+  "variant": "debian12",
+  "production_nas_contacted": false,
+  "source_sha256": {
+    "backend/app/services/samba_policy_restore.py": "0aae88436dee73e6f9babd41d096f0e9f6179555102fe125a1fb5cfaf1824171",
+    "backend/app/services/recovery_credentials.py": "ac6e5425301b2bf34584d08ac977039083d53d36957c110bb259f64c8b53742d",
+    "backend/app/services/recovery_activation.py": "a59aa7789df8a8b2cfc16cc6840839657aa5c87605e93833ca405077860d3d59",
+    "scripts/restore_samba_policy.py": "0aa1b5ab01732e7c94d18a0acd0d83fa063a775c03dffdf9a6a2b21cdd399b93",
+    "scripts/lab_policy_restore.py": "d5b3996f860f033d0de72f8052b29eed887045df27277e9afc6c38984bd73356"
+  },
+  "limits": [
+    "Synthetic format-2 receipt built from earlier encrypted staging and actual native policy capture; not a new end-to-end encrypted-source backup",
+    "Source-tree preparation using installed Python runtime; no installed application upgrade",
+    "No main passdb/share/config publication, server activation or full SAM/SID/session/ACL migration",
+    "SIGKILL is not physical/VM power loss; no new long-duration profile or statistical reliability percentage"
+  ]
+}

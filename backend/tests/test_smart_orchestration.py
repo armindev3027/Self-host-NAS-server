@@ -8,7 +8,7 @@ from unittest.mock import patch
 
 from fastapi.testclient import TestClient
 
-from app.config import CustomWatchDir, HubConfig, load_config
+from app.config import CustomWatchDir, HubConfig, load_config, save_config
 from app.services.backup_service import list_archive_entries, resolve_safe_backup_download, restore_archive_entry
 from app.services.hardware_profiler import SINGLE_DISK_POOL, get_hardware_profile, recommend_storage_roles
 from app.services.health_monitor import collect_system_alerts
@@ -102,7 +102,8 @@ def test_stack_manifests_and_mount_guards(tmp_path: Path, cfg_env: Path) -> None
     cfg.modules.immich.ml_enabled = False
     cfg.modules.immich.memory_limit_mb = 2048
 
-    manifests = write_stack_manifests(cfg, hw={"tier": "minimal", "recommended_immich_mem_mb": 1536})
+    with patch('app.services.stack_orchestrator.os.chown'):
+        manifests = write_stack_manifests(cfg, hw={"tier": "minimal", "recommended_immich_mem_mb": 1536})
     im_txt = manifests["immich"].read_text(encoding="utf-8")
     assert "immich-machine-learning:" not in im_txt
     assert "mem_limit:" in im_txt
@@ -161,12 +162,21 @@ def test_health_monitor_alerts_and_archive_restore_security(tmp_path: Path, clie
 
 
 def test_storage_assign_role_endpoint(client: TestClient, tmp_path: Path) -> None:
-    client.post("/api/auth/setup", json={"username": "admin", "password": "secret123"}, headers=CSRF_HEADERS)
+    client.post("/api/auth/setup", json={"username": "admin", "password": "secret123456789"}, headers=CSRF_HEADERS)
     pool1 = tmp_path / "pool1"
     pool2 = tmp_path / "pool2"
     pool1.mkdir()
     pool2.mkdir()
-    with patch("app.services.stack_generator.run_cmd", return_value=CmdResult(0, "", "")), patch("app.services.stack_orchestrator.run_cmd", return_value=CmdResult(0, "", "")):
+    cfg = load_config()
+    cfg.storage.backup_path = ""
+    save_config(cfg)
+    with (
+        patch("app.routers.storage.run_cmd", return_value=CmdResult(0, "", "")),
+        patch("app.services.stack_generator.run_cmd", return_value=CmdResult(0, "", "")),
+        patch("app.services.stack_orchestrator.run_cmd", return_value=CmdResult(0, "", "")),
+        patch("app.services.storage_preflight.run_cmd", return_value=CmdResult(0, "", "")),
+        patch("app.services.storage_preflight.check_backup_isolation", return_value={"isolated": True, "live_disks": ["sda"], "backup_disks": ["sdb"], "overlap": []}),
+    ):
         r1 = client.post("/api/storage/assign-role", json={"mount_path": str(pool1), "role": "live"}, headers=CSRF_HEADERS)
         assert r1.status_code == 200
         r2 = client.post("/api/storage/assign-role", json={"mount_path": str(pool2), "role": "backup"}, headers=CSRF_HEADERS)
@@ -176,7 +186,7 @@ def test_storage_assign_role_endpoint(client: TestClient, tmp_path: Path) -> Non
 
 
 def test_system_logs_and_auto_readme_and_single_disk_plan(client: TestClient, tmp_path: Path) -> None:
-    client.post("/api/auth/setup", json={"username": "admin", "password": "secret123"}, headers=CSRF_HEADERS)
+    client.post("/api/auth/setup", json={"username": "admin", "password": "secret123456789"}, headers=CSRF_HEADERS)
     bk_root = tmp_path / "bk" / "Server_Backups"
     cfg = load_config()
     cfg.storage.live_path = str(tmp_path / "live")
@@ -193,7 +203,8 @@ def test_system_logs_and_auto_readme_and_single_disk_plan(client: TestClient, tm
     r_readme = client.get("/api/backups/readme")
     assert r_readme.status_code == 200
     assert "Disaster Recovery" in r_readme.json()["text"]
-    assert (bk_root / "README_RESTORE.txt").is_file()
+    assert not bk_root.exists()  # Viewing a guide must not write to an offline pool.
+    assert "exactly ONE" in r_readme.json()["text"]
 
     rec_single = recommend_storage_roles([], {"drives": [{"is_raw": False}], "volumes": []}, 40 * 1024**3)
     assert rec_single["plan_mode"] == "single_disk"
@@ -203,20 +214,29 @@ def test_storage_migrate_and_safe_unmount(client: TestClient, tmp_path: Path) ->
     import os
     from app.config import save_config
 
-    client.post("/api/auth/setup", json={"username": "admin", "password": "secret123"}, headers=CSRF_HEADERS)
+    client.post("/api/auth/setup", json={"username": "admin", "password": "secret123456789"}, headers=CSRF_HEADERS)
     pool1 = tmp_path / "pool1"
     pool2 = tmp_path / "pool2"
     (pool1 / "CloudData").mkdir(parents=True)
     (pool1 / "CloudData" / "doc.txt").write_text("hello", encoding="utf-8")
     pool2.mkdir()
+    cfg = load_config()
+    cfg.storage.backup_path = ""
+    save_config(cfg)
 
     recorded_cmds: list[list[str]] = []
 
     def _fake_preflight_cmd(argv: list[str], timeout: int = 10) -> CmdResult:
         recorded_cmds.append(list(argv))
+        if argv[0] == "rsync" and "--dry-run" not in argv:
+            import shutil
+            shutil.copytree(argv[-2], argv[-1], dirs_exist_ok=True)
+        if argv == ["systemctl", "is-active", "smbd.service"]:
+            return CmdResult(3, "inactive", "")
         return CmdResult(0, "", "")
 
     with (
+        patch("app.routers.storage.run_cmd", return_value=CmdResult(0, "", "")),
         patch("app.services.storage_preflight.run_cmd", side_effect=_fake_preflight_cmd),
         patch("app.services.stack_generator.run_cmd", return_value=CmdResult(0, "", "")),
         patch("app.services.stack_orchestrator.run_cmd", return_value=CmdResult(0, "", "")),
@@ -230,7 +250,8 @@ def test_storage_migrate_and_safe_unmount(client: TestClient, tmp_path: Path) ->
         )
         assert r2.status_code == 200
         assert load_config().storage.live_path == str(pool2)
-        assert any(cmd[0] == "rsync" and str(pool1 / "CloudData") in cmd[2] for cmd in recorded_cmds)
+        assert any(cmd[0] == "rsync" and f"{pool1 / 'CloudData'}/" in cmd for cmd in recorded_cmds)
+        assert any(cmd[0] == "rsync" and "--checksum" in cmd and "--dry-run" in cmd for cmd in recorded_cmds)
 
         # Configure a non-live mount in config & fstab and safely unmount it
         cfg = load_config()
@@ -260,7 +281,7 @@ def test_storage_migrate_and_safe_unmount(client: TestClient, tmp_path: Path) ->
 def test_local_snapshot_single_disk_and_download(client: TestClient, tmp_path: Path) -> None:
     from app.config import save_config
 
-    client.post("/api/auth/setup", json={"username": "admin", "password": "secret123"}, headers=CSRF_HEADERS)
+    client.post("/api/auth/setup", json={"username": "admin", "password": "secret123456789"}, headers=CSRF_HEADERS)
     live = tmp_path / "single_live"
     live.mkdir()
     cfg = load_config()
@@ -287,7 +308,7 @@ def test_local_snapshot_single_disk_and_download(client: TestClient, tmp_path: P
 
 
 def test_network_info_power_and_cleanup(client: TestClient) -> None:
-    client.post("/api/auth/setup", json={"username": "admin", "password": "secret123"}, headers=CSRF_HEADERS)
+    client.post("/api/auth/setup", json={"username": "admin", "password": "secret123456789"}, headers=CSRF_HEADERS)
 
     def _fake_net_cmd(argv: list[str], timeout: int = 10) -> CmdResult:
         if argv[:3] == ["ip", "route", "get"]:
@@ -334,9 +355,10 @@ def test_network_info_power_and_cleanup(client: TestClient) -> None:
 
 
 def test_easy_password_accent_and_input_validation(client: TestClient) -> None:
-    # Simple 3-char password works cleanly for home LAN use
+    # Reject weak new credentials even on a home LAN.
     r_setup = client.post("/api/auth/setup", json={"username": "armin", "password": "123"}, headers=CSRF_HEADERS)
-    assert r_setup.status_code == 200
+    assert r_setup.status_code == 422
+    assert client.post("/api/auth/setup", json={"username": "armin", "password": "long memorable passphrase"}, headers=CSRF_HEADERS).status_code == 200
     assert client.get("/api/auth/state").json()["default_accent"] == "blue"
 
     # Reject reserved ports and Persian-digit time normalization works
@@ -387,7 +409,7 @@ def test_easy_password_accent_and_input_validation(client: TestClient) -> None:
     assert r_bad_path.status_code == 400
 
     base_cfg["custom_watch_dirs"] = []
-    with patch("app.routers.settings.write_and_reload_caddy", return_value=(True, "ok")):
+    with patch("app.services.stack_generator.run_cmd", return_value=CmdResult(0,"","")):
         r_ok = client.put("/api/settings/config", json=base_cfg, headers=CSRF_HEADERS)
     assert r_ok.status_code == 200
     assert load_config().app.accent == "red"

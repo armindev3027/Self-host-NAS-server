@@ -29,9 +29,10 @@ interface SharesPayload {
 
 type SharesTab = "users" | "shares" | "guide";
 
-export function SharesPage({ onNotify }: { onNotify?: (msg: string) => void }) {
+export function SharesPage({ onNotify, owner = false }: { onNotify?: (msg: string) => void; owner?: boolean }) {
   const { lang, t } = useI18n();
   const [data, setData] = useState<SharesPayload | null>(null);
+  const [loadError, setLoadError] = useState("");
   const [tab, setTab] = useState<SharesTab>("users");
   const [copiedId, setCopiedId] = useState("");
   const [shareModalOpen, setShareModalOpen] = useState(false);
@@ -45,7 +46,12 @@ export function SharesPage({ onNotify }: { onNotify?: (msg: string) => void }) {
   const connCap = useId();
 
   const load = () => {
-    apiFetch<SharesPayload>("/api/shares/overview").then(setData).catch(() => undefined);
+    apiFetch<SharesPayload>("/api/shares/overview")
+      .then((d) => {
+        setLoadError("");
+        setData(d);
+      })
+      .catch((e) => setLoadError(e instanceof Error ? e.message : "Failed to load shares"));
   };
 
   useEffect(() => {
@@ -88,7 +94,16 @@ export function SharesPage({ onNotify }: { onNotify?: (msg: string) => void }) {
     }
   };
 
-  if (!data) return <PageSkeleton cards={4} rows={2} />;
+  if (!data) {
+    return loadError ? (
+      <div role="alert" className="card">
+        <p>{loadError}</p>
+        <button type="button" className="btn btn-sm" onClick={load}>{t.common.refresh}</button>
+      </div>
+    ) : (
+      <PageSkeleton cards={4} rows={2} />
+    );
+  }
 
   const users = data.users ?? [];
   const immichUsers = data.immich_users ?? [];
@@ -107,6 +122,14 @@ export function SharesPage({ onNotify }: { onNotify?: (msg: string) => void }) {
           <span>{t.common.quickConnect}</span>
         </button>
       </div>
+
+      {!owner && (
+        <p role="status" className="field-hint">
+          {lang === "fa"
+            ? "ساخت، ویرایش و حذف کاربران شبکه و پوشه‌های اشتراکی فقط با حساب مالک اصلی امکان‌پذیر است."
+            : "Creating, editing, or deleting LAN users and shared folders requires the owner account."}
+        </p>
+      )}
 
       {/* Clear 2-choice goal selector: Mobile Photos vs LAN PC Folders */}
       <div className="card-grid" style={{ gridTemplateColumns: "repeat(auto-fit, minmax(310px, 1fr))" }}>
@@ -136,7 +159,7 @@ export function SharesPage({ onNotify }: { onNotify?: (msg: string) => void }) {
             </div>
           </div>
           <p className="field-hint" style={{ color: "var(--text-secondary)" }}>{t.shares.goalSambaDesc}</p>
-          {data.samba_enabled && (
+          {owner && data.samba_enabled && (
             <div>
               <button type="button" className="btn btn-primary btn-sm" onClick={() => openUserModal("create", null)}>
                 <UserPlus size={14} aria-hidden="true" /> {t.shares.newUserBtn}
@@ -208,19 +231,21 @@ export function SharesPage({ onNotify }: { onNotify?: (msg: string) => void }) {
                         </span>
                       )}
                     </div>
-                    <div className="topbar-group">
-                      <button type="button" className="btn btn-primary btn-sm" onClick={() => openUserModal("access", u)}>
-                        <FolderCheck size={13} aria-hidden="true" /> {t.shares.userAccessBtn}
-                      </button>
-                      <button type="button" className="btn btn-sm" onClick={() => openUserModal("password", u)}>
-                        <KeyRound size={13} aria-hidden="true" /> {t.shares.changePassBtn}
-                      </button>
-                      {!u.is_primary_linux_user && (
-                        <button type="button" className="btn btn-danger btn-sm" onClick={() => setPendingDelete({ kind: "user", name: u.username })}>
-                          <Trash2 size={13} aria-hidden="true" /> {t.shares.revokeUserBtn}
+                    {owner && (
+                      <div className="topbar-group">
+                        <button type="button" className="btn btn-primary btn-sm" onClick={() => openUserModal("access", u)}>
+                          <FolderCheck size={13} aria-hidden="true" /> {t.shares.userAccessBtn}
                         </button>
-                      )}
-                    </div>
+                        <button type="button" className="btn btn-sm" onClick={() => openUserModal("password", u)}>
+                          <KeyRound size={13} aria-hidden="true" /> {t.shares.changePassBtn}
+                        </button>
+                        {!u.is_primary_linux_user && (
+                          <button type="button" className="btn btn-danger btn-sm" onClick={() => setPendingDelete({ kind: "user", name: u.username })}>
+                            <Trash2 size={13} aria-hidden="true" /> {t.shares.revokeUserBtn}
+                          </button>
+                        )}
+                      </div>
+                    )}
                   </article>
                 ))}
               </div>
@@ -265,16 +290,18 @@ export function SharesPage({ onNotify }: { onNotify?: (msg: string) => void }) {
           <section className="card">
             <div className="card-header">
               <h2 className="card-title">{t.shares.smbShares}</h2>
-              <button
-                type="button"
-                className="btn btn-primary btn-sm"
-                onClick={() => {
-                  setEditingShare(null);
-                  setShareModalOpen(true);
-                }}
-              >
-                <FolderPlus size={14} aria-hidden="true" /> {t.shares.newShareBtn}
-              </button>
+              {owner && (
+                <button
+                  type="button"
+                  className="btn btn-primary btn-sm"
+                  onClick={() => {
+                    setEditingShare(null);
+                    setShareModalOpen(true);
+                  }}
+                >
+                  <FolderPlus size={14} aria-hidden="true" /> {t.shares.newShareBtn}
+                </button>
+              )}
             </div>
             <div className="card-grid" style={{ gridTemplateColumns: "repeat(auto-fit, minmax(330px, 1fr))" }}>
               {data.shares.map((s) => (
@@ -300,7 +327,9 @@ export function SharesPage({ onNotify }: { onNotify?: (msg: string) => void }) {
 
                   <div style={{ display: "flex", gap: "0.35rem", flexWrap: "wrap", alignItems: "center" }}>
                     <span className="field-hint">{lang === "fa" ? "مجاز:" : "Access:"}</span>
-                    {s.guest_ok ? (
+                    {s.available === false ? (
+                      <StatusBadge kind="warn" label={lang === "fa" ? "اشتراک بسته است" : "Share closed"} />
+                    ) : s.guest_ok ? (
                       <StatusBadge kind="warn" label={t.shares.guestAllowed} />
                     ) : s.valid_users.length > 0 ? (
                       s.valid_users.map((u) => (
@@ -320,16 +349,18 @@ export function SharesPage({ onNotify }: { onNotify?: (msg: string) => void }) {
                   </div>
 
                   <div className="topbar-group">
-                    <button
-                      type="button"
-                      className="btn btn-sm"
-                      onClick={() => {
-                        setEditingShare(s);
-                        setShareModalOpen(true);
-                      }}
-                    >
-                      {t.shares.editShareBtn}
-                    </button>
+                    {owner && (
+                      <button
+                        type="button"
+                        className="btn btn-sm"
+                        onClick={() => {
+                          setEditingShare(s);
+                          setShareModalOpen(true);
+                        }}
+                      >
+                        {t.shares.editShareBtn}
+                      </button>
+                    )}
                     {s.web_visible && data.web_files_url && (
                       <a
                         href={data.web_files_url}
@@ -341,7 +372,7 @@ export function SharesPage({ onNotify }: { onNotify?: (msg: string) => void }) {
                         <span>{lang === "fa" ? "باز کردن در وب" : "Web Files"}</span>
                       </a>
                     )}
-                    {s.in_smb_conf && (
+                    {owner && s.in_smb_conf && (
                       <button type="button" className="btn btn-danger btn-sm" onClick={() => setPendingDelete({ kind: "share", name: s.name })}>
                         <Trash2 size={13} aria-hidden="true" /> {t.shares.deleteShareBtn}
                       </button>

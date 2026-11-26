@@ -1,0 +1,575 @@
+{
+  "run_id": "352bdc37b1674a1dbd4f7b7238e1bfb4",
+  "vm_uuid": "437ae438-c6b2-6f4e-857e-93ff8e317c34",
+  "checks": {
+    "real_owner_authentication": {
+      "role": "owner"
+    },
+    "one_disk_wizard_and_proxy_reload": {
+      "live_path": "/srv/selfhost-nas",
+      "uuid_recorded": true
+    },
+    "real_protected_filesystem_enrollment": {
+      "original_sha256": "01a4d51520c615e5857b2c70b4b03019af90b65685afc2ddd430b06c713dd59d"
+    },
+    "real_verified_copy_with_original_retained": {
+      "operation_id": "808f474eae024a2581ed0aafd5911326",
+      "original_sha256": "01a4d51520c615e5857b2c70b4b03019af90b65685afc2ddd430b06c713dd59d",
+      "copy_sha256": "01a4d51520c615e5857b2c70b4b03019af90b65685afc2ddd430b06c713dd59d"
+    },
+    "real_samba_configuration_validation": {
+      "testparm_exit": 0
+    },
+    "baseline_completed": {
+      "passed": true
+    },
+    "one_disk_real_reboot": {
+      "boot_id": "6ad6e10f-774f-42e4-afc6-a0461c7adbbb",
+      "original_sha256": "01a4d51520c615e5857b2c70b4b03019af90b65685afc2ddd430b06c713dd59d",
+      "api_proxy_and_storage_guards_ready": true
+    },
+    "after-reboot_completed": {
+      "passed": true
+    },
+    "real_failed_activation_restores_previous_release": {
+      "installer_exit": 22,
+      "old_health_restored": true,
+      "config_credentials_and_original_unchanged": true,
+      "proxy_configuration_unchanged": true
+    },
+    "upgrade-failure_completed": {
+      "passed": true
+    },
+    "real_power_cut_between_release_renames": {
+      "activation_id": "761358f8eb2b49fbae1e642c833dc79e",
+      "operation_id": "b3daa0faef9444bd88703d0496d5db1b",
+      "old_release_restored": true,
+      "private_config_credentials_and_original_unchanged": true,
+      "management_healthy_after_boot": true,
+      "data_stopped_until_owner_review": true,
+      "operation_remains_interrupted": true
+    },
+    "native_node_installation": {
+      "node_version": "v22.23.5",
+      "node_image_id": "sha256:e9f565d32859f0cbfb52125eafe8be39390f24dac302dc3cdf566e8ba3ab21ee",
+      "host_npm_branch": true,
+      "alternate_network_retry_used": false,
+      "public_assets_readable": true,
+      "http_paths_checked": [
+        "/",
+        "/assets/index-D4xVc7VW.js",
+        "/assets/index-DXA8C62N.css"
+      ],
+      "original_sha256": "01a4d51520c615e5857b2c70b4b03019af90b65685afc2ddd430b06c713dd59d",
+      "installer_sha256": "5a9fb2abc6b29173fcb3b1b0830eaf8dd62e9548e2d0fbcc7d1e3ecf57ea4877"
+    },
+    "real_unprivileged_network_boundary": {
+      "network_uid_nonroot": true,
+      "gateway_effective_capabilities_zero": true,
+      "administrative_identity_capabilities_verified": true,
+      "administrative_worker_has_no_tcp_listener": true,
+      "private_config_and_session_secret_inaccessible": true,
+      "application_code_readonly": true,
+      "raw_os_device_and_docker_socket_inaccessible": true,
+      "proxy_administration_is_private_unix_socket": true,
+      "wrong_peer_uid_rejected": true,
+      "owner_authentication_works": true
+    },
+    "privilege-boundary_completed": {
+      "passed": true
+    },
+    "real_debian_restic_compatibility": {
+      "passed": true,
+      "restic_version": "restic 0.14.0 compiled with go1.19.8 on linux/amd64",
+      "tests": 22,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0,
+      "source_sha256": "5e32081da993ff46c0678b518611e4323256a7f78214f84f9ca4756cb9db7d9e",
+      "scope": "Actual encryption/verification/restoration tests in synthetic temporary folders; independent-disk API/browser roundtrip is separate Ubuntu evidence"
+    },
+    "native_frontend_request_safety_tests": {
+      "passed": true,
+      "node_version": "v22.23.5",
+      "scope": "Actual request-safety test file via npm test in the installed release; fetch faults are simulated"
+    },
+    "native_repeated_mirror_fault_cycles": {
+      "passed": true,
+      "rounds": [
+        {
+          "tests": 23,
+          "failures": 0,
+          "errors": 0,
+          "skipped": 0,
+          "elapsed_seconds": 38.21
+        },
+        {
+          "tests": 23,
+          "failures": 0,
+          "errors": 0,
+          "skipped": 0,
+          "elapsed_seconds": 34.57
+        }
+      ],
+      "successful_real_copy_cycles": 48,
+      "expected_corruption_refusals": 12,
+      "expected_simulated_resumption_refusals": 6,
+      "installed_source_hashes_verified": {
+        "backend/app/services/mirror_status.py": "cf5ee0e232755b987d04c998e2525e3064ca2c4bfef2c90c7424199a6d9f3290",
+        "backend/app/services/backup_service.py": "c3b41e802006fe3c3a669e7d3a021e7bb16155f03022b587113adf7a1d65bc79",
+        "backend/app/operations.py": "51c32e953febcebe0d50197ed6922a4e995c468d5647c6bf801dd82eec9f4ebd",
+        "scripts/backup_mirror.py": "479c1a63319b36f0b384d27d4f821024845d45481ba294fc7d74b0b26f4b9470"
+      },
+      "scope": "Real native rsync/tar/gzip/fsync in generated temporary folders. Physical mount identity and service controls are stubbed in this test module; actual Samba mirror is separate Ubuntu evidence. Short repeated cycles, not a multi-day soak."
+    },
+    "bounded_authenticated_management_workload": {
+      "passed": true,
+      "duration_seconds": 180.32,
+      "requests": 595,
+      "failures": 0,
+      "endpoint_counts": {
+        "/api/auth/state": 75,
+        "/api/system/overview": 75,
+        "/api/storage/overview": 75,
+        "/api/services/list": 74,
+        "/api/backups/summary": 74,
+        "/api/storage/protected": 74,
+        "/api/shares/overview": 74,
+        "/api/operations": 74
+      },
+      "latency_seconds": {
+        "median": 0.086,
+        "p95": 0.278,
+        "max": 0.429
+      },
+      "processes_before": {
+        "selfhost-nas.service": {
+          "pid": 2995,
+          "rss_kib": 33508
+        },
+        "selfhost-nas-core.service": {
+          "pid": 2993,
+          "rss_kib": 60100
+        }
+      },
+      "processes_after": {
+        "selfhost-nas.service": {
+          "pid": 2995,
+          "rss_kib": 33508
+        },
+        "selfhost-nas-core.service": {
+          "pid": 2993,
+          "rss_kib": 60572
+        }
+      },
+      "peak_sampled_rss_kib": {
+        "selfhost-nas.service": 33508,
+        "selfhost-nas-core.service": 62304
+      },
+      "management_pids_unchanged": true,
+      "original_sha256_unchanged": "01a4d51520c615e5857b2c70b4b03019af90b65685afc2ddd430b06c713dd59d",
+      "scope": "Bounded repeated authenticated reads with process and file-hash checks. No retry hides failures. This is not a multi-day soak, large-library workload or hardware test."
+    },
+    "extended_authenticated_management_workload": {
+      "passed": true,
+      "duration_seconds": 600.08,
+      "requests": 1937,
+      "failures": 0,
+      "endpoint_counts": {
+        "/api/auth/state": 243,
+        "/api/system/overview": 242,
+        "/api/storage/overview": 242,
+        "/api/services/list": 242,
+        "/api/backups/summary": 242,
+        "/api/storage/protected": 242,
+        "/api/shares/overview": 242,
+        "/api/operations": 242
+      },
+      "latency_seconds": {
+        "median": 0.054,
+        "p95": 0.314,
+        "max": 0.619
+      },
+      "processes_before": {
+        "selfhost-nas.service": {
+          "pid": 1733,
+          "rss_kib": 33184
+        },
+        "selfhost-nas-core.service": {
+          "pid": 1731,
+          "rss_kib": 56712
+        }
+      },
+      "processes_after": {
+        "selfhost-nas.service": {
+          "pid": 1733,
+          "rss_kib": 33584
+        },
+        "selfhost-nas-core.service": {
+          "pid": 1731,
+          "rss_kib": 60684
+        }
+      },
+      "peak_sampled_rss_kib": {
+        "selfhost-nas.service": 33584,
+        "selfhost-nas-core.service": 60684
+      },
+      "management_pids_unchanged": true,
+      "original_sha256_unchanged": "01a4d51520c615e5857b2c70b4b03019af90b65685afc2ddd430b06c713dd59d",
+      "scope": "Bounded repeated authenticated reads with process and file-hash checks. No retry hides failures. This is not a multi-day soak, large-library workload or hardware test."
+    },
+    "installed_recovery_regression": {
+      "passed": true,
+      "tests": 165,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0,
+      "restic_version": "restic 0.14.0 compiled with go1.19.8 on linux/amd64",
+      "installed_sha256": {
+        "backend/app/services/host_recovery.py": "5a0bc910db96afa6e8bb544c08e187ea12cf00cfb29bff0150aff6d3c6482a0a",
+        "backend/app/services/samba_identity.py": "06ba867582ea10551024af99694615a4d750411dc6e2c46327491ebfe2fca6e9",
+        "backend/app/services/encrypted_backup.py": "5e32081da993ff46c0678b518611e4323256a7f78214f84f9ca4756cb9db7d9e",
+        "scripts/host_recovery.py": "f254a80bf6938f6a16b4b5a111266ee970a2c69b4c3ba4fdbf18ce30dfe53b81",
+        "backend/app/services/recovery_ownership.py": "d6db5fed5573a89a3c3e7acf28be8fa580c472dea47b936e08f5444bb3b389a0",
+        "scripts/recovery_ownership.py": "9637a12c79c595ac827cdbeb48ea85d40dcb67fbc40f047fdd1f29b330d9010b",
+        "backend/app/services/recovery_accounts.py": "71daffc1170ec24c944711f24710cf34ccd600481462496d7a10f4067ec47635",
+        "scripts/recovery_accounts.py": "01fd32ad4e0b8761a8720accf5e9ceb783d6c3e90d01cce96886ba6d8d35cb35",
+        "backend/app/services/recovery_credentials.py": "b4dfb60312948edc1600684afc57571c5bd8ff73e82099e48a5cb6cf3caf021c",
+        "scripts/recovery_credentials.py": "2ac4be022227abdb3a12ad976194fecb5910644167c412de0d2ec8ea46a5a4cd"
+      },
+      "scope": "Actual installed test files, backend and Python runtime; synthetic private temporary data; does not activate recovered services"
+    }
+  },
+  "production_data_used": false,
+  "earlier_observations": [
+    {
+      "message": "[Errno 32] Broken pipe",
+      "followed_by_successful_phase": "privilege-boundary"
+    },
+    {
+      "message": "Debian encrypted compatibility failed",
+      "followed_by_successful_phase": "real_debian_restic_compatibility"
+    }
+  ],
+  "recorded_at_utc": "2026-11-26T16:05:35.638427+00:00",
+  "environment": {
+    "os_release_and_kernel": "PRETTY_NAME=\"Debian GNU/Linux 12 (bookworm)\"\nNAME=\"Debian GNU/Linux\"\nVERSION_ID=\"12\"\nVERSION=\"12 (bookworm)\"\nVERSION_CODENAME=bookworm\nID=debian\nHOME_URL=\"https://www.debian.org/\"\nSUPPORT_URL=\"https://www.debian.org/support\"\nBUG_REPORT_URL=\"https://bugs.debian.org/\"\n6.1.0-56-amd64",
+    "architecture": "x86_64",
+    "virtualizer": "VirtualBox 7.0.18",
+    "memory_mib": 2048,
+    "vcpus": 1,
+    "os_disk_gib": 48,
+    "network": "NAT; host SSH/HTTP forwarding bound to loopback only",
+    "production_nas_contacted": false,
+    "official_image_url": "https://cloud.debian.org/images/cloud/bookworm/latest/debian-12-generic-amd64.tar.xz",
+    "official_image_checksum": "5f16bc8d6724be942701bfe7d391f203d2fa86fb7d302622bdd5cdb1e83e196ba87c6fee2a6a6114a42f3d4068dd3b611d75b70b557c130dd538d2bcab666cc2"
+  },
+  "installed_source_sha256": {
+    "backend/app/__init__.py": "a5cd5d7109392a92d4fb9725373b88c5cc28b023334b3154287f6c5255fbc198",
+    "backend/app/config.py": "9bbe4645500c2889fb045009a746028d39ad1b90b15170b758ea5969b52588ed",
+    "backend/app/control_protocol.py": "ba9f81da0983d125fa0618d949b3c2ab66db01c80ad1899eb1dc54af6d8d30eb",
+    "backend/app/control_worker.py": "6e61185705a6194145a9ac8774c28a7c47867cd20e2e2c55bdd749dccc796c3c",
+    "backend/app/deps.py": "6cce740f0920696f7a98741c74267a7b9175c35ebe205419cca89f4aeed55281",
+    "backend/app/gateway.py": "2a381618992d99251002dfe59bd3c82d9c236587dcc6c731f0b3eb4f9903907f",
+    "backend/app/main.py": "01730a378d6c3cf6e6d2d58298331724987a21aa98f75ca8ea180ef60f47ac7c",
+    "backend/app/operations.py": "51c32e953febcebe0d50197ed6922a4e995c468d5647c6bf801dd82eec9f4ebd",
+    "backend/app/routers/__init__.py": "f3aebce0c1551a7d9df7d848741715b183383a132483021060d6f31f66ba9b8e",
+    "backend/app/routers/auth.py": "c6922d4ebd2a5d1f568a3c0937877b2fb49b9d6c046128a6489bc1ce5359e427",
+    "backend/app/routers/backups.py": "0ef8f05127e43d8c2903fb545d0039682844cf1da10d76bf0812d39daf8b8ca9",
+    "backend/app/routers/notifications.py": "40dd8b6ee83356fdf491c013556b13f5cb1556e5355d7afb295f88d825a3dccc",
+    "backend/app/routers/operations.py": "84727eb61c951b1e0bc273fb554af836f38c13c5804b287dab81123b9d09a5ae",
+    "backend/app/routers/services.py": "e578070978bf6265ecde8ca885a337cedf45251f2004d06f785158cb1f90720c",
+    "backend/app/routers/settings.py": "1518837337e5ba17d673d6b94ca2f163f798c79d1542808d9995312f5295d32e",
+    "backend/app/routers/shares.py": "6610534543a6d9759fe4ae56d3bc2656a73e96b26e1df887f160c95c24a66755",
+    "backend/app/routers/storage.py": "71d2b59b2a6380029d342da6ad245837319222bbe59898b49fb6d34d31b5fc13",
+    "backend/app/routers/system.py": "c9b665e04969552084c4a64e0b494574e8f53f1da2fde48e7852ce0214bc1aaa",
+    "backend/app/routers/wizard.py": "363378645a681a6d8f233cc71830c0a24b416283d69c0cd51a6eaf2b5a3eeeef",
+    "backend/app/security.py": "9edf6c5c9c8af844a112c05b579e307c373d81daa0049ca1e085132dde468e86",
+    "backend/app/services/__init__.py": "28b4585c070bdfcde226e14e543c02b8c62ccd3d499667f7f576bf66f00002f9",
+    "backend/app/services/atomic_file.py": "850bf7fab736e685ed34d180ed750080a27deac42451e28f1a8e324a1ee368f9",
+    "backend/app/services/backup_quiescence.py": "2411ba2ab2fada8476fccba943db860cae6fb40095befafaad64b37f6a5bebd5",
+    "backend/app/services/backup_service.py": "c3b41e802006fe3c3a669e7d3a021e7bb16155f03022b587113adf7a1d65bc79",
+    "backend/app/services/capacity_guard.py": "a4defcedc0bd8aa0806d2422f44a551e6479092289e9552c14ba4c0f273deaac",
+    "backend/app/services/config_publication.py": "68e8f7712d57d6463bbb5311f383846b5b2792f1108933138bef6220d812ec7e",
+    "backend/app/services/database_snapshot.py": "f42da652151a2fdd9e1e358cb6a47cf8c2d09b3b526e1a4e624a7b0b4e15c56e",
+    "backend/app/services/disk_service.py": "015a1c82f0d7cb5660838b8ab20920cbaaa66da369808da1ae0b380cad8268e9",
+    "backend/app/services/docker_service.py": "64906cf331cb0223eb84279685a965bd6d098edb05b6e9d7f8387ecfdd5bb0db",
+    "backend/app/services/encrypted_backup.py": "5e32081da993ff46c0678b518611e4323256a7f78214f84f9ca4756cb9db7d9e",
+    "backend/app/services/external_backup.py": "89aaf0b7a1a5635a1307ab306966fb1d1e5cb58813025b1a0696b2f482ba2a73",
+    "backend/app/services/filebrowser_profile.py": "d2b750e360ab1f64c7ce07daa7b0d9d73c911c11c432ba745abecd89b8bd8a1b",
+    "backend/app/services/filebrowser_sync.py": "d43009e57171cfe541735a4bce26abab34526900add24b3c750f5f9bc212f2d1",
+    "backend/app/services/hardware_profiler.py": "d4dede102aa2e50d722de76be07c4de475ba3c332dee5522b2e4fbd4675e947d",
+    "backend/app/services/health_monitor.py": "cb542275ff50358082476c7a1a45fe6e8708d75d47e893ab8dac32292b92e079",
+    "backend/app/services/host_mounts.py": "e5a71777e741b8bcf5391afcc829b249074cf55af94d36ae978ed012d0116ca7",
+    "backend/app/services/host_recovery.py": "5a0bc910db96afa6e8bb544c08e187ea12cf00cfb29bff0150aff6d3c6482a0a",
+    "backend/app/services/immich_profile.py": "6e74a05df856f2e9b8b6f709197cc5e23de32eadda7ec283d5dca8794111278b",
+    "backend/app/services/immich_service.py": "72d56f273827bd10981d553cff23a0d19c235946ab4f350d9c03c6c1896d1db8",
+    "backend/app/services/live_relocation.py": "7b22635ba6b908cc9ad27c1061c73609f267c0d090fc72a657c091d9e2a2155d",
+    "backend/app/services/mirror_status.py": "cf5ee0e232755b987d04c998e2525e3064ca2c4bfef2c90c7424199a6d9f3290",
+    "backend/app/services/monitored_command.py": "462a54a8fa280c856ef9b0e31e81189efac320d541e442b0c6049bf2796517fc",
+    "backend/app/services/notification_center.py": "239547befefa20d36861bf86e7d37c5ae3ce7522e886a2766f6552b3efabdb8d",
+    "backend/app/services/notifications.py": "a2983726a950f52cf134d530b31883c841b0533c529f8368945fafe690ec6cd3",
+    "backend/app/services/path_safety.py": "0204d55d00acc9e43b012a4fb383f0d8de42749e32e85c24211e8a374a4bf39a",
+    "backend/app/services/protected_storage.py": "87a26cc8f2787f007994c341d913a5a8be2da0f141626ac99c7157c89f384161",
+    "backend/app/services/recovery_accounts.py": "71daffc1170ec24c944711f24710cf34ccd600481462496d7a10f4067ec47635",
+    "backend/app/services/recovery_credentials.py": "b4dfb60312948edc1600684afc57571c5bd8ff73e82099e48a5cb6cf3caf021c",
+    "backend/app/services/recovery_ownership.py": "d6db5fed5573a89a3c3e7acf28be8fa580c472dea47b936e08f5444bb3b389a0",
+    "backend/app/services/runner.py": "a8d6629c9161e5dd3b21765588d785441be19308728fcd9407fc93aed3a54cb1",
+    "backend/app/services/samba_identity.py": "06ba867582ea10551024af99694615a4d750411dc6e2c46327491ebfe2fca6e9",
+    "backend/app/services/samba_manager.py": "47fd44044bb6d5aa670ae682702d80eeb8ef1ffa597c87b6846c3eab2805c47e",
+    "backend/app/services/samba_runtime.py": "113168c1cfbabf3be4ea3e460091db608ea14fd88c3d6f02e6340cedf8ebfe74",
+    "backend/app/services/samba_service.py": "5b42fbcd0b25d40dce2e5c68603642ec717985fbf450addff891f529dc74ed42",
+    "backend/app/services/setup_pairing.py": "369672c8c3b315bbd6bd146b7dbe6c9af67a7dcb12e59ada8bee2a0544fd3a75",
+    "backend/app/services/stack_generator.py": "a88dfc9183453be5e4fd5818ef79c1abf32cda337af04d49969469dac77faa68",
+    "backend/app/services/stack_orchestrator.py": "9af67e0a63d59a549c3b5742b0cb6cffecc79eec6fa958dd7d9d4bf1838fcc0e",
+    "backend/app/services/storage_browse.py": "dd0bfb434edebefe53bff4687aaa54adb0cbbdc36e9c74db55bd036f7f1d1a0c",
+    "backend/app/services/storage_planner.py": "1bb608788a09ad2c8998e9a6ead11851e7df9d3eb011c82d9d211ed898b25989",
+    "backend/app/services/storage_preflight.py": "4300e1cf6a767126b751dec4e01256b2e8194edbb4a022fdd64921c670f18501",
+    "backend/app/services/storage_transaction.py": "c87bd0eb931316eae8f063e119e7e2b6516e3d8aded05f88b6626251970a7d8d",
+    "backend/app/services/telegram_bot.py": "96b37ebff43d89b5e87916c589596a954c5c66e1f6c8b882bc580d91b3222e56",
+    "backend/app/services/verified_transfer.py": "021378b526f021d71e6f6170d11a85bff225309676d8334f1deb8029956bffb7",
+    "backend/requirements.lock": "e4f192dbda1230b024b5999d2e3db3e609b6c8607af634e42f9b21105218b810",
+    "config.example.yaml": "7fedc6e91300395c4fb096144a111c52787cbf883457661cb272b2a32e9ada60",
+    "deploy/Caddyfile.template": "47b10733c05268784a24fad95682cd8f09c212bccea11ed3512292f72199ef1b",
+    "deploy/docker-compose.yml": "bb514f298c712c527039fca7888d8ddb61fded7198562314d7c99d113da14a08",
+    "deploy/systemd/nas-mirror.service": "80350ab688c41f9b99be5c99adab2f1d73e5f212c9121d8fe81b182facfff6e4",
+    "deploy/systemd/nas-mirror.timer": "cff6f5f6e52462f585e79133189a7766be034cfa156649ca04445a9fd602c10c",
+    "deploy/systemd/selfhost-nas-core.service": "da7daa926392be2b4d910ffffaf4c332c1bfe1ac6d64423bebe49ee3939a9d71",
+    "deploy/systemd/selfhost-nas-install-recovery.service": "74c3a10a3c94d44771391c46497d73ad910bcc886308f4f8964dfc9144966089",
+    "deploy/systemd/selfhost-nas-proxy.service": "f9e49b13e4b56bb53deefba216bb34d72a33484edbcad5bca1420038a021a444",
+    "deploy/systemd/selfhost-nas-storage-recovery.service": "a7d67a268a5b8c42163203443cfc45ccadd8644d04ca4031a27c0493d7e72c92",
+    "deploy/systemd/selfhost-nas.service": "4f7dc0d3293e3f8e44480cfba90479ca63badd14568abb6a613b504b8ad0a63a",
+    "frontend/package-lock.json": "97222661eac131bf47f0aecf1ae14c82705c549ff356d8e32ac12c9ab4e91de3",
+    "frontend/package.json": "ea42d5e30e6607120a5e6b379085cd63fea5d6833e419f2447e599e3a1eee5d4",
+    "frontend/src/App.tsx": "5c19fe5dcbda4b88e897a027e66d4e3a02b1735f6928a0708b15f35bf32d6d3c",
+    "frontend/src/api/client.ts": "b94c33ce393da031996846e502bf488c3d00a1cc9a37f56126cfa6932e5b409f",
+    "frontend/src/api/types.ts": "dd61777bd07be2990bfeb5cc9642ca7772665154b6bceb6950cde1f8574d2f21",
+    "frontend/src/components/AccentPicker.tsx": "2bb5f593a46cffe8ad555dc49976e1e95a7718f6fa88b7a424dfec178e26b2b4",
+    "frontend/src/components/CommandPalette.tsx": "677606530bb93058697d5e9ad0a30ca3934a5030256365be5452c001d069f2b6",
+    "frontend/src/components/ConfirmModal.tsx": "fcad762d60d5e58bfe810a35d41fb8e336117112b713ac4a6e67c9f05166bb9c",
+    "frontend/src/components/DialogModal.tsx": "18547bcc8430afe0ae91ba82d76ece78cda31f1ecd235e4832ef937fcbec2c1a",
+    "frontend/src/components/DriveTopology.tsx": "972fe849ccd19ff3a12263d3906f6a694a52a54f0d9fb9dea3e16b743852a7be",
+    "frontend/src/components/ExternalBackup.tsx": "450e0a1d315f35d9b0b1034dd92de8ce6a473abdcebb286c8736422192fbc2d5",
+    "frontend/src/components/MountModal.tsx": "8ce5aa14adeae44a1015d770d0b09c49a731e79d7230d0b536a019d97016c359",
+    "frontend/src/components/OperationStatus.tsx": "5a6dc09b6c2ed3bc6c15c3ad3fd5154e8829327f0637fd75845b4a99be9d8588",
+    "frontend/src/components/PreflightAlerts.tsx": "40192914f224f5c917721792b280f6fdbd4874d5f34d41954070ce829f0bbc80",
+    "frontend/src/components/PrepareRawDiskModal.tsx": "3099c74002e91a963db8c767abde2cee1b8098a34646d8daa196250e5099127b",
+    "frontend/src/components/ProDisclosure.tsx": "b93ab07145eaebfb86a18529cabc41c29a07c89ddf91998b2aa7cd7f48f099a9",
+    "frontend/src/components/ProgressBar.tsx": "f62df3d5e9bd609d8e23b24812a433517d81a07f680edec15614c00c8348573b",
+    "frontend/src/components/ProtectedAreas.tsx": "c364d970fe6fcbb96e99b3f288370ce1b04e04a67d147f3227c2e1907b7f1c81",
+    "frontend/src/components/QuickConnectModal.tsx": "aed6f4e030480bae466f98e7e21a5f578ca632c1789955df59187d2b1ad2f890",
+    "frontend/src/components/RingGauge.tsx": "c2c65c964fcfd7f2aa0d0c8d98a2f8311d336ad54803de859407873fb9fe7c6c",
+    "frontend/src/components/SambaUserModal.tsx": "3d0cefac20e9db64f9c01c89d72b9a08c8ea4e18fd498ecd0106db87a7526ac5",
+    "frontend/src/components/ShareModal.tsx": "47ab2ea0a7c4c34c639e97ac8f8b0099acc92169ba64b34d5062f40f95913a35",
+    "frontend/src/components/Shell.tsx": "e2b2473c2a6f4bac1ece726d69e023bed11c8eac898ac497d220eeebc8c612de",
+    "frontend/src/components/Skeleton.tsx": "f3498d11adf978edb4e8be938e0a855c4f7ae319ed2d212401261881da6049ef",
+    "frontend/src/components/SquircleIcon.tsx": "0aae5ec8774ea48f534748f145e867d3614506f6da8a4e7d715aa6406588d153",
+    "frontend/src/components/StatCard.tsx": "2276cd582db70ca075dc9d4140386d1761de81ca99d6df13821c15f225c9176c",
+    "frontend/src/components/StatusBadge.tsx": "b44538a7bdcdd101afeb3aba8f2f457b7cc490916227baa9763960e0479b9604",
+    "frontend/src/components/StoragePlanPreview.tsx": "ff8d493e557f8924a91ff4814795b1ebbff4c86f184dcc0a5a4c08898627362a",
+    "frontend/src/components/TelemetryChartRibbon.tsx": "222d91c7af0d392ae7118ecd55ac371bedbe3dea34d0c4ed6f7b2795761b45a8",
+    "frontend/src/components/ThemeLangBar.tsx": "c8636cd1e23c9d357c9aba935a8039ba02bb71682386e8b2f78f4885223ae150",
+    "frontend/src/components/VerifiedTransfer.tsx": "ff49040848519f31bc679041800b83315a3ef2d03882fc280bd370870f15de0d",
+    "frontend/src/i18n/en.ts": "d04aa05fdab9e8a336b73a87bcb362a46ac2a2b11fa774877f824028a5a4b0a9",
+    "frontend/src/i18n/fa.ts": "e2226d5fd50ef2193c3eb551a466ccb8afcaf41c425d60bb72962d9dac412934",
+    "frontend/src/i18n/index.tsx": "b26d94bef918252b6b51a56602a8978e1d81814a1baae6185aec86420fca6e0f",
+    "frontend/src/main.tsx": "fd74ca504bc9ec8e9843f73ae46dfd24603b3d8dfea4d524ea09dc72eeaae309",
+    "frontend/src/pages/BackupsPage.tsx": "25de056ed79f4167a9b52e3575dcf503cec5ff81fa03db3f884f8c851e4190ac",
+    "frontend/src/pages/LoginPage.tsx": "14fc59af42223ebf93627e9f5b9f8c5ac6d1e5187dea7f69eccf08734b475671",
+    "frontend/src/pages/NotificationsPage.tsx": "36e68ff5345f1ca09b0654cfa1428ca22e960bdb5d7955a06cda7d2a0b265439",
+    "frontend/src/pages/OverviewPage.tsx": "ac46aad93dba14d2e348b4f68e5e5a1beeb4bf65a1460921fe827c1a6aaddc39",
+    "frontend/src/pages/ServicesPage.tsx": "61f81e808ab21469118ccbc62a242265c0d6116cab70618325ea83031927af01",
+    "frontend/src/pages/SettingsPage.tsx": "25ab0aeeeaf5f1f41c3d59dde72799243a5ce47bf9b90c3120cf69a4c4def0f0",
+    "frontend/src/pages/SharesPage.tsx": "249cacb342fc5b328634ff461aa24861f2e244384fbde12b1acb957d62ddb4e6",
+    "frontend/src/pages/StoragePage.tsx": "02e2abd98935432a042e66c32c893934abedc9113894298b17a0eeb742703087",
+    "frontend/src/pages/WizardPage.tsx": "19d9f61dad8cdcd8cb2e8467b7900e4f9c93025c15a0207e3853661f60360c79",
+    "frontend/src/styles/base.css": "531d42129acf929dec3dde37c3e3081d6aa5ac97ccf583a769a9f82a9e7ec9b1",
+    "frontend/src/styles/components.css": "41693dfec9bb080cf650363c3448c3420aa9301de00d5163b486b467c74564a0",
+    "frontend/src/styles/tokens.css": "f92832f9f810c5aeb6e2015c5a3648ef8f160ae09a99cf13cae81849d8783a24",
+    "frontend/src/utils/clipboard.ts": "f3c01d38c07d418784a8fcf5feaaf84cc1aae775c851084e837a7443fcd74fc3",
+    "frontend/src/utils/qr.ts": "e7305ef0a073bdfb4ae60cda96f33d8be8b917e0ce63829b7d1a4e6d3cdb415d",
+    "frontend/src/utils/theme.ts": "cf9e6f2db04f703f74593a9b2b7a1eb03d1265a9dd702113c026a5b8cee67996",
+    "frontend/src/utils/validation.ts": "6af707be769420dc2cf0e27bae77d122c5edaa84c11c76bebfbdac95d3259dca",
+    "scripts/backup_mirror.py": "479c1a63319b36f0b384d27d4f821024845d45481ba294fc7d74b0b26f4b9470",
+    "scripts/build_frontend.sh": "6f73cdd59d4afa6849df96697a13986e823aca8949d09a231f4098a0847659de",
+    "scripts/host_recovery.py": "f254a80bf6938f6a16b4b5a111266ee970a2c69b4c3ba4fdbf18ce30dfe53b81",
+    "scripts/install.sh": "5a9fb2abc6b29173fcb3b1b0830eaf8dd62e9548e2d0fbcc7d1e3ecf57ea4877",
+    "scripts/install_check.py": "d26c88f4b64b31a197e4c21c200d5165d13314bb810a902474bac112742cccef",
+    "scripts/install_ports.py": "2c44468ea55ae5fee680de1e388cb99ced3de27aed9b5e43e5f5bd22d1f23997",
+    "scripts/install_recovery.py": "7f6216585c04ce627d691b39890e118717927d29cf860874bf7b957973b80058",
+    "scripts/proxy_migration.py": "44f8054cd2211e0e85a316e6497c672413f2c0ec5ba2c92c85e19b4a92d9b68b",
+    "scripts/recovery_accounts.py": "01fd32ad4e0b8761a8720accf5e9ceb783d6c3e90d01cce96886ba6d8d35cb35",
+    "scripts/recovery_credentials.py": "2ac4be022227abdb3a12ad976194fecb5910644167c412de0d2ec8ea46a5a4cd",
+    "scripts/recovery_ownership.py": "9637a12c79c595ac827cdbeb48ea85d40dcb67fbc40f047fdd1f29b330d9010b",
+    "scripts/samba_recovery.py": "0f24d84fea88af90e898622308e1e720ff39ddd6dfe2c7623d61d0e1c6a463eb",
+    "scripts/setup_pairing.py": "d0faaa4f1833ae3ed9be42417a0e69c7bbb8e025e3036ee3f8129d39c971dc1a",
+    "scripts/storage_guard.py": "65e99e6cf2d43e3fc180c9087bb5602b8a22e3c240e87a02894041755613102d",
+    "scripts/storage_recovery.py": "dd03f03e91286bfe28406a5810ca6271f2ecae12b154967bf3b3e6bbd4a89e40"
+  },
+  "independent_install_recovery": {
+    "helper_sha256": "7f6216585c04ce627d691b39890e118717927d29cf860874bf7b957973b80058",
+    "activation": {
+      "id": "37dce7fb308b4dd18420c8f426209475",
+      "operation_id": "714f29ae1f574a92a3938a0c611fa345",
+      "phase": "committed"
+    },
+    "storage_configuration": {
+      "helper_sha256": "c87bd0eb931316eae8f063e119e7e2b6516e3d8aded05f88b6626251970a7d8d",
+      "status": {
+        "phase": "none",
+        "needs_recovery": false
+      }
+    }
+  },
+  "workspace_source_sha256_at_export": {
+    "backend/app/__init__.py": "a5cd5d7109392a92d4fb9725373b88c5cc28b023334b3154287f6c5255fbc198",
+    "backend/app/config.py": "9bbe4645500c2889fb045009a746028d39ad1b90b15170b758ea5969b52588ed",
+    "backend/app/control_protocol.py": "ba9f81da0983d125fa0618d949b3c2ab66db01c80ad1899eb1dc54af6d8d30eb",
+    "backend/app/control_worker.py": "6e61185705a6194145a9ac8774c28a7c47867cd20e2e2c55bdd749dccc796c3c",
+    "backend/app/deps.py": "6cce740f0920696f7a98741c74267a7b9175c35ebe205419cca89f4aeed55281",
+    "backend/app/gateway.py": "2a381618992d99251002dfe59bd3c82d9c236587dcc6c731f0b3eb4f9903907f",
+    "backend/app/main.py": "01730a378d6c3cf6e6d2d58298331724987a21aa98f75ca8ea180ef60f47ac7c",
+    "backend/app/operations.py": "51c32e953febcebe0d50197ed6922a4e995c468d5647c6bf801dd82eec9f4ebd",
+    "backend/app/routers/__init__.py": "f3aebce0c1551a7d9df7d848741715b183383a132483021060d6f31f66ba9b8e",
+    "backend/app/routers/auth.py": "c6922d4ebd2a5d1f568a3c0937877b2fb49b9d6c046128a6489bc1ce5359e427",
+    "backend/app/routers/backups.py": "0ef8f05127e43d8c2903fb545d0039682844cf1da10d76bf0812d39daf8b8ca9",
+    "backend/app/routers/notifications.py": "40dd8b6ee83356fdf491c013556b13f5cb1556e5355d7afb295f88d825a3dccc",
+    "backend/app/routers/operations.py": "84727eb61c951b1e0bc273fb554af836f38c13c5804b287dab81123b9d09a5ae",
+    "backend/app/routers/services.py": "e578070978bf6265ecde8ca885a337cedf45251f2004d06f785158cb1f90720c",
+    "backend/app/routers/settings.py": "1518837337e5ba17d673d6b94ca2f163f798c79d1542808d9995312f5295d32e",
+    "backend/app/routers/shares.py": "6610534543a6d9759fe4ae56d3bc2656a73e96b26e1df887f160c95c24a66755",
+    "backend/app/routers/storage.py": "71d2b59b2a6380029d342da6ad245837319222bbe59898b49fb6d34d31b5fc13",
+    "backend/app/routers/system.py": "c9b665e04969552084c4a64e0b494574e8f53f1da2fde48e7852ce0214bc1aaa",
+    "backend/app/routers/wizard.py": "363378645a681a6d8f233cc71830c0a24b416283d69c0cd51a6eaf2b5a3eeeef",
+    "backend/app/security.py": "9edf6c5c9c8af844a112c05b579e307c373d81daa0049ca1e085132dde468e86",
+    "backend/app/services/__init__.py": "28b4585c070bdfcde226e14e543c02b8c62ccd3d499667f7f576bf66f00002f9",
+    "backend/app/services/atomic_file.py": "850bf7fab736e685ed34d180ed750080a27deac42451e28f1a8e324a1ee368f9",
+    "backend/app/services/backup_quiescence.py": "2411ba2ab2fada8476fccba943db860cae6fb40095befafaad64b37f6a5bebd5",
+    "backend/app/services/backup_service.py": "c3b41e802006fe3c3a669e7d3a021e7bb16155f03022b587113adf7a1d65bc79",
+    "backend/app/services/capacity_guard.py": "a4defcedc0bd8aa0806d2422f44a551e6479092289e9552c14ba4c0f273deaac",
+    "backend/app/services/config_publication.py": "68e8f7712d57d6463bbb5311f383846b5b2792f1108933138bef6220d812ec7e",
+    "backend/app/services/database_snapshot.py": "f42da652151a2fdd9e1e358cb6a47cf8c2d09b3b526e1a4e624a7b0b4e15c56e",
+    "backend/app/services/disk_service.py": "015a1c82f0d7cb5660838b8ab20920cbaaa66da369808da1ae0b380cad8268e9",
+    "backend/app/services/docker_service.py": "64906cf331cb0223eb84279685a965bd6d098edb05b6e9d7f8387ecfdd5bb0db",
+    "backend/app/services/encrypted_backup.py": "5e32081da993ff46c0678b518611e4323256a7f78214f84f9ca4756cb9db7d9e",
+    "backend/app/services/external_backup.py": "89aaf0b7a1a5635a1307ab306966fb1d1e5cb58813025b1a0696b2f482ba2a73",
+    "backend/app/services/filebrowser_profile.py": "d2b750e360ab1f64c7ce07daa7b0d9d73c911c11c432ba745abecd89b8bd8a1b",
+    "backend/app/services/filebrowser_sync.py": "d43009e57171cfe541735a4bce26abab34526900add24b3c750f5f9bc212f2d1",
+    "backend/app/services/hardware_profiler.py": "d4dede102aa2e50d722de76be07c4de475ba3c332dee5522b2e4fbd4675e947d",
+    "backend/app/services/health_monitor.py": "cb542275ff50358082476c7a1a45fe6e8708d75d47e893ab8dac32292b92e079",
+    "backend/app/services/host_mounts.py": "e5a71777e741b8bcf5391afcc829b249074cf55af94d36ae978ed012d0116ca7",
+    "backend/app/services/host_recovery.py": "5a0bc910db96afa6e8bb544c08e187ea12cf00cfb29bff0150aff6d3c6482a0a",
+    "backend/app/services/immich_profile.py": "6e74a05df856f2e9b8b6f709197cc5e23de32eadda7ec283d5dca8794111278b",
+    "backend/app/services/immich_service.py": "72d56f273827bd10981d553cff23a0d19c235946ab4f350d9c03c6c1896d1db8",
+    "backend/app/services/live_relocation.py": "7b22635ba6b908cc9ad27c1061c73609f267c0d090fc72a657c091d9e2a2155d",
+    "backend/app/services/mirror_status.py": "cf5ee0e232755b987d04c998e2525e3064ca2c4bfef2c90c7424199a6d9f3290",
+    "backend/app/services/monitored_command.py": "462a54a8fa280c856ef9b0e31e81189efac320d541e442b0c6049bf2796517fc",
+    "backend/app/services/notification_center.py": "239547befefa20d36861bf86e7d37c5ae3ce7522e886a2766f6552b3efabdb8d",
+    "backend/app/services/notifications.py": "a2983726a950f52cf134d530b31883c841b0533c529f8368945fafe690ec6cd3",
+    "backend/app/services/path_safety.py": "0204d55d00acc9e43b012a4fb383f0d8de42749e32e85c24211e8a374a4bf39a",
+    "backend/app/services/protected_storage.py": "87a26cc8f2787f007994c341d913a5a8be2da0f141626ac99c7157c89f384161",
+    "backend/app/services/recovery_accounts.py": "71daffc1170ec24c944711f24710cf34ccd600481462496d7a10f4067ec47635",
+    "backend/app/services/recovery_credentials.py": "b4dfb60312948edc1600684afc57571c5bd8ff73e82099e48a5cb6cf3caf021c",
+    "backend/app/services/recovery_ownership.py": "d6db5fed5573a89a3c3e7acf28be8fa580c472dea47b936e08f5444bb3b389a0",
+    "backend/app/services/runner.py": "a8d6629c9161e5dd3b21765588d785441be19308728fcd9407fc93aed3a54cb1",
+    "backend/app/services/samba_identity.py": "06ba867582ea10551024af99694615a4d750411dc6e2c46327491ebfe2fca6e9",
+    "backend/app/services/samba_manager.py": "47fd44044bb6d5aa670ae682702d80eeb8ef1ffa597c87b6846c3eab2805c47e",
+    "backend/app/services/samba_runtime.py": "113168c1cfbabf3be4ea3e460091db608ea14fd88c3d6f02e6340cedf8ebfe74",
+    "backend/app/services/samba_service.py": "5b42fbcd0b25d40dce2e5c68603642ec717985fbf450addff891f529dc74ed42",
+    "backend/app/services/setup_pairing.py": "369672c8c3b315bbd6bd146b7dbe6c9af67a7dcb12e59ada8bee2a0544fd3a75",
+    "backend/app/services/stack_generator.py": "a88dfc9183453be5e4fd5818ef79c1abf32cda337af04d49969469dac77faa68",
+    "backend/app/services/stack_orchestrator.py": "9af67e0a63d59a549c3b5742b0cb6cffecc79eec6fa958dd7d9d4bf1838fcc0e",
+    "backend/app/services/storage_browse.py": "dd0bfb434edebefe53bff4687aaa54adb0cbbdc36e9c74db55bd036f7f1d1a0c",
+    "backend/app/services/storage_planner.py": "1bb608788a09ad2c8998e9a6ead11851e7df9d3eb011c82d9d211ed898b25989",
+    "backend/app/services/storage_preflight.py": "4300e1cf6a767126b751dec4e01256b2e8194edbb4a022fdd64921c670f18501",
+    "backend/app/services/storage_transaction.py": "c87bd0eb931316eae8f063e119e7e2b6516e3d8aded05f88b6626251970a7d8d",
+    "backend/app/services/telegram_bot.py": "96b37ebff43d89b5e87916c589596a954c5c66e1f6c8b882bc580d91b3222e56",
+    "backend/app/services/verified_transfer.py": "021378b526f021d71e6f6170d11a85bff225309676d8334f1deb8029956bffb7",
+    "backend/requirements.lock": "e4f192dbda1230b024b5999d2e3db3e609b6c8607af634e42f9b21105218b810",
+    "config.example.yaml": "7fedc6e91300395c4fb096144a111c52787cbf883457661cb272b2a32e9ada60",
+    "deploy/Caddyfile.template": "47b10733c05268784a24fad95682cd8f09c212bccea11ed3512292f72199ef1b",
+    "deploy/docker-compose.yml": "bb514f298c712c527039fca7888d8ddb61fded7198562314d7c99d113da14a08",
+    "deploy/systemd/nas-mirror.service": "80350ab688c41f9b99be5c99adab2f1d73e5f212c9121d8fe81b182facfff6e4",
+    "deploy/systemd/nas-mirror.timer": "cff6f5f6e52462f585e79133189a7766be034cfa156649ca04445a9fd602c10c",
+    "deploy/systemd/selfhost-nas-core.service": "da7daa926392be2b4d910ffffaf4c332c1bfe1ac6d64423bebe49ee3939a9d71",
+    "deploy/systemd/selfhost-nas-install-recovery.service": "74c3a10a3c94d44771391c46497d73ad910bcc886308f4f8964dfc9144966089",
+    "deploy/systemd/selfhost-nas-proxy.service": "f9e49b13e4b56bb53deefba216bb34d72a33484edbcad5bca1420038a021a444",
+    "deploy/systemd/selfhost-nas-storage-recovery.service": "a7d67a268a5b8c42163203443cfc45ccadd8644d04ca4031a27c0493d7e72c92",
+    "deploy/systemd/selfhost-nas.service": "4f7dc0d3293e3f8e44480cfba90479ca63badd14568abb6a613b504b8ad0a63a",
+    "frontend/package-lock.json": "97222661eac131bf47f0aecf1ae14c82705c549ff356d8e32ac12c9ab4e91de3",
+    "frontend/package.json": "ea42d5e30e6607120a5e6b379085cd63fea5d6833e419f2447e599e3a1eee5d4",
+    "frontend/src/App.tsx": "5c19fe5dcbda4b88e897a027e66d4e3a02b1735f6928a0708b15f35bf32d6d3c",
+    "frontend/src/api/client.ts": "b94c33ce393da031996846e502bf488c3d00a1cc9a37f56126cfa6932e5b409f",
+    "frontend/src/api/types.ts": "dd61777bd07be2990bfeb5cc9642ca7772665154b6bceb6950cde1f8574d2f21",
+    "frontend/src/components/AccentPicker.tsx": "2bb5f593a46cffe8ad555dc49976e1e95a7718f6fa88b7a424dfec178e26b2b4",
+    "frontend/src/components/CommandPalette.tsx": "677606530bb93058697d5e9ad0a30ca3934a5030256365be5452c001d069f2b6",
+    "frontend/src/components/ConfirmModal.tsx": "fcad762d60d5e58bfe810a35d41fb8e336117112b713ac4a6e67c9f05166bb9c",
+    "frontend/src/components/DialogModal.tsx": "18547bcc8430afe0ae91ba82d76ece78cda31f1ecd235e4832ef937fcbec2c1a",
+    "frontend/src/components/DriveTopology.tsx": "972fe849ccd19ff3a12263d3906f6a694a52a54f0d9fb9dea3e16b743852a7be",
+    "frontend/src/components/ExternalBackup.tsx": "450e0a1d315f35d9b0b1034dd92de8ce6a473abdcebb286c8736422192fbc2d5",
+    "frontend/src/components/MountModal.tsx": "8ce5aa14adeae44a1015d770d0b09c49a731e79d7230d0b536a019d97016c359",
+    "frontend/src/components/OperationStatus.tsx": "5a6dc09b6c2ed3bc6c15c3ad3fd5154e8829327f0637fd75845b4a99be9d8588",
+    "frontend/src/components/PreflightAlerts.tsx": "40192914f224f5c917721792b280f6fdbd4874d5f34d41954070ce829f0bbc80",
+    "frontend/src/components/PrepareRawDiskModal.tsx": "3099c74002e91a963db8c767abde2cee1b8098a34646d8daa196250e5099127b",
+    "frontend/src/components/ProDisclosure.tsx": "b93ab07145eaebfb86a18529cabc41c29a07c89ddf91998b2aa7cd7f48f099a9",
+    "frontend/src/components/ProgressBar.tsx": "f62df3d5e9bd609d8e23b24812a433517d81a07f680edec15614c00c8348573b",
+    "frontend/src/components/ProtectedAreas.tsx": "c364d970fe6fcbb96e99b3f288370ce1b04e04a67d147f3227c2e1907b7f1c81",
+    "frontend/src/components/QuickConnectModal.tsx": "aed6f4e030480bae466f98e7e21a5f578ca632c1789955df59187d2b1ad2f890",
+    "frontend/src/components/RingGauge.tsx": "c2c65c964fcfd7f2aa0d0c8d98a2f8311d336ad54803de859407873fb9fe7c6c",
+    "frontend/src/components/SambaUserModal.tsx": "3d0cefac20e9db64f9c01c89d72b9a08c8ea4e18fd498ecd0106db87a7526ac5",
+    "frontend/src/components/ShareModal.tsx": "47ab2ea0a7c4c34c639e97ac8f8b0099acc92169ba64b34d5062f40f95913a35",
+    "frontend/src/components/Shell.tsx": "e2b2473c2a6f4bac1ece726d69e023bed11c8eac898ac497d220eeebc8c612de",
+    "frontend/src/components/Skeleton.tsx": "f3498d11adf978edb4e8be938e0a855c4f7ae319ed2d212401261881da6049ef",
+    "frontend/src/components/SquircleIcon.tsx": "0aae5ec8774ea48f534748f145e867d3614506f6da8a4e7d715aa6406588d153",
+    "frontend/src/components/StatCard.tsx": "2276cd582db70ca075dc9d4140386d1761de81ca99d6df13821c15f225c9176c",
+    "frontend/src/components/StatusBadge.tsx": "b44538a7bdcdd101afeb3aba8f2f457b7cc490916227baa9763960e0479b9604",
+    "frontend/src/components/StoragePlanPreview.tsx": "ff8d493e557f8924a91ff4814795b1ebbff4c86f184dcc0a5a4c08898627362a",
+    "frontend/src/components/TelemetryChartRibbon.tsx": "222d91c7af0d392ae7118ecd55ac371bedbe3dea34d0c4ed6f7b2795761b45a8",
+    "frontend/src/components/ThemeLangBar.tsx": "c8636cd1e23c9d357c9aba935a8039ba02bb71682386e8b2f78f4885223ae150",
+    "frontend/src/components/VerifiedTransfer.tsx": "ff49040848519f31bc679041800b83315a3ef2d03882fc280bd370870f15de0d",
+    "frontend/src/i18n/en.ts": "d04aa05fdab9e8a336b73a87bcb362a46ac2a2b11fa774877f824028a5a4b0a9",
+    "frontend/src/i18n/fa.ts": "e2226d5fd50ef2193c3eb551a466ccb8afcaf41c425d60bb72962d9dac412934",
+    "frontend/src/i18n/index.tsx": "b26d94bef918252b6b51a56602a8978e1d81814a1baae6185aec86420fca6e0f",
+    "frontend/src/main.tsx": "fd74ca504bc9ec8e9843f73ae46dfd24603b3d8dfea4d524ea09dc72eeaae309",
+    "frontend/src/pages/BackupsPage.tsx": "25de056ed79f4167a9b52e3575dcf503cec5ff81fa03db3f884f8c851e4190ac",
+    "frontend/src/pages/LoginPage.tsx": "14fc59af42223ebf93627e9f5b9f8c5ac6d1e5187dea7f69eccf08734b475671",
+    "frontend/src/pages/NotificationsPage.tsx": "36e68ff5345f1ca09b0654cfa1428ca22e960bdb5d7955a06cda7d2a0b265439",
+    "frontend/src/pages/OverviewPage.tsx": "ac46aad93dba14d2e348b4f68e5e5a1beeb4bf65a1460921fe827c1a6aaddc39",
+    "frontend/src/pages/ServicesPage.tsx": "61f81e808ab21469118ccbc62a242265c0d6116cab70618325ea83031927af01",
+    "frontend/src/pages/SettingsPage.tsx": "25ab0aeeeaf5f1f41c3d59dde72799243a5ce47bf9b90c3120cf69a4c4def0f0",
+    "frontend/src/pages/SharesPage.tsx": "249cacb342fc5b328634ff461aa24861f2e244384fbde12b1acb957d62ddb4e6",
+    "frontend/src/pages/StoragePage.tsx": "02e2abd98935432a042e66c32c893934abedc9113894298b17a0eeb742703087",
+    "frontend/src/pages/WizardPage.tsx": "19d9f61dad8cdcd8cb2e8467b7900e4f9c93025c15a0207e3853661f60360c79",
+    "frontend/src/styles/base.css": "531d42129acf929dec3dde37c3e3081d6aa5ac97ccf583a769a9f82a9e7ec9b1",
+    "frontend/src/styles/components.css": "41693dfec9bb080cf650363c3448c3420aa9301de00d5163b486b467c74564a0",
+    "frontend/src/styles/tokens.css": "f92832f9f810c5aeb6e2015c5a3648ef8f160ae09a99cf13cae81849d8783a24",
+    "frontend/src/utils/clipboard.ts": "f3c01d38c07d418784a8fcf5feaaf84cc1aae775c851084e837a7443fcd74fc3",
+    "frontend/src/utils/qr.ts": "e7305ef0a073bdfb4ae60cda96f33d8be8b917e0ce63829b7d1a4e6d3cdb415d",
+    "frontend/src/utils/theme.ts": "cf9e6f2db04f703f74593a9b2b7a1eb03d1265a9dd702113c026a5b8cee67996",
+    "frontend/src/utils/validation.ts": "6af707be769420dc2cf0e27bae77d122c5edaa84c11c76bebfbdac95d3259dca",
+    "scripts/backup_mirror.py": "479c1a63319b36f0b384d27d4f821024845d45481ba294fc7d74b0b26f4b9470",
+    "scripts/build_frontend.sh": "6f73cdd59d4afa6849df96697a13986e823aca8949d09a231f4098a0847659de",
+    "scripts/host_recovery.py": "f254a80bf6938f6a16b4b5a111266ee970a2c69b4c3ba4fdbf18ce30dfe53b81",
+    "scripts/install.sh": "5a9fb2abc6b29173fcb3b1b0830eaf8dd62e9548e2d0fbcc7d1e3ecf57ea4877",
+    "scripts/install_check.py": "d26c88f4b64b31a197e4c21c200d5165d13314bb810a902474bac112742cccef",
+    "scripts/install_ports.py": "2c44468ea55ae5fee680de1e388cb99ced3de27aed9b5e43e5f5bd22d1f23997",
+    "scripts/install_recovery.py": "7f6216585c04ce627d691b39890e118717927d29cf860874bf7b957973b80058",
+    "scripts/proxy_migration.py": "44f8054cd2211e0e85a316e6497c672413f2c0ec5ba2c92c85e19b4a92d9b68b",
+    "scripts/recovery_accounts.py": "01fd32ad4e0b8761a8720accf5e9ceb783d6c3e90d01cce96886ba6d8d35cb35",
+    "scripts/recovery_credentials.py": "2ac4be022227abdb3a12ad976194fecb5910644167c412de0d2ec8ea46a5a4cd",
+    "scripts/recovery_ownership.py": "9637a12c79c595ac827cdbeb48ea85d40dcb67fbc40f047fdd1f29b330d9010b",
+    "scripts/samba_recovery.py": "0f24d84fea88af90e898622308e1e720ff39ddd6dfe2c7623d61d0e1c6a463eb",
+    "scripts/setup_pairing.py": "d0faaa4f1833ae3ed9be42417a0e69c7bbb8e025e3036ee3f8129d39c971dc1a",
+    "scripts/storage_guard.py": "65e99e6cf2d43e3fc180c9087bb5602b8a22e3c240e87a02894041755613102d",
+    "scripts/storage_recovery.py": "dd03f03e91286bfe28406a5810ca6271f2ecae12b154967bf3b3e6bbd4a89e40"
+  },
+  "limits": [
+    "Synthetic data only; production NAS untouched",
+    "Hard VM power cut does not reproduce all physical controller/cache failures",
+    "Ubuntu and Debian showed virtual SMP boot/timing anomalies in this VirtualBox/Hyper-V environment; final reboot checks used one vCPU",
+    "No ARM64 hardware validation",
+    "Immich application recovery is recorded separately and does not test cross-version migrations",
+    "Browser smoke coverage is recorded separately and is not complete accessibility/mobile workflow testing"
+  ],
+  "all_selected_installed_files_match_workspace": true
+}

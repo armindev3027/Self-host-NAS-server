@@ -13,7 +13,7 @@ from app.services.telegram_bot import handle_bot_command, process_telegram_updat
 from .conftest import CSRF_HEADERS
 
 
-def _setup_owner(client: TestClient, username: str = "armin", password: str = "secret123") -> None:
+def _setup_owner(client: TestClient, username: str = "armin", password: str = "secret123456789") -> None:
     res = client.post(
         "/api/auth/setup",
         headers=CSRF_HEADERS,
@@ -23,7 +23,7 @@ def _setup_owner(client: TestClient, username: str = "armin", password: str = "s
 
 
 def test_multi_admin_lifecycle_and_guardrails(client: TestClient) -> None:
-    _setup_owner(client, "armin", "secret123")
+    _setup_owner(client, "armin", "secret123456789")
 
     st = client.get("/api/auth/state").json()
     assert st["authenticated"] is True
@@ -65,14 +65,14 @@ def test_multi_admin_lifecycle_and_guardrails(client: TestClient) -> None:
     assert del_owner.status_code == 400
 
     # Switch back to owner and remove secondary admin
-    client.post("/api/auth/login", headers=CSRF_HEADERS, json={"username": "armin", "password": "secret123"})
+    client.post("/api/auth/login", headers=CSRF_HEADERS, json={"username": "armin", "password": "secret123456789"})
     del_ok = client.delete("/api/auth/admins/aida", headers=CSRF_HEADERS)
     assert del_ok.status_code == 200
     assert len(client.get("/api/auth/admins").json()["admins"]) == 1
 
 
 def test_secondary_admin_cannot_reset_owner_password_and_session_invalidates(client: TestClient) -> None:
-    _setup_owner(client, "armin", "secret123")
+    _setup_owner(client, "armin", "secret123456789")
     client.post(
         "/api/auth/admins",
         headers=CSRF_HEADERS,
@@ -88,17 +88,19 @@ def test_secondary_admin_cannot_reset_owner_password_and_session_invalidates(cli
     r_forbid = client.put(
         "/api/auth/admins/armin/password",
         headers=CSRF_HEADERS,
-        json={"new_password": "hacked123"},
+        json={"new_password": "hacked123456789"},
     )
     assert r_forbid.status_code == 403
 
     # Owner switches back, changes password -> old token invalidated, new token active
     client.cookies.clear()
-    client.cookies.set("shnas_session", old_owner_token)
+    relogin = client.post("/api/auth/login", headers=CSRF_HEADERS, json={"username": "armin", "password": "secret123456789"})
+    assert relogin.status_code == 200
+    old_owner_token = client.cookies.get("shnas_session") or ""
     r_chg = client.post(
         "/api/auth/password",
         headers=CSRF_HEADERS,
-        json={"current_password": "secret123", "new_password": "new_strong_password"},
+        json={"current_password": "secret123456789", "new_password": "new_strong_password"},
     )
     assert r_chg.status_code == 200
     assert client.get("/api/auth/state").json()["authenticated"] is True

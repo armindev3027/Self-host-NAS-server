@@ -1,0 +1,46 @@
+{
+  "passed": true,
+  "source_tree_only": true,
+  "different_native_standalone_sid_namespaces": true,
+  "private_merge": {
+    "passed": true,
+    "existing_accounts": 2,
+    "added_accounts": 1,
+    "native_rid_allocation_and_real_locked_local_identity_confirmation": true,
+    "old_account_and_rid_index_records_preserved": true
+  },
+  "fresh_readback": {
+    "fresh_process_full_readback_and_sid_lookup": true
+  },
+  "global_policy_conflict": {
+    "refused_before_allocator_or_account_changes": true
+  },
+  "local_identity_conflict": {
+    "refused_before_allocator_or_account_changes": true
+  },
+  "existing_name_conflict": {
+    "refused_before_allocator_or_account_changes": true
+  },
+  "sigkill_after_actual_mapped_account_add_leaves_unsealed_clone": true,
+  "original_sealed_bundle_main_passdb_config_and_protected_file_unchanged": true,
+  "source_snapshot_and_incoming_database_unchanged": true,
+  "access_enabled": false,
+  "production_nas_contacted": false,
+  "variant": "debian12",
+  "recorded_at_utc": "2026-11-26T20:53:01.428892+00:00",
+  "source_sha256": {
+    "backend/app/services/samba_candidate_merge.py": "25aa41d686d8e4d6576a59c8e59dd0af437e63f3ea9ab484b4ebba5531689f42",
+    "backend/app/services/samba_sid_mapping.py": "fda16e0f21765b79957b0a88e69f5463c3b087108a24fe5b4f7fe5caa985e992",
+    "backend/app/services/samba_policy.py": "04fe183c33865d3b63262d8850b0a1034a0dfe88125f5493374e227cfa0146e0",
+    "backend/app/services/samba_policy_restore.py": "0aae88436dee73e6f9babd41d096f0e9f6179555102fe125a1fb5cfaf1824171",
+    "backend/app/services/recovery_accounts.py": "71daffc1170ec24c944711f24710cf34ccd600481462496d7a10f4067ec47635",
+    "scripts/lab_samba_sid_mapping.py": "228a949cb64c08989c387a7a07c57caaebf88ab2d60828f6159fdac7c01ae0a8"
+  },
+  "limits": [
+    "Different-SID private candidate engine only; no full recovered-host activation or main publication",
+    "Existing reserved Linux accounts are reused for native confirmation; no new Linux identities or real network hosts are created",
+    "Native process isolation with private test payload files; production provenance/transport/marker/controller integration remains open",
+    "Standard primary group only; custom profile/path metadata refused; no extra group/ACL/session migration",
+    "No installed upgrade, reboot/physical power loss, new soak or statistical reliability percentage"
+  ]
+}

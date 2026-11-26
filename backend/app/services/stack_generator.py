@@ -6,7 +6,8 @@ import os
 import re
 from pathlib import Path
 
-from ..config import HubConfig
+from ..config import HubConfig, get_config_path
+from .atomic_file import replace_bytes
 from .runner import run_cmd
 
 _PATH_SEG_RE = re.compile(r"^/[A-Za-z0-9_/-]+$")
@@ -23,7 +24,7 @@ def get_systemd_dir() -> Path:
 def render_caddyfile(cfg: HubConfig) -> str:
     fb = cfg.modules.filebrowser
     site_addr = ":443" if cfg.modules.caddy_https else ":80"
-    blocks = [f"{site_addr} {{"]
+    blocks = ['{', '    admin unix//run/selfhost-nas-proxy/admin.sock', '}', '', f"{site_addr} {{"]
     if cfg.modules.caddy_https:
         blocks.append("    tls internal")
     blocks.extend([
@@ -31,7 +32,7 @@ def render_caddyfile(cfg: HubConfig) -> str:
         "",
         "    handle /api/* {",
         "        reverse_proxy 127.0.0.1:8090 {",
-        "            header_up Host {host}",
+        "            header_up Host {hostport}",
         "            header_up X-Real-IP {remote_host}",
         "            header_up X-Forwarded-For {remote_host}",
         "            header_up X-Forwarded-Proto {scheme}",
@@ -45,7 +46,7 @@ def render_caddyfile(cfg: HubConfig) -> str:
                 "",
                 f"    handle {prefix}* {{",
                 f"        reverse_proxy 127.0.0.1:{fb.backend_port} {{",
-                "            header_up Host {host}",
+                "            header_up Host {hostport}",
                 "            header_up X-Real-IP {remote_host}",
                 "            header_up X-Forwarded-For {remote_host}",
                 "            header_up X-Forwarded-Proto {scheme}",
@@ -61,7 +62,7 @@ def render_caddyfile(cfg: HubConfig) -> str:
                 "",
                 f"    handle /{p}* {{",
                 f"        reverse_proxy {upstream} {{",
-                "            header_up Host {host}",
+                "            header_up Host {hostport}",
                 "            header_up X-Real-IP {remote_host}",
                 "            header_up X-Forwarded-For {remote_host}",
                 "            header_up X-Forwarded-Proto {scheme}",
@@ -85,60 +86,74 @@ def render_caddyfile(cfg: HubConfig) -> str:
     return "\n".join(blocks)
 
 
+def reload_caddy_content(txt: str):
+    native = Path("/opt/selfhost-nas/bin/caddy")
+    command = ([str(native)] if native.is_file() else ["docker", "exec", "-i", "selfhost-nas-caddy", "caddy"])
+    reload_args = [*command, "reload", "--address", "unix//run/selfhost-nas-proxy/admin.sock", "--config", "-", "--adapter", "caddyfile"]
+    return run_cmd(
+        reload_args,
+        timeout=10,
+        input_text=txt,
+    )
+
+
 def write_and_reload_caddy(cfg: HubConfig) -> tuple[bool, str]:
     txt = render_caddyfile(cfg)
     caddyfile = get_caddyfile_path()
     caddyfile.parent.mkdir(parents=True, exist_ok=True)
-    caddyfile.write_text(txt, encoding="utf-8")
-
-    reload_res = run_cmd(
-        ["docker", "exec", "selfhost-nas-caddy", "caddy", "reload", "--config", "/etc/caddy/Caddyfile"],
-        timeout=10,
-    )
+    previous = caddyfile.read_text(encoding="utf-8") if caddyfile.is_file() else None
+    replace_bytes(caddyfile, txt.encode("utf-8"))
+    reload_res = reload_caddy_content(txt)
     if reload_res.returncode == 0:
         return True, "Caddyfile synced and reloaded"
-    return True, "Caddyfile saved (Caddy reload skipped or container offline)"
+    if previous is not None:
+        replace_bytes(caddyfile, previous.encode("utf-8"))
+        rollback = reload_caddy_content(previous)
+        if rollback.returncode:
+            return False, f"Proxy reload failed: {reload_res.stderr.strip() or 'reload unavailable'}; previous file restored, but runtime rollback could not be confirmed"
+    return False, f"Proxy changes were not applied: {(reload_res.stderr or reload_res.stdout).strip() or 'Caddy is unavailable'}. Previous proxy configuration retained."
 
 
-def ensure_mount_guards(cfg: HubConfig) -> None:
-    """Keep docker, smbd, and nas-mirror guarded against booting onto unmounted rootfs dirs."""
+def render_mount_guards(cfg: HubConfig) -> dict[Path, bytes]:
+    """Prepare mount guards without changing any live service configuration."""
     live = cfg.storage.live_path.strip()
     pc = cfg.storage.pc_data_path.strip()
     bk = cfg.storage.backup_path.strip()
     sys_dir = get_systemd_dir()
     if not sys_dir.exists():
-        return
+        return {}
+    if cfg.modules.mirror_backup.service_unit in ("docker.service", "smbd.service") or cfg.modules.mirror_backup.service_unit.startswith('selfhost-nas'):
+        raise ValueError("The mirror service must not replace a management or storage-runtime service")
 
-    is_subpool = cfg.storage.single_disk_mode or live.startswith("/srv/")
-    wrote = False
+    def quoted(raw: str) -> str:
+        if any(ch in raw for ch in ("\n", "\r", "\x00")):
+            raise ValueError("Invalid storage path for a startup guard")
+        return '"' + raw.replace('\\', '\\\\').replace('"', '\\"').replace('%', '%%') + '"'
 
-    if live and not is_subpool:
-        docker_drop = sys_dir / "docker.service.d"
-        docker_drop.mkdir(parents=True, exist_ok=True)
-        (docker_drop / "mounts.conf").write_text(
-            f"[Unit]\nRequiresMountsFor={live}\n", encoding="utf-8"
-        )
-        wrote = True
+    groups = {
+        "docker.service": ("live", [live] if live else []),
+        "smbd.service": ("samba", [p for p in (live, pc) if p] if cfg.modules.samba.enabled else []),
+        cfg.modules.mirror_backup.service_unit: ("mirror", [p for p in (live, pc, bk) if p] if cfg.modules.mirror_backup.enabled else []),
+    }
+    files = {}
+    for unit, (role, paths) in groups.items():
+        if not re.fullmatch(r"[A-Za-z0-9_.@-]+", unit):
+            raise ValueError("Invalid guarded service unit")
+        directory = sys_dir / f"{unit}.d"
+        # Reset our previous dependency when an old pool is reassigned. Check
+        # actual mount identity as well: RequiresMountsFor alone cannot detect
+        # an unplugged disk that was mounted manually without an fstab entry.
+        text = "[Unit]\nRequiresMountsFor=\n"
+        if paths:
+            text += "RequiresMountsFor=" + " ".join(quoted(path) for path in paths) + "\n"
+            text += "[Service]\nEnvironmentFile=-/etc/selfhost-nas/.env\nEnvironment=" + quoted("SELFHOST_NAS_CONFIG=" + str(get_config_path())) + "\n"
+            text += f"ExecStartPre=/opt/selfhost-nas/.venv/bin/python /opt/selfhost-nas/scripts/storage_guard.py --role {role}\n"
+        files[directory / "mounts.conf"] = text.encode("utf-8")
+    return files
 
-    if cfg.modules.samba.enabled and (live or pc):
-        smbd_mounts = [p for p in (([] if is_subpool else [live]), [pc]) for p in p if p]
-        if smbd_mounts:
-            smbd_dir = sys_dir / "smbd.service.d"
-            smbd_dir.mkdir(parents=True, exist_ok=True)
-            (smbd_dir / "mounts.conf").write_text(
-                f"[Unit]\nRequiresMountsFor={' '.join(smbd_mounts)}\n", encoding="utf-8"
-            )
-            wrote = True
 
-    if cfg.modules.mirror_backup.enabled and bk:
-        mirror_mounts = [p for p in ([live] if not is_subpool else []) + [bk, pc] if p]
-        if mirror_mounts:
-            m_dir = sys_dir / f"{cfg.modules.mirror_backup.service_unit}.d"
-            m_dir.mkdir(parents=True, exist_ok=True)
-            (m_dir / "mounts.conf").write_text(
-                f"[Unit]\nRequiresMountsFor={' '.join(mirror_mounts)}\n", encoding="utf-8"
-            )
-            wrote = True
-
-    if wrote:
-        run_cmd(["systemctl", "daemon-reload"], timeout=8)
+def ensure_mount_guards(cfg: HubConfig) -> None:
+    """Keep docker, smbd, and nas-mirror guarded against missing mounts."""
+    for path, content in render_mount_guards(cfg).items():
+        replace_bytes(path, content, 0o644)
+    run_cmd(["systemctl", "daemon-reload"], timeout=8)

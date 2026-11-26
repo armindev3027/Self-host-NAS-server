@@ -7,16 +7,58 @@ from unittest.mock import patch
 
 from fastapi.testclient import TestClient
 
-from app.config import HubConfig, load_config
+from app.config import HubConfig, load_config, save_config
 from app.services.runner import CmdResult
 from app.services.samba_manager import (
     create_samba_user,
     delete_samba_share,
     parse_smb_conf,
     upsert_samba_share,
+    _rebuild_share_extra,EMPTY_ACL_MARKER,
 )
 
 from .conftest import CSRF_HEADERS
+import pytest
+
+
+@pytest.fixture(autouse=True)
+def isolate_samba_runtime():
+    # These tests exercise share/account publication. Runtime start and its
+    # storage/rate-limit checks have separate focused and real-host coverage.
+    with patch('app.services.samba_manager.resume_samba'),patch('app.services.samba_manager._unix_ids',return_value=(1001,1001)):
+        yield
+
+
+def test_private_folder_missing_pool_never_creates_an_account(tmp_path):
+    cfg=HubConfig();cfg.storage.live_path=str(tmp_path/'missing-disk')
+    with patch('app.services.samba_manager.run_cmd') as command:
+        ok,message=create_samba_user(cfg,'someone','a valid fixture passphrase',True,[])
+    assert not ok and 'storage is unavailable' in message
+    command.assert_not_called()
+    assert not Path(cfg.storage.live_path).exists()
+
+
+@pytest.mark.parametrize('uid',[0,999,61184])
+def test_service_identity_is_not_enabled_as_a_lan_account(uid):
+    with patch('app.services.samba_manager.run_cmd',return_value=CmdResult(0,str(uid),'')) as command:
+        ok,message=create_samba_user(HubConfig(),'servicealias','a valid fixture passphrase',False,[])
+    assert not ok and 'System/service identities' in message
+    assert len(command.call_args_list)==1
+
+
+def test_emptying_the_last_user_acl_closes_share_and_later_grant_reopens_it():
+    closed=_rebuild_share_extra(['   force user = someone'],[])
+    assert EMPTY_ACL_MARKER in closed and '   available = no' in closed
+    reopened=_rebuild_share_extra(closed,['newowner'])
+    assert EMPTY_ACL_MARKER not in reopened and '   available = no' not in reopened
+    assert '   force user = newowner' in reopened
+
+
+def test_explicit_guest_share_and_unrelated_manual_disable_are_preserved():
+    assert '   available = no' not in _rebuild_share_extra([],[],guest_ok=True)
+    assert '   available = no' in _rebuild_share_extra(['   available = no'],['someone'])
+    closed=_rebuild_share_extra(['   available = no'],[])
+    assert '   available = no' in _rebuild_share_extra(closed,['someone'])
 
 INITIAL_SMB = """[global]
    workgroup = WORKGROUP
@@ -69,10 +111,14 @@ def test_parse_and_upsert_preserves_global(cfg_env: Path, tmp_path: Path) -> Non
 
 def test_create_samba_user_validation_and_api(client: TestClient, cfg_env: Path, tmp_path: Path) -> None:
     smb_path = tmp_path / "smb.conf"
-    smb_path.write_text(INITIAL_SMB, encoding="utf-8")
-    client.post("/api/auth/setup", json={"username": "nasadmin", "password": "secret123"}, headers=CSRF_HEADERS)
+    shared=tmp_path/'live/shared';shared.mkdir(parents=True)
+    smb_path.write_text(INITIAL_SMB.replace('/mnt/disk1/CloudData/shared',str(shared)), encoding="utf-8")
+    client.post("/api/auth/setup", json={"username": "nasadmin", "password": "secret123456789"}, headers=CSRF_HEADERS)
 
     cfg = load_config()
+    cfg.storage.live_path=str(tmp_path/'live')
+    Path(cfg.storage.live_path).mkdir(exist_ok=True)
+    save_config(cfg)
     ok_bad, _ = create_samba_user(cfg, "root", "pass1234", False, [])
     assert ok_bad is False
 
@@ -81,13 +127,14 @@ def test_create_samba_user_validation_and_api(client: TestClient, cfg_env: Path,
             return CmdResult(1, "", "no such user")
         return CmdResult(0, "", "")
 
-    with patch("app.services.samba_manager.run_cmd", side_effect=fake_run):
+    with patch("app.services.samba_manager.run_cmd", side_effect=fake_run) as commands, patch('app.services.samba_manager.storage_pool_available',return_value=True):
         r = client.post(
             "/api/shares/users",
-            json={"username": "reza", "password": "strongpass12", "create_private_share": True, "share_names": ["shared"]},
+            json={"username": "reza", "password": "strongpass12", "create_private_share": True, "share_names": ["shared"], "sync_filebrowser": False},
             headers=CSRF_HEADERS,
         )
     assert r.status_code == 200
+    assert any(call.args[0][:2]==['chmod','0700'] for call in commands.call_args_list)
     txt = smb_path.read_text(encoding="utf-8")
     assert "[reza]" in txt
     assert "valid users = alex, sara, reza" in txt
@@ -126,6 +173,7 @@ def test_create_samba_user_validation_and_api(client: TestClient, cfg_env: Path,
             create_dir=False,
         )
         assert ok_trav_rw is False
+        cfg = load_config()
         ok_prot_ro, _ = upsert_samba_share(
             cfg=cfg,
             name="PhotosRO",

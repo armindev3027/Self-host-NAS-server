@@ -1,0 +1,58 @@
+{
+  "passed": true,
+  "source_actual_encrypted_staging": true,
+  "fresh_locked_accounts": 3,
+  "explicit_uid_gid_mapping": [
+    {
+      "source": "recde2102c60",
+      "target": "recover6587657c0",
+      "uid": 20008,
+      "gid": 20008
+    },
+    {
+      "source": "recde2102c61",
+      "target": "recover6587657c1",
+      "uid": 20009,
+      "gid": 20009
+    },
+    {
+      "source": "recde2102c62",
+      "target": "recover6587657c2",
+      "uid": 20010,
+      "gid": 20010
+    }
+  ],
+  "prepared_workspace": "/srv/selfhost-nas/Accounts-Test-6587657cf5ec49208a1c5a7f116ca5dc/Prepared",
+  "account_journal": "/srv/selfhost-nas/Accounts-Test-6587657cf5ec49208a1c5a7f116ca5dc/state/recovery-accounts/a344e5623e054fdaaf078c511cc53f08.json",
+  "nologin_password_locked_no_home_no_subid_delegation": true,
+  "repeat_existing_user_and_group_names_refused": true,
+  "credentials_not_imported_or_enabled": true,
+  "created_accounts_compose_with_private_ownership_preparation": true,
+  "prepared_workspace_gate_closed": true,
+  "sigkill_after_first_actual_useradd": true,
+  "all_planned_ids_reserved_before_os_changes": true,
+  "partial_account_stays_locked_and_nologin": true,
+  "subsequent_mutations_require_review": true,
+  "admin_source_staging_main_settings_and_passdb_unchanged": true,
+  "access_enabled": false,
+  "limits": [
+    "No login, credential, share or application activation",
+    "Reserved free Unix IDs are not a whole-filesystem historical ownership audit",
+    "SIGKILL is not a VM or physical power-loss test; partial identities are retained, never automatically deleted"
+  ],
+  "recorded_at_utc": "2026-11-26T13:24:05.844006+00:00",
+  "production_nas_contacted": false,
+  "installed_release": true,
+  "source_sha256": {
+    "backend/app/services/recovery_accounts.py": "9793803537a09e869bb2fc6c9b236a6e2c9257485ce514d9cdf50a77681e286c",
+    "scripts/recovery_accounts.py": "01fd32ad4e0b8761a8720accf5e9ceb783d6c3e90d01cce96886ba6d8d35cb35",
+    "scripts/lab_recovery_accounts.py": "c7d71f2bd7d7ba4fce53b2f1ca9d6fb6b56a8acdfc72f82c5e239bc7a286e4ab"
+  },
+  "installed_source_sha256": {
+    "backend/app/services/recovery_accounts.py": "9793803537a09e869bb2fc6c9b236a6e2c9257485ce514d9cdf50a77681e286c",
+    "scripts/recovery_accounts.py": "01fd32ad4e0b8761a8720accf5e9ceb783d6c3e90d01cce96886ba6d8d35cb35"
+  },
+  "post_reboot_accounts_reservations_and_private_ownership_verified": true,
+  "post_reboot_no_new_samba_credentials": true,
+  "post_reboot_verified_at_utc": "2026-11-26T13:26:26.701159+00:00"
+}

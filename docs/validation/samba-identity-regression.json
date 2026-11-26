@@ -1,0 +1,61 @@
+{
+  "recorded_at_utc": "2026-11-26T07:37:39.997436+00:00",
+  "passed": true,
+  "production_nas_contacted": false,
+  "image": "selfhost-nas-reliability:20261122",
+  "linux_suites": {
+    "root": {
+      "passed": 356,
+      "skipped": 0,
+      "log_sha256": "0cbcf79b25f5601d50d3c7bb9f55c8c45720d977042d7aedc452e50f5ea90042",
+      "skip_reason": null
+    },
+    "ordinary_user": {
+      "passed": 355,
+      "skipped": 1,
+      "log_sha256": "9a0f6e80da3710b69e9f153ac3ccda5356be00452f3c9ef475ba3afd9a08cdec",
+      "skip_reason": "Actual root-owned pairing installation fixture"
+    }
+  },
+  "root_container_read_only": true,
+  "repository_read_only": true,
+  "network": "none",
+  "writable_tmpfs": [
+    "/tmp (512 MiB)",
+    "/var/tmp (8 MiB, executable test shims)",
+    "/limited (8 MiB full-disk fixture)"
+  ],
+  "earlier_attempt": {
+    "passed": 353,
+    "errors": 3,
+    "cause": "Test launcher made /var/tmp read-only; frontend executable shim setup could not create temporary files",
+    "resolution": "Provided bounded /var/tmp tmpfs and reran both complete suites successfully"
+  },
+  "source_sha256": {
+    "backend/app/services/encrypted_backup.py": "5e32081da993ff46c0678b518611e4323256a7f78214f84f9ca4756cb9db7d9e",
+    "backend/app/services/samba_identity.py": "06ba867582ea10551024af99694615a4d750411dc6e2c46327491ebfe2fca6e9",
+    "scripts/samba_recovery.py": "0f24d84fea88af90e898622308e1e720ff39ddd6dfe2c7623d61d0e1c6a463eb",
+    "backend/tests/test_encrypted_backup.py": "f0012a272b6dabf02b713a7eb81845594b0f15ded7cce5da2e69e98ce55114ec",
+    "backend/tests/test_samba_identity.py": "5fd6f7dfaad9c626f21758d1ac030a93d9141c7e106ff83477c045460ac70664"
+  },
+  "limits": [
+    "Complete suite success is not a global reliability percentage",
+    "Earlier 48-hour profile is revision-specific and predates Samba identity code"
+  ],
+  "native_compatibility_fixture_correction": {
+    "initial_failures": 6,
+    "initial_passes": 16,
+    "cause": "Synthetic file-only fixture read native host Samba configuration",
+    "resolution": "Mock identity capture only for file-only fixtures; explicit credential tests use their own synthetic snapshot",
+    "final_debian_passed": 22,
+    "both_complete_docker_suites_rerun": true
+  },
+  "previous_soak_revision": {
+    "completed_result_retained": true,
+    "matches_current_workspace": false,
+    "changed_recorded_files": [
+      "backend/app/services/encrypted_backup.py",
+      "backend/tests/test_encrypted_backup.py"
+    ]
+  }
+}

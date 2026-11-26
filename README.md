@@ -4,11 +4,17 @@ A modular, lightweight control plane for turning an Ubuntu or Debian machine int
 
 ## Features
 
+- **Storage Proposals & Protected Areas:** Preview dedicated application folders and estimated usable space before setup. Owners can select existing personal files/folders to exclude from Hub writes and sharing; filesystem identity checks block ambiguous changes. Existing files are not automatically relocated and the OS space allowance is not a quota. See [reliability limits and release checks](docs/RELIABILITY.md).
+- **Verified Personal-File Copy:** Preview size and destination space, copy offline personal files into a fresh private folder, compare SHA-256 contents, and download a verification report. Originals are retained; interrupted copies remain for review. This does not resize partitions or switch application storage.
+- **External Backup & Staged Recovery:** Owners can select a mounted independent native-Linux disk, preview total space, save verified offline file data, private configuration and a logical PostgreSQL dump, then recover into a new folder. Sources remain untouched. Bundles default to Restic encryption (with legacy plaintext support); writers must be stopped, PostgreSQL kept running, and live database activation remains a separate recovery step.
+- **Storage Headroom Protection:** Hub file copies and streaming database dumps check free space while writing; mirroring estimates transfer requirements. A periodic guard stops Hub-managed writers at critical headroom and never automatically resumes them. This is a safety mechanism, not a filesystem quota or a guarantee against unrelated writers.
+
 - **Unified Entry Point (Port `80` via Caddy & `<hostname>.local` via Avahi mDNS):** Hub UI at `/`, FileBrowser & WebDAV at `/files/`, API at `/api/`, with zero port juggling.
 - **Resource-Aware Hardware Profiler & Guided Setup Wizard:** Automatically detects CPU, RAM tier (`minimal` / `balanced` / `full`), Swap, port conflicts, single-disk fallback (`/srv/selfhost-nas`), raw unformatted drives (guided safe `ext4` initialization), LVM pools, and cross-disk backup isolation.
 - **Automatic Stack Orchestration & Existing Stack Adoption:** Deploys and tunes **Immich** (with optional ML toggle & memory limits for 2–4 GB hosts), **FileBrowser Quantum** (auto-hiding `lost+found`, synced web/WebDAV accounts), **Samba**, and automated cross-disk backups — while safely adopting pre-existing containers non-destructively.
 - **Proactive Alerts & In-UI Archive Recovery:** Health alert banner across storage/SMART/backups/containers, optional Telegram Bot or Webhook alerts, interactive 30-day deleted-file browser/restore UI, and downloadable Postgres DB & config snapshots.
 - **Bilingual Accessible UI (`EN` / `FA`):** React + TypeScript + Vite with URL hash routing, `Ctrl+K` quick jump, safe `<dialog>` confirmations, and automatic Light/Dark/System theme.
+- **Coordinated Operations & Persistent History:** Host-wide exclusion across storage changes, backups, deployments, and installation; durable results, interrupted-job detection, and explicit owner review for interrupted storage or deployment work.
 
 ## Architecture
 
@@ -22,9 +28,9 @@ Immich Mobile App ─▶ Port 2283       Immich Stack (stats & health surfaced i
 Windows / macOS   ─▶ Port 445        Samba LAN Shares
 ```
 
-## Quick Start (Ubuntu 22.04+ / Debian 12+)
+## Quick Start (Ubuntu 24.04+ / Debian 12+)
 
-One command installs system packages, Docker Engine/Compose (if absent), builds the Web UI (automatically via local Node >= 20 or a temporary `node:20-alpine` build container), configures Avahi/Samba, and starts the Hub:
+One command installs system packages, Docker Engine/Compose (if absent), builds the Web UI (using compatible local Node 20.19+/22.12+ or a temporary `node:22-alpine` build container), configures Avahi/Samba, and starts the Hub:
 
 ```bash
 git clone https://github.com/armindev3027/Self-host-NAS-server.git
@@ -32,17 +38,31 @@ cd Self-host-NAS-server
 sudo ./scripts/install.sh
 ```
 
-Then open `http://<server-ip>/` (or `http://<hostname>.local/`) in your browser to create your admin account and complete the 3-step Setup Wizard. Re-running `sudo ./scripts/install.sh` safely upgrades application files while preserving `/etc/selfhost-nas/config.yaml` and `.env`.
+Run `./scripts/install.sh --check` first for a read-only platform check. The installer requires a running systemd host, Python 3.11+, and x86-64 or ARM64. An ordinary application container is not an installation target. Platform detection is not a guarantee that every host configuration has been tested.
+
+`./scripts/install.sh --diagnose` provides machine-readable readiness diagnostics without installing packages or modifying storage. The installer uses the tested Linux dependency versions in `backend/requirements.lock`; updates to that lock need release validation.
+
+Then open `http://<server-ip>/` (or `http://<hostname>.local/`) in your browser to create your admin account and complete the Setup Wizard. New admin passwords require at least 12 characters and at most 72 UTF-8 bytes; existing credentials continue to work.
+
+Upgrades build a staged release before stopping the Hub, preserve `/etc/selfhost-nas/config.yaml` and `.env`, and retain the previous application directory. Failed startup checks attempt to restore the previous application and systemd units. OS package changes are not rolled back. Do not upgrade while a mirror backup is running. See [reliability and release checks](docs/RELIABILITY.md) before using an upgrade with irreplaceable data.
+
+The public HTTP gateway runs as a dedicated unprivileged account and sends validated API requests to a local Unix control worker. Native first-owner setup requires the private installation code printed by the installer. The administrative worker still has broad root privileges; see [the actual privilege boundary](docs/PRIVILEGE_BOUNDARY.md).
+
+External backup defaults to standard Restic encryption, confirms that the recovery passphrase has been saved, and restores into a fresh verification folder. Same-disk partitions do not qualify as independent backup storage. The scheduled mirror stops verified managed writers, verifies file contents and tracks complete generations; a failed or interrupted run is never presented as a completed generation. See [encrypted recovery](docs/ENCRYPTED_BACKUP.md), [scheduled backups](docs/SCHEDULED_BACKUP.md) and [independent FileBrowser accounts](docs/FILEBROWSER_PROFILE.md).
+
+The management proxy runs as a separate non-root systemd service so the dashboard remains reachable when data-disk guards stop Docker. Installation extracts a pinned Caddy binary from the official image; the proxy has no Docker runtime dependency. New Immich deployments use a fixed v3.4.2 profile with the current `/data` media layout. Older or unverified Immich installations are kept intact and require a separate verified version migration before deployment/update. See [observed tests and remaining gates](docs/VALIDATION.md).
+
+Upgrades use durable release IDs and an independent boot recovery service for interrupted directory swaps. Run the installer from a separate source checkout. `sudo bash ./scripts/install.sh --recover` provides explicit OS-root installer recovery/review; it does not resume data services or mark interrupted work successful. See [activation recovery and its boundaries](docs/INSTALL_RECOVERY.md).
 
 ## Project Layout
 
 ```text
 ├── config.example.yaml          # Declarative configuration schema
 ├── deploy/
-│   ├── docker-compose.yml       # Caddy reverse proxy container
+│   ├── docker-compose.yml       # Legacy Caddy container / rollback reference
 │   ├── Caddyfile.template       # Single-port HTTP routing template
 │   ├── stacks/                  # Optional Immich & FileBrowser compose templates
-│   └── systemd/                 # Host FastAPI agent & backup mirror timer/service
+│   └── systemd/                 # Host agent, independent proxy & backup timer
 ├── scripts/
 │   ├── install.sh               # Ubuntu/Debian installer
 │   └── backup_mirror.py         # Config-driven rsync + pg_dumpall mirror engine
@@ -61,6 +81,8 @@ Then open `http://<server-ip>/` (or `http://<hostname>.local/`) in your browser 
 
 ## Development & Testing
 
+The disposable Linux fault-test image and PostgreSQL recovery drill are documented in [validation and remaining release gates](docs/VALIDATION.md). The PostgreSQL drill uses synthetic data and does not validate a real Immich application recovery.
+
 ```bash
 # Backend unit tests
 cd backend
@@ -76,9 +98,13 @@ npm run build
 
 ## Security Notes
 
+- **Network Scope (LAN-First & Optional VPN):** Self-Host NAS Hub is built for trusted home and local area networks (LAN-first) and must not be exposed directly to the public internet. If you want remote access outside your home, layer your own VPN (such as WireGuard, Tailscale, Headscale, or a router VPN) in front of the host rather than port-forwarding Hub or application ports publicly.
 - Keep runtime secrets and host-specific configuration in `/etc/selfhost-nas/.env` and `/etc/selfhost-nas/config.yaml` (never commit them to git).
 - The control plane binds exclusively to `127.0.0.1:8090` behind Caddy and protects mutating endpoints with CSRF header enforcement + signed session cookies.
 - Raw disk initialization (`PrepareRawDiskModal`) is strictly locked to unpartitioned, non-OS, unmounted disks and requires manual device-name confirmation + explicit wipe consent; partitioned drives with data can be safely mounted without formatting.
+- Missing expected containers, failed verification commands, missing backup sources, and overlapping storage paths must not be reported as healthy or successful.
+- A matching file count and size is a preliminary comparison. Fast verification compares metadata; deep verification compares file content checksums. Neither replaces a database restore drill or an independent backup.
+- Pool migration refuses containers referencing either pool, including stopped containers, and requires Samba to be inactive. Retargeting existing application stacks remains an offline administration task.
 
 ## License
 

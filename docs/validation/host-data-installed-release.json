@@ -1,0 +1,94 @@
+{
+  "recorded_at_utc": "2026-11-26T08:04:45.331629+00:00",
+  "passed": true,
+  "production_nas_contacted": false,
+  "native_environments": {
+    "ubuntu": {
+      "installed_source_files_matching_workspace": 134,
+      "installed_recovery_tests": {
+        "passed": true,
+        "tests": 68,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 0,
+        "restic_version": "restic 0.16.4 compiled with go1.22.2 on linux/amd64",
+        "installed_sha256": {
+          "backend/app/services/host_recovery.py": "5a0bc910db96afa6e8bb544c08e187ea12cf00cfb29bff0150aff6d3c6482a0a",
+          "backend/app/services/samba_identity.py": "06ba867582ea10551024af99694615a4d750411dc6e2c46327491ebfe2fca6e9",
+          "backend/app/services/encrypted_backup.py": "5e32081da993ff46c0678b518611e4323256a7f78214f84f9ca4756cb9db7d9e",
+          "scripts/host_recovery.py": "f254a80bf6938f6a16b4b5a111266ee970a2c69b4c3ba4fdbf18ce30dfe53b81"
+        },
+        "scope": "Actual installed test files, backend and Python runtime; synthetic private temporary data; does not activate recovered services"
+      },
+      "native_frontend_tests_passed": true,
+      "privilege_boundary_passed": true,
+      "post_update_real_reboot_passed": true,
+      "owned_vm_powered_off": true,
+      "export_sha256": "fc44bc995601ffbb8ae714b3784f62b0e824f3317347a577ff1dbf5eba771468"
+    },
+    "debian12": {
+      "installed_source_files_matching_workspace": 134,
+      "installed_recovery_tests": {
+        "passed": true,
+        "tests": 68,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 0,
+        "restic_version": "restic 0.14.0 compiled with go1.19.8 on linux/amd64",
+        "installed_sha256": {
+          "backend/app/services/host_recovery.py": "5a0bc910db96afa6e8bb544c08e187ea12cf00cfb29bff0150aff6d3c6482a0a",
+          "backend/app/services/samba_identity.py": "06ba867582ea10551024af99694615a4d750411dc6e2c46327491ebfe2fca6e9",
+          "backend/app/services/encrypted_backup.py": "5e32081da993ff46c0678b518611e4323256a7f78214f84f9ca4756cb9db7d9e",
+          "scripts/host_recovery.py": "f254a80bf6938f6a16b4b5a111266ee970a2c69b4c3ba4fdbf18ce30dfe53b81"
+        },
+        "scope": "Actual installed test files, backend and Python runtime; synthetic private temporary data; does not activate recovered services"
+      },
+      "native_frontend_tests_passed": true,
+      "privilege_boundary_passed": true,
+      "post_update_real_reboot_passed": true,
+      "owned_vm_powered_off": true,
+      "export_sha256": "66ebf0b3ce13a9826c27df8894a242ef12104813eebc9da1ba8f52d9059cee79"
+    }
+  },
+  "full_linux_suites": {
+    "root": {
+      "passed": 384,
+      "skipped": 0,
+      "log_sha256": "8ff59496dabab54cb44d6f9f141589b79073b1d231d3835c2a6f0dc1894b15d6",
+      "skip_reason": null
+    },
+    "ordinary_user": {
+      "passed": 383,
+      "skipped": 1,
+      "log_sha256": "f5c01ca4cc24869706e09e84e89062c02ccad349d67117a3e46bfd75f6e858b7",
+      "skip_reason": "Actual root-owned pairing fixture required"
+    }
+  },
+  "installed_recovery_cli_proof_sha256": "1c7b1756fe9408cc9827bb8516faa68e10297a8abd4684338aef85cfd4c78d5b",
+  "installed_cli_recovery_and_sigkill_proof_passed": true,
+  "ubuntu_installed_encrypted_api_roundtrip_passed": true,
+  "test_fixture_capacity_portable_across_os_disk_and_tmpfs": true,
+  "regression_environment": {
+    "network": "none",
+    "container_and_repository": "read-only",
+    "full_disk_fixture": "8 MiB disposable tmpfs"
+  },
+  "cache_reclamation": {
+    "bytes": 3221225472,
+    "reproducible_raw_conversion_cache_only": true,
+    "archive_checksum_verified_before_removal": true,
+    "original_compressed_archive_retained": true,
+    "registered_vm_disks_removed": false
+  },
+  "source_sha256": {
+    "backend/tests/test_host_recovery.py": "1e90503128f222574dc1e105f10d52052565bc2bb5b4d7b42c4f87e9285f417f",
+    "scripts/lab_installed_recovery_tests.py": "5e1b53688730af1a132f07f689bb0c0fecfd24ff0502b736b872f6d3314c9086",
+    "scripts/lab_host_data_recovery.py": "4cf2e46dbfccddf9401019891b61b3bae7a1fc0c3e60b6913046cf094f7ed509"
+  },
+  "limits": [
+    "No automatic account/ACL/application/database/session or full host activation",
+    "SIGKILL is not physical or VM power-loss coverage",
+    "Earlier 48-hour profile remains revision-specific; no new 48-hour run claimed",
+    "Independent security/usability/hardware validation remains separate; no global reliability percentage"
+  ]
+}

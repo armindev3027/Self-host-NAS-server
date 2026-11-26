@@ -14,6 +14,8 @@ import { PageSkeleton } from "../components/Skeleton";
 import { SquircleIcon } from "../components/SquircleIcon";
 import { StatusBadge } from "../components/StatusBadge";
 import { useI18n } from "../i18n";
+import { StoragePlanPreview } from "../components/StoragePlanPreview";
+import { VerifiedTransfer } from "../components/VerifiedTransfer";
 
 interface StoragePayload {
   mounts: MountUsage[];
@@ -37,9 +39,10 @@ interface StoragePayload {
   };
 }
 
-export function StoragePage({ onNotify }: { onNotify?: (msg: string) => void }) {
+export function StoragePage({ onNotify, owner = false }: { onNotify?: (msg: string) => void; owner?: boolean }) {
   const { lang, t } = useI18n();
   const [data, setData] = useState<StoragePayload | null>(null);
+  const [loadError, setLoadError] = useState("");
   const [editUnlocked, setEditUnlocked] = useState(false);
   const [mountTarget, setMountTarget] = useState<DiskVolume | null>(null);
   const [rawTarget, setRawTarget] = useState<PhysicalDrive | null>(null);
@@ -52,7 +55,12 @@ export function StoragePage({ onNotify }: { onNotify?: (msg: string) => void }) 
   const lvmCapId = useId();
 
   const load = (refresh = false) => {
-    apiFetch<StoragePayload>(`/api/storage/overview${refresh ? "?refresh=true" : ""}`).then(setData).catch(() => undefined);
+    apiFetch<StoragePayload>(`/api/storage/overview${refresh ? "?refresh=true" : ""}`)
+      .then((d) => {
+        setLoadError("");
+        setData(d);
+      })
+      .catch((e) => setLoadError(e instanceof Error ? e.message : "Failed to load storage status"));
   };
 
   useEffect(() => {
@@ -106,10 +114,19 @@ export function StoragePage({ onNotify }: { onNotify?: (msg: string) => void }) 
     }
   };
 
-  if (!data) return <PageSkeleton cards={3} rows={4} />;
+  if (!data) {
+    return loadError ? (
+      <div role="alert" className="card">
+        <p>{loadError}</p>
+        <button type="button" className="btn btn-sm" onClick={() => load(true)}>{t.common.refresh}</button>
+      </div>
+    ) : (
+      <PageSkeleton cards={3} rows={4} />
+    );
+  }
 
   const unmountedVolumes = (data.topology?.volumes ?? []).filter((v) => v.is_unmounted && !v.is_os && !v.is_swap);
-  const allDrivesHealthy = data.smart.length === 0 || data.smart.every((d) => d.passed !== false);
+  const allDrivesHealthy = data.smart.length > 0 && data.smart.every(d => d.passed === true) && data.mounts.every(m => m.mounted) && !(data.alerts ?? []).some(alert => alert.severity === "error");
 
   const explainMountRole = (role: string) => {
     if (role === "live") {
@@ -145,7 +162,11 @@ export function StoragePage({ onNotify }: { onNotify?: (msg: string) => void }) 
         </button>
       </div>
 
+      {loadError && <div role="alert" className="alert-item alert-warn">{loadError}</div>}
+
       {/* Reassuring plain-language overview banner for non-technical users */}
+      {owner && <StoragePlanPreview path={data.assigned_roles?.live_path || ""} owner={owner} />}
+      <VerifiedTransfer owner={owner} />
       <section className={allDrivesHealthy ? "alert-item alert-ok" : "alert-item alert-warn"}>
         <div className="card-header" style={{ flexWrap: "wrap", inlineSize: "100%" }}>
           <div style={{ display: "flex", alignItems: "center", gap: "0.55rem", fontWeight: 600, fontSize: "0.94rem" }}>
@@ -160,8 +181,8 @@ export function StoragePage({ onNotify }: { onNotify?: (msg: string) => void }) 
                   ? "همه هاردها و فضاهای ذخیره‌سازی شما متصل و سالم هستند"
                   : "All drives and storage pools are connected and healthy"
                 : lang === "fa"
-                  ? "هشدار سلامت هارد شناسایی شد — جزئیات زیر را بررسی کنید"
-                  : "Drive health warning detected — inspect details below"}
+                  ? "سلامت یا اتصال بعضی فضاها تأیید نشده — جزئیات زیر را بررسی کنید"
+                  : "Some drive health or storage connections are unconfirmed — inspect details below"}
             </span>
           </div>
           {!data.assigned_roles?.backup_path || data.isolation.single_disk_ok ? (
@@ -233,7 +254,7 @@ export function StoragePage({ onNotify }: { onNotify?: (msg: string) => void }) 
                   <span className="mono ltr" style={{ fontSize: "0.84rem" }}>
                     {uv.label || uv.dev_path} · {uv.fstype || "?"} · {uv.size_h}
                   </span>
-                  <button type="button" className="btn btn-sm btn-primary" onClick={() => setMountTarget(uv)}>
+                  <button type="button" className="btn btn-sm btn-primary" onClick={() => setMountTarget(uv)} style={{ display: owner ? undefined : "none" }}>
                     {t.storage.mountSafeBtn}
                   </button>
                 </div>
@@ -263,6 +284,7 @@ export function StoragePage({ onNotify }: { onNotify?: (msg: string) => void }) 
             <button
               type="button"
               className={editUnlocked ? "btn btn-sm btn-danger" : "btn btn-sm btn-primary"}
+              disabled={!owner}
               onClick={() => setEditUnlocked((v) => !v)}
             >
               {editUnlocked ? <Lock size={14} aria-hidden="true" /> : <Unlock size={14} aria-hidden="true" />}
@@ -292,12 +314,19 @@ export function StoragePage({ onNotify }: { onNotify?: (msg: string) => void }) 
             </div>
           )}
 
+          {!owner && (
+            <p role="status" className="field-hint">
+              {lang === "fa"
+                ? "تغییر نقش دیسک‌ها، آماده‌سازی دیسک خام و مانت پارتیشن فقط توسط مالک اصلی انجام می‌شود."
+                : "Disk role changes, raw drive preparation, and partition mounting are restricted to the owner account."}
+            </p>
+          )}
           <DriveTopology
             topology={data.topology}
             livePath={data.assigned_roles?.live_path}
             pcPath={data.assigned_roles?.pc_data_path}
             backupPath={data.assigned_roles?.backup_path}
-            rolesLocked={!editUnlocked}
+            rolesLocked={!editUnlocked || !owner}
             onAssignRole={(mp, role) => {
               if (role === "live" && mp !== data.assigned_roles?.live_path) {
                 setPendingRole({ mp, role });
@@ -305,9 +334,9 @@ export function StoragePage({ onNotify }: { onNotify?: (msg: string) => void }) 
                 setPendingPcBackupConfirm({ mp, role });
               }
             }}
-            onRequestMount={(vol) => setMountTarget(vol)}
-            onPrepareRaw={(drv) => setRawTarget(drv)}
-            onEject={(vol) => setEjectTarget(vol)}
+            onRequestMount={owner ? (vol) => setMountTarget(vol) : undefined}
+            onPrepareRaw={owner ? (drv) => setRawTarget(drv) : undefined}
+            onEject={owner ? (vol) => setEjectTarget(vol) : undefined}
           />
         </section>
 
@@ -426,7 +455,7 @@ export function StoragePage({ onNotify }: { onNotify?: (msg: string) => void }) 
           </div>
 
           <div style={{ display: "flex", flexDirection: "column", gap: "0.5rem" }}>
-            {data.live_pool_data?.has_data && (
+            {data.live_pool_data?.has_data ? (
               <>
                 <button
                   type="button"
@@ -445,15 +474,16 @@ export function StoragePage({ onNotify }: { onNotify?: (msg: string) => void }) 
                   {busyRole ? t.common.loading : t.storage.migrateOptionMove}
                 </button>
               </>
+            ) : (
+              <button
+                type="button"
+                className="btn btn-primary"
+                disabled={busyRole}
+                onClick={() => pendingRole && applyRole(pendingRole.mp, "live", false)}
+              >
+                {busyRole ? t.common.loading : t.storage.assignLive}
+              </button>
             )}
-            <button
-              type="button"
-              className={data.live_pool_data?.has_data ? "btn btn-danger" : "btn btn-primary"}
-              disabled={busyRole}
-              onClick={() => pendingRole && applyRole(pendingRole.mp, "live", false)}
-            >
-              {busyRole ? t.common.loading : data.live_pool_data?.has_data ? t.storage.migrateOptionSwitchOnly : t.storage.assignLive}
-            </button>
           </div>
         </div>
       </DialogModal>

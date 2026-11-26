@@ -4,8 +4,7 @@
 from __future__ import annotations
 
 import datetime
-import fcntl
-import gzip
+import fnmatch
 import json
 import os
 import re
@@ -13,10 +12,30 @@ import secrets
 import shutil
 import subprocess
 import sys
-import urllib.error
-import urllib.request
+import tempfile
 from pathlib import Path
 from typing import Any
+
+try:
+    import fcntl
+except ImportError:  # Allows offline policy tests on Windows; execution remains Linux-only.
+    fcntl = None
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "backend"))
+from app.services.path_safety import require_disjoint_paths
+from app.config import HubConfig
+from app.operations import progress, serialized, subprocess_lock_options
+from app.services.protected_storage import assert_writable, validate_managed_scopes, storage_pool_available, verify_pool_identities
+from app.services import mirror_status
+from app.services.disk_service import check_backup_isolation
+from app.services.database_snapshot import create_postgres_dump
+from app.services.capacity_guard import require_capacity
+from app.services.monitored_command import run_monitored
+from app.services.backup_quiescence import quiet_writers
+from app.services.external_backup import has_immich_data, selected_sources, _database_identity
+from app.services.notification_center import add_notification
+from app.services.notifications import send_alert_notification
+from app.services.atomic_file import replace_bytes
 
 import yaml
 
@@ -25,9 +44,18 @@ NOTIF_FILE = Path(os.environ.get("SELFHOST_NAS_NOTIF_FILE", "/etc/selfhost-nas/n
 LOCK_FILE = "/run/nas-mirror.lock"
 
 
+def run_process(*args, **kwargs):
+    return subprocess.run(*args, **kwargs, **subprocess_lock_options())
+
+
+def backup_write_check(cfg, path, requested_bytes=0):
+    verify_pool_identities(cfg)
+    require_capacity(cfg,path,requested_bytes)
+
+
 def load_config() -> dict[str, Any]:
     with open(CONFIG_PATH, "r", encoding="utf-8") as fh:
-        return yaml.safe_load(fh) or {}
+        return HubConfig.model_validate(yaml.safe_load(fh) or {}).model_dump(mode="json")
 
 
 def log(msg: str, log_file: Path) -> None:
@@ -41,9 +69,9 @@ def log(msg: str, log_file: Path) -> None:
 def run_checked(cmd: list[str], log_file: Path | None = None) -> subprocess.CompletedProcess[str]:
     if log_file:
         with log_file.open("a", encoding="utf-8") as fh:
-            proc = subprocess.run(cmd, stdout=fh, stderr=subprocess.STDOUT, text=True, check=False)
+            proc = run_process(cmd, stdout=fh, stderr=subprocess.STDOUT, text=True, check=False)
     else:
-        proc = subprocess.run(cmd, capture_output=True, text=True, check=False)
+        proc = run_process(cmd, capture_output=True, text=True, check=False)
     if proc.returncode != 0:
         raise RuntimeError(f"Command failed ({proc.returncode}): {' '.join(cmd)}")
     return proc
@@ -52,154 +80,192 @@ def run_checked(cmd: list[str], log_file: Path | None = None) -> subprocess.Comp
 def check_mount(path_str: str) -> bool:
     if not path_str or not os.path.isdir(path_str):
         return False
-    res = subprocess.run(["mountpoint", "-q", path_str], check=False)
+    res = run_process(["mountpoint", "-q", path_str], check=False)
     return res.returncode == 0
 
 
-def prune_old_files(directory: Path, pattern: str, keep: int) -> None:
+def prune_old_files(directory: Path, pattern: str, keep: int, *, current: Path) -> None:
+    if keep < 1:
+        raise ValueError("At least one backup version must be retained")
     files = sorted(directory.glob(pattern), key=lambda p: p.stat().st_mtime, reverse=True)
-    for old in files[keep:]:
+    if current.parent!=directory or current not in files or current.is_symlink():
+        raise RuntimeError('Current backup snapshot is missing; retention was not applied')
+    # A wall-clock correction must never evict the successfully published run.
+    retained={current,*[path for path in files if path!=current][:keep-1]}
+    for old in files:
+        if old in retained:continue
         old.unlink(missing_ok=True)
 
 
-def dump_postgres(container: str, db_dir: Path, latest_copy: Path | None, keep: int, log_file: Path) -> None:
-    running = subprocess.run(
+def dump_postgres(container: str, db_dir: Path, latest_copy: Path | None, log_file: Path, *, run_id: str) -> Path:
+    running = run_process(
         ["docker", "ps", "--format", "{{.Names}}"],
         capture_output=True, text=True, check=False,
     )
     if container not in running.stdout.splitlines():
         raise RuntimeError(f"PostgreSQL container '{container}' is not running.")
 
-    stamp = f"{datetime.datetime.now():%Y-%m-%d_%H%M}"
-    tmp_path = Path(f"/tmp/immich-postgres-{stamp}.sql.gz")
-    cmd = ["docker", "exec", container, "sh", "-c", 'PGPASSWORD="$POSTGRES_PASSWORD" pg_dumpall -U postgres']
-    proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
-    assert proc.stdout is not None
-    with open(tmp_path, "wb") as raw_out:
-        os.chmod(tmp_path, 0o600)
-        with gzip.GzipFile(fileobj=raw_out, mode="wb") as gz_out:
-            shutil.copyfileobj(proc.stdout, gz_out)
-    stderr_txt = proc.stderr.read().decode("utf-8", errors="replace") if proc.stderr else ""
-    if proc.wait() != 0:
-        tmp_path.unlink(missing_ok=True)
-        raise RuntimeError(f"pg_dumpall failed: {stderr_txt.strip()}")
-
-    subprocess.run(["gzip", "-t", str(tmp_path)], check=True)
+    stamp = f"{datetime.datetime.now():%Y-%m-%d_%H%M%S_%f}"
     db_dir.mkdir(parents=True, exist_ok=True)
+    target = db_dir / f"immich-postgres-{stamp}-{run_id}.sql.gz"
+    create_postgres_dump(container, target)
     if latest_copy:
         latest_copy.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copy2(tmp_path, latest_copy)
-        os.chmod(latest_copy, 0o600)
+        cfg = HubConfig.model_validate(load_config())
+        require_capacity(cfg, latest_copy.parent, target.stat().st_size + 1024**2)
+        replace_bytes(latest_copy, target.read_bytes(), 0o600)
 
-    target = db_dir / f"immich-postgres-{stamp}.sql.gz"
-    shutil.move(str(tmp_path), str(target))
     os.chmod(target, 0o600)
-    prune_old_files(db_dir, "immich-postgres-*.sql.gz", keep)
     log(f"PostgreSQL dump verified -> {target.name}", log_file)
+    return target
+
+
+def _is_excluded(rel_posix: str, name: str, excludes: list[str]) -> bool:
+    for pat in excludes:
+        clean = pat.strip("/")
+        if not clean:
+            continue
+        if fnmatch.fnmatch(rel_posix, clean) or fnmatch.fnmatch(name, clean) or fnmatch.fnmatch("/" + rel_posix, pat):
+            return True
+    return False
+
+
+def _source_tree_digest(root: Path, excludes: list[str]) -> dict[str, tuple[int, int, int, int, int]]:
+    snapshot: dict[str, tuple[int, int, int, int, int]] = {}
+    stack: list[Path] = [root]
+    while stack:
+        cur = stack.pop()
+        with os.scandir(cur) as it:
+            for entry in it:
+                full = Path(entry.path)
+                rel = full.relative_to(root).as_posix()
+                if _is_excluded(rel, entry.name, excludes):
+                    continue
+                st = entry.stat(follow_symlinks=False)
+                snapshot[rel] = (st.st_mode, st.st_size, st.st_mtime_ns, st.st_ctime_ns, st.st_ino)
+                if entry.is_dir(follow_symlinks=False):
+                    stack.append(full)
+    return snapshot
 
 
 def rsync_mirror(src: str, dst: str, backup_dir: str, excludes: list[str], log_file: Path) -> None:
     if not os.path.isdir(src):
-        log(f"Skipping missing source: {src}", log_file)
-        return
+        raise RuntimeError(f"Required backup source is missing: {src}")
+    require_disjoint_paths(src, dst, backup_dir)
+    before = _source_tree_digest(Path(src), excludes)
+    preview = ["rsync", "-a", "--checksum", "--dry-run", "--stats"]
+    for pattern in excludes:
+        preview.extend(["--exclude", pattern])
+    # Dry run does not create its destination. Parent existence is confirmed by
+    # the mounted-pool guard in main; isolated tests use temporary directories.
+    preview_target = Path(dst)
+    if not preview_target.parent.exists():
+        ancestor = preview_target.parent
+        while not ancestor.exists() and ancestor != ancestor.parent:
+            ancestor = ancestor.parent
+        preview_target = ancestor / f".nas-dry-run-{secrets.token_hex(8)}"
+    preview.extend([src.rstrip("/") + "/", str(preview_target).rstrip("/") + "/"])
+    checked = run_process(preview, capture_output=True, text=True, timeout=600, env={**os.environ, "LC_ALL": "C"})
+    match = re.search(r"Total transferred file size:\s*([\d,]+) bytes", checked.stdout)
+    if checked.returncode != 0 or not match:
+        raise RuntimeError("Could not estimate required mirror space; no copy was started")
+    transferred = int(match.group(1).replace(",", ""))
+    backup_write_check(HubConfig.model_validate(load_config()), Path(dst), transferred + max(64 * 1024**2, transferred // 20))
     Path(dst).mkdir(parents=True, exist_ok=True)
     Path(backup_dir).mkdir(parents=True, exist_ok=True)
-    cmd = ["rsync", "-a", "--delete", "--backup", f"--backup-dir={backup_dir}"]
+    cmd = ["rsync", "-a", "--checksum", "--fsync", "--delete", "--backup", f"--backup-dir={backup_dir}"]
     for pattern in excludes:
         cmd.extend(["--exclude", pattern])
     cmd.extend([src.rstrip("/") + "/", dst.rstrip("/") + "/"])
-    run_checked(cmd, log_file=log_file)
+    cfg = HubConfig.model_validate(load_config())
+    copied = run_monitored(cmd, lambda: backup_write_check(cfg, Path(dst)), timeout=12 * 3600)
+    if copied.returncode:
+        raise RuntimeError(copied.stderr.strip() or "Mirror copy failed")
+    if _source_tree_digest(Path(src), excludes) != before:
+        raise RuntimeError("Source changed during backup; completion cannot be confirmed")
+    verify = ["rsync", "-anrc", "--delete", "--itemize-changes"]
+    for pattern in excludes:
+        verify.extend(["--exclude", pattern])
+    verify.extend([src.rstrip("/")+"/", dst.rstrip("/")+"/"])
+    checked = run_monitored(verify, lambda: backup_write_check(cfg, Path(dst)), timeout=12*3600)
+    if checked.returncode or checked.stdout.strip() or _source_tree_digest(Path(src), excludes) != before:
+        raise RuntimeError("Mirror checksum verification did not confirm an unchanged complete copy")
 
 
-def archive_configs(sys_dir: Path, keep: int, log_file: Path) -> None:
-    stamp = f"{datetime.datetime.now():%Y-%m-%d_%H%M}"
-    tmp_tar = Path(f"/tmp/system-configs-{stamp}.tar.gz")
+def archive_configs(sys_dir: Path, log_file: Path, *, run_id: str) -> Path:
+    stamp = f"{datetime.datetime.now():%Y-%m-%d_%H%M%S_%f}"
+    sys_dir.mkdir(parents=True, exist_ok=True)
+    fd, temporary_name = tempfile.mkstemp(prefix=".system-configs-", suffix=".tar.gz", dir=sys_dir)
+    os.close(fd)
+    tmp_tar = Path(temporary_name)
     targets = [p for p in ["/etc", "/var/lib/casaos", "/usr/local/bin", "/opt/selfhost-nas"] if os.path.exists(p)]
     cmd = [
-        "tar", "--ignore-failed-read",
+        "tar",
         "--exclude=*/node_modules/*",
         "--exclude=*/.venv/*",
         "--exclude=*/__pycache__/*",
         "-czf", str(tmp_tar),
         *targets,
     ]
-    proc = subprocess.run(cmd, capture_output=True, text=True, check=False)
-    if proc.returncode > 1:
+    try:
+        cfg = HubConfig.model_validate(load_config())
+        proc = run_monitored(cmd, lambda: backup_write_check(cfg, sys_dir), timeout=3600)
+    except Exception:
+        tmp_tar.unlink(missing_ok=True)
+        raise
+    if proc.returncode == 1:
+        warnings = [ln.strip() for ln in proc.stderr.splitlines() if ln.strip()]
+        allowed_warn = all(("file changed as we read it" in ln or "Removing leading" in ln) for ln in warnings)
+        if not allowed_warn:
+            tmp_tar.unlink(missing_ok=True)
+            raise RuntimeError(f"Config tar failed ({proc.returncode}): {proc.stderr.strip()}")
+    elif proc.returncode != 0:
         tmp_tar.unlink(missing_ok=True)
         raise RuntimeError(f"Config tar failed ({proc.returncode}): {proc.stderr.strip()}")
     os.chmod(tmp_tar, 0o600)
-    subprocess.run(["gzip", "-t", str(tmp_tar)], check=True)
+    run_process(["gzip", "-t", str(tmp_tar)], check=True)
     sys_dir.mkdir(parents=True, exist_ok=True)
-    final_tar = sys_dir / f"system-configs-{stamp}.tar.gz"
+    final_tar = sys_dir / f"system-configs-{stamp}-{run_id}.tar.gz"
     shutil.move(str(tmp_tar), str(final_tar))
     os.chmod(final_tar, 0o600)
-    prune_old_files(sys_dir, "system-configs-*.tar.gz", keep)
+    return final_tar
 
 
 def prune_deleted_archive(del_root: Path, days: int) -> None:
     if not del_root.is_dir():
         return
-    subprocess.run(
+    run_process(
         ["find", str(del_root), "-mindepth", "2", "-maxdepth", "2", "-type", "d", f"-mtime", f"+{days}", "-exec", "rm", "-rf", "{}", "+"],
         check=False,
     )
-    subprocess.run(["find", str(del_root), "-mindepth", "2", "-type", "d", "-empty", "-delete"], check=False)
+    run_process(["find", str(del_root), "-mindepth", "2", "-type", "d", "-empty", "-delete"], check=False)
 
 
 def _append_notif_event(severity: str, title_en: str, title_fa: str, detail: str) -> None:
     try:
-        NOTIF_FILE.parent.mkdir(parents=True, exist_ok=True)
-        item = {
-            "id": f"n_{int(datetime.datetime.now().timestamp() * 1000)}_{secrets.token_hex(3)}",
-            "ts": datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
-            "category": "backups",
-            "severity": severity,
-            "code": f"backup_run_{severity}",
-            "title_en": title_en,
-            "title_fa": title_fa,
-            "detail_en": detail,
-            "detail_fa": detail,
-            "source": "backup_mirror",
-            "read": False,
-        }
-        with NOTIF_FILE.open("a", encoding="utf-8") as fh:
-            fh.write(json.dumps(item, ensure_ascii=False) + "\n")
+        os.environ.setdefault("SELFHOST_NAS_NOTIF_FILE", str(NOTIF_FILE))
+        add_notification(
+            None,
+            category="backups",
+            severity="error" if severity == "error" else "resolved",
+            code=f"backup_run_{severity}",
+            title_en=title_en,
+            title_fa=title_fa,
+            detail_en=detail,
+            detail_fa=detail,
+            source="backup_mirror",
+            dispatch_external=False,
+        )
     except Exception:
         pass
 
 
 def _dispatch_external(cfg: dict[str, Any], title: str, message: str) -> None:
-    notif = cfg.get("notifications") or {}
-    app_name = (cfg.get("app") or {}).get("name", "Self-Host NAS")
-    text = f"🖥 {app_name}\n🔔 {title}\n{message}"
-
-    token = str(notif.get("telegram_bot_token") or "").strip()
-    chat_id = str(notif.get("telegram_chat_id") or "").strip()
-    proxy_url = str(notif.get("telegram_proxy_url") or "").strip()
-    if token and chat_id:
-        try:
-            body = json.dumps({"chat_id": chat_id, "text": text, "disable_web_page_preview": True}).encode("utf-8")
-            req = urllib.request.Request(
-                f"https://api.telegram.org/bot{token}/sendMessage",
-                data=body,
-                headers={"Content-Type": "application/json"},
-            )
-            if proxy_url and not proxy_url.lower().startswith("socks"):
-                opener = urllib.request.build_opener(urllib.request.ProxyHandler({"https": proxy_url, "http": proxy_url}))
-                opener.open(req, timeout=10)
-            else:
-                urllib.request.urlopen(req, timeout=10)
-        except Exception:
-            pass
-
-    hook = str(notif.get("webhook_url") or "").strip()
-    if hook:
-        try:
-            body = json.dumps({"app": app_name, "title": title, "message": message}).encode("utf-8")
-            req = urllib.request.Request(hook, data=body, headers={"Content-Type": "application/json"})
-            urllib.request.urlopen(req, timeout=8)
-        except Exception:
-            pass
+    try:
+        hub_cfg = HubConfig.model_validate(cfg)
+        send_alert_notification(hub_cfg, title, message)
+    except Exception:
+        pass
 
 
 def send_failure_alert(cfg: dict[str, Any], message: str) -> None:
@@ -226,7 +292,10 @@ def send_success_alert(cfg: dict[str, Any], message: str) -> None:
         _dispatch_external(cfg, "✅ Backup Completed", message)
 
 
+@serialized("backup", wait_for_backup_request=True)
 def main() -> int:
+    if fcntl is None:
+        raise RuntimeError("Scheduled backups require Linux file locking")
     cfg = load_config()
     mirror = cfg.get("modules", {}).get("mirror_backup", {})
     log_file = Path(mirror.get("log_file", "/var/log/nas-mirror.log"))
@@ -246,7 +315,7 @@ def main() -> int:
         live_path = storage.get("live_path", "")
         backup_path = storage.get("backup_path", "")
         subpool_ok = bool(storage.get("single_disk_mode")) or live_path.startswith("/srv/")
-        live_ready = check_mount(live_path) or (subpool_ok and os.path.isdir(live_path))
+        live_ready = check_mount(live_path) or storage_pool_available(live_path, single_disk=subpool_ok)
         if not live_ready or not check_mount(backup_path):
             msg = f"ERROR: Required mountpoint missing (live={live_path}, backup={backup_path})."
             log(msg, log_file)
@@ -254,68 +323,99 @@ def main() -> int:
             return 1
 
         try:
+            hub_cfg = HubConfig.model_validate(cfg)
+            validate_managed_scopes(hub_cfg)
+            progress("checking_storage")
+            isolation = check_backup_isolation(live_path, backup_path)
+            if not isolation["isolated"]:
+                raise RuntimeError("Cannot confirm live and backup pools are on separate physical disks")
             log("=== Starting Scheduled NAS Backup Run ===", log_file)
             date_tag = f"{datetime.datetime.now():%Y-%m-%d}"
+            archive_tag = f"{date_tag}/run_{datetime.datetime.now():%H%M%S}_{secrets.token_hex(4)}"
             bk_root = Path(mirror.get("backup_root") or Path(backup_path) / "Server_Backups")
+            assert_writable(hub_cfg, bk_root)
+            if not bk_root.resolve().is_relative_to(Path(backup_path).resolve()):
+                raise RuntimeError("Backup root must be inside the mounted backup pool")
+            require_disjoint_paths(live_path, bk_root)
             del_root = bk_root / "_Deleted_Archive"
+            verify_pool_identities(hub_cfg)
+            generation=mirror_status.begin(bk_root)
+            snapshots={}
 
-            immich_mod = cfg.get("modules", {}).get("immich", {})
-            if immich_mod.get("enabled", False):
-                upload_src = Path(live_path) / immich_mod.get("upload_subpath", "immich/upload")
-                dump_postgres(
-                    immich_mod.get("postgres_container", "immich-postgres"),
-                    bk_root / "Immich_DB",
-                    upload_src / "backups" / "immich-postgres-latest.sql.gz",
-                    int(mirror.get("db_dumps_keep", 15)),
-                    log_file,
-                )
-                log("Mirroring Immich library...", log_file)
-                rsync_mirror(str(upload_src), str(bk_root / "Immich_Mirror_Backup"), str(del_root / "Immich" / date_tag), [], log_file)
+            with quiet_writers(hub_cfg, selected_sources(hub_cfg).values(), bk_root):
+                immich_mod = cfg.get("modules", {}).get("immich", {})
+                if has_immich_data(hub_cfg):
+                    _database_identity(hub_cfg)
+                    progress("database_snapshot")
+                    upload_src = Path(live_path) / immich_mod.get("upload_subpath", "immich/upload")
+                    snapshots['Immich_DB']=dump_postgres(
+                        immich_mod.get("postgres_container", "immich-postgres"),
+                        bk_root / "Immich_DB",
+                        upload_src / "backups" / "immich-postgres-latest.sql.gz",
+                        log_file,
+                        run_id=generation['run_id'],
+                    )
+                    log("Mirroring Immich library...", log_file)
+                    progress("copying_immich")
+                    rsync_mirror(str(upload_src), str(bk_root / "Immich_Mirror_Backup"), str(del_root / "Immich" / archive_tag), ["backups/immich-postgres-latest.sql.gz"], log_file)
 
-            log("Mirroring CloudData & appdata...", log_file)
-            rsync_mirror(
-                str(Path(live_path) / "CloudData"),
-                str(bk_root / "CloudData_Mirror" / "CloudData"),
-                str(del_root / "CloudData" / date_tag / "CloudData"),
-                [],
-                log_file,
-            )
-            rsync_mirror(
-                str(Path(live_path) / "appdata"),
-                str(bk_root / "CloudData_Mirror" / "appdata"),
-                str(del_root / "CloudData" / date_tag / "appdata"),
-                ["*/tmp/*", "*.db-wal", "*.db-shm"],
-                log_file,
-            )
+                filebrowser_enabled = cfg.get("modules", {}).get("filebrowser", {}).get("enabled", True)
+                samba_enabled = cfg.get("modules", {}).get("samba", {}).get("enabled", True)
+                for name, required, excludes in (
+                    ("CloudData", filebrowser_enabled or samba_enabled, []),
+                    ("appdata", filebrowser_enabled, ["*/tmp/*"]),
+                ):
+                    source, destination = Path(live_path) / name, bk_root / "CloudData_Mirror" / name
+                    if required or source.exists():
+                        progress(f"copying_{name}")
+                        log(f"Mirroring {name}...", log_file)
+                        rsync_mirror(str(source), str(destination), str(del_root / "CloudData" / archive_tag / name), excludes, log_file)
 
-            pc_path = storage.get("pc_data_path", "")
-            if mirror.get("include_pc_data", False) and pc_path and check_mount(pc_path):
-                log("Mirroring PC-Data...", log_file)
-                rsync_mirror(
-                    pc_path,
-                    str(bk_root / "PC_Data_Mirror"),
-                    str(del_root / "PC_Data" / date_tag),
-                    ["lost+found"],
-                    log_file,
-                )
-
-            for w in storage.get("custom_watch_dirs") or []:
-                if not w.get("backup_to_mirror"):
-                    continue
-                w_path = str(w.get("path") or "").strip()
-                w_name = re.sub(r"[^A-Za-z0-9_-]", "_", str(w.get("name") or "custom"))[:32] or "custom"
-                if w_path and os.path.isdir(w_path):
-                    log(f"Mirroring custom watch dir '{w_name}'...", log_file)
+                pc_path = storage.get("pc_data_path", "")
+                if mirror.get("include_pc_data", False):
+                    if not pc_path or not check_mount(pc_path):
+                        raise RuntimeError("PC backup is enabled but its source pool is not mounted")
+                    log("Mirroring PC-Data...", log_file)
                     rsync_mirror(
-                        w_path,
-                        str(bk_root / "Custom_Watch_Mirror" / w_name),
-                        str(del_root / "CloudData" / date_tag / f"_watch_{w_name}"),
+                        pc_path,
+                        str(bk_root / "PC_Data_Mirror"),
+                        str(del_root / "PC_Data" / archive_tag),
                         ["lost+found"],
                         log_file,
                     )
 
+                watch_slugs: set[str] = set()
+                for w in storage.get("custom_watch_dirs") or []:
+                    if not w.get("backup_to_mirror"):
+                        continue
+                    w_path = str(w.get("path") or "").strip()
+                    w_name = re.sub(r"[^A-Za-z0-9_-]", "_", str(w.get("name") or "custom"))[:32] or "custom"
+                    if w_name.casefold() in watch_slugs:
+                        raise RuntimeError("Watched backup folder identifiers collide; rename them before retrying")
+                    watch_slugs.add(w_name.casefold())
+                    if not w_path or not os.path.isdir(w_path):
+                        raise RuntimeError(f"Required watched backup source is missing: {w_name}")
+                    require_disjoint_paths(w_path, bk_root)
+                    if w_path:
+                        log(f"Mirroring custom watch dir '{w_name}'...", log_file)
+                        rsync_mirror(
+                            w_path,
+                            str(bk_root / "Custom_Watch_Mirror" / w_name),
+                            str(del_root / "CloudData" / archive_tag / f"_watch_{w_name}"),
+                            ["lost+found"],
+                            log_file,
+                        )
+
+                progress("config_snapshot")
+                snapshots['System_Configs']=archive_configs(bk_root / "System_Configs", log_file, run_id=generation['run_id'])
+            verify_pool_identities(hub_cfg)
+            mirror_status.complete(bk_root,generation,has_immich_data(hub_cfg),snapshots)
+            # Retention runs only after the new generation and writer resumption
+            # are confirmed. Failed copies must not prune prior snapshots.
+            for folder,current in snapshots.items():
+                pattern,keep=('system-configs-*.tar.gz',int(mirror.get('sys_configs_keep',7))) if folder=='System_Configs' else ('immich-postgres-*.sql.gz',int(mirror.get('db_dumps_keep',15)))
+                prune_old_files(bk_root/folder,pattern,keep,current=current)
             prune_deleted_archive(del_root, int(mirror.get("retention_days", 30)))
-            archive_configs(bk_root / "System_Configs", int(mirror.get("sys_configs_keep", 7)), log_file)
             log("=== Scheduled NAS Backup Run Completed Successfully ===", log_file)
             send_success_alert(cfg, f"Immich DB + CloudData + Configs synced ({date_tag})")
             return 0

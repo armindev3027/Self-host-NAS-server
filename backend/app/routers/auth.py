@@ -7,10 +7,10 @@ import threading
 import time
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, SecretStr
 
-from ..config import AdminUser, HubConfig, find_admin, get_all_admins, load_config, save_config, sync_primary_auth
-from ..deps import require_auth, require_csrf
+from ..config import AdminUser, ConfigConflictError, HubConfig, find_admin, get_all_admins, load_config, save_config, sync_primary_auth
+from ..deps import require_auth, require_csrf, require_owner
 from ..security import (
     SESSION_COOKIE,
     SESSION_TTL_SEC,
@@ -21,6 +21,7 @@ from ..security import (
     verify_session_token_claims,
 )
 from ..services.notification_center import add_notification
+from ..services import setup_pairing
 
 router = APIRouter(prefix="/api/auth", tags=["auth"])
 
@@ -33,19 +34,22 @@ _RESERVED_ADMIN_USERS = {"root", "daemon", "bin", "sys", "sync", "sshd", "www-da
 def _sanitize_password(raw: str) -> str:
     if any(ch in raw for ch in ("\r", "\n", "\x00")):
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Password contains unsupported control characters")
-    if len(raw) < 3:
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Password must be at least 3 characters")
+    if len(raw) < 12:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Use a password or passphrase of at least 12 characters")
+    if len(raw.encode("utf-8")) > 72:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Password must not exceed 72 UTF-8 bytes")
     return raw
 
 
 class SetupAccountRequest(BaseModel):
     username: str = Field(min_length=2, max_length=32, pattern=r"^[a-zA-Z0-9_-]+$")
-    password: str = Field(min_length=3, max_length=128)
+    password: str = Field(min_length=12, max_length=128)
+    setup_token: SecretStr = Field(default_factory=lambda:SecretStr(''),repr=False,max_length=128)
 
 
 class CreateAdminRequest(BaseModel):
     username: str = Field(min_length=2, max_length=32, pattern=r"^[a-zA-Z0-9_-]+$")
-    password: str = Field(min_length=3, max_length=128)
+    password: str = Field(min_length=12, max_length=128)
 
 
 class LoginRequest(BaseModel):
@@ -55,11 +59,11 @@ class LoginRequest(BaseModel):
 
 class ChangePasswordRequest(BaseModel):
     current_password: str = Field(min_length=1, max_length=128)
-    new_password: str = Field(min_length=3, max_length=128)
+    new_password: str = Field(min_length=12, max_length=128)
 
 
 class ResetAdminPasswordRequest(BaseModel):
-    new_password: str = Field(min_length=3, max_length=128)
+    new_password: str = Field(min_length=12, max_length=128)
 
 
 def _client_ip(request: Request) -> str:
@@ -86,13 +90,15 @@ def _ensure_admins_list(cfg: HubConfig) -> None:
         ]
 
 
-def _set_session_cookie(response: Response, username: str, password_hash: str = "") -> None:
-    token = create_session_token(username, password_hash=password_hash)
+def _set_session_cookie(response: Response, username: str, password_hash: str = "", *, secure: bool = False) -> None:
+    admin = find_admin(load_config(), username)
+    token = create_session_token(username, password_hash=password_hash, session_version=admin.session_version if admin else 0)
     response.set_cookie(
         key=SESSION_COOKIE,
         value=token,
         max_age=SESSION_TTL_SEC,
         httponly=True,
+        secure=secure,
         samesite="lax",
         path="/",
     )
@@ -106,11 +112,12 @@ def get_auth_state(request: Request) -> dict:
     token = request.cookies.get(SESSION_COOKIE, "")
     user, ph = verify_session_token_claims(token) if initialized else (None, "")
     matched = find_admin(cfg, user or "") if user else None
-    if matched and ph and ph != password_fingerprint(matched.password_hash):
+    if matched and ((matched.session_version and not ph) or (ph and ph != password_fingerprint(matched.password_hash, matched.session_version))):
         matched = None
     authenticated = matched is not None
     return {
         "initialized": initialized,
+        "setup_token_required": not initialized and setup_pairing.required(),
         "authenticated": authenticated,
         "username": matched.username if matched else "",
         "role": matched.role if matched else "",
@@ -131,6 +138,13 @@ def setup_admin(body: SetupAccountRequest, request: Request, response: Response)
             status_code=status.HTTP_409_CONFLICT,
             detail="Admin account is already initialized",
         )
+    if setup_pairing.required():
+        try:
+            valid=setup_pairing.verify_token(body.setup_token.get_secret_value().strip())
+        except RuntimeError as error:
+            raise HTTPException(status_code=503,detail=str(error)) from error
+        if not valid:
+            raise HTTPException(status_code=403,detail='Use the installation code shown in the local installer to create the first owner')
     uname = body.username.strip()
     if uname.lower() in _RESERVED_ADMIN_USERS:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Reserved system username cannot be used")
@@ -147,7 +161,9 @@ def setup_admin(body: SetupAccountRequest, request: Request, response: Response)
     cfg.auth.admins = [owner]
     sync_primary_auth(cfg)
     save_config(cfg)
-    _set_session_cookie(response, uname, owner.password_hash)
+    if setup_pairing.required():
+        setup_pairing.consume_token()
+    _set_session_cookie(response, uname, owner.password_hash, secure=cfg.modules.caddy_https)
     return {"ok": True, "username": uname, "wizard_completed": cfg.app.wizard_completed}
 
 
@@ -198,8 +214,14 @@ def login(body: LoginRequest, request: Request, response: Response) -> dict:
     admin.last_login = datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
     admin.last_ip = ip
     sync_primary_auth(cfg)
-    save_config(cfg)
-    _set_session_cookie(response, admin.username, admin.password_hash)
+    # Failed storage recovery must not prevent an authenticated owner reaching
+    # management. Login metadata is optional; credentials are not changed here.
+    from ..services.storage_transaction import StorageRecoveryError
+    try:
+        save_config(cfg)
+    except StorageRecoveryError:
+        pass
+    _set_session_cookie(response, admin.username, admin.password_hash, secure=cfg.modules.caddy_https)
 
     add_notification(
         cfg,
@@ -217,7 +239,22 @@ def login(body: LoginRequest, request: Request, response: Response) -> dict:
 
 
 @router.post("/logout", dependencies=[Depends(require_csrf)])
-def logout(response: Response) -> dict:
+def logout(request: Request, response: Response) -> dict:
+    user, fingerprint = verify_session_token_claims(request.cookies.get(SESSION_COOKIE, ""))
+    if user:
+        for attempt in range(3):
+            cfg = load_config()
+            _ensure_admins_list(cfg)
+            admin = find_admin(cfg, user)
+            if not admin or fingerprint != password_fingerprint(admin.password_hash, admin.session_version):
+                break
+            admin.session_version += 1
+            try:
+                save_config(cfg)
+                break
+            except ConfigConflictError:
+                if attempt == 2:
+                    raise
     response.delete_cookie(key=SESSION_COOKIE, path="/")
     return {"ok": True}
 
@@ -236,7 +273,7 @@ def change_password(
     admin.password_hash = hash_password(_sanitize_password(body.new_password))
     sync_primary_auth(cfg)
     save_config(cfg)
-    _set_session_cookie(response, admin.username, admin.password_hash)
+    _set_session_cookie(response, admin.username, admin.password_hash, secure=cfg.modules.caddy_https)
     return {"ok": True}
 
 
@@ -260,8 +297,8 @@ def list_admins(current_user: str = Depends(require_auth)) -> dict:
     }
 
 
-@router.post("/admins", dependencies=[Depends(require_csrf)])
-def create_admin(body: CreateAdminRequest, current_user: str = Depends(require_auth)) -> dict:
+@router.post("/admins", dependencies=[Depends(require_csrf), Depends(require_owner)])
+def create_admin(body: CreateAdminRequest, current_user: str = Depends(require_owner)) -> dict:
     cfg = load_config()
     _ensure_admins_list(cfg)
     uname = body.username.strip()
@@ -316,7 +353,7 @@ def update_admin_password(
     sync_primary_auth(cfg)
     save_config(cfg)
     if current_user == target.username:
-        _set_session_cookie(response, target.username, target.password_hash)
+        _set_session_cookie(response, target.username, target.password_hash, secure=cfg.modules.caddy_https)
     add_notification(
         cfg,
         category="security",

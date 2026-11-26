@@ -1,0 +1,37 @@
+{
+  "recorded_at_utc": "2026-11-26T07:37:20.410759+00:00",
+  "passed": true,
+  "production_nas_contacted": false,
+  "environments": {
+    "ubuntu": {
+      "installed_files_matching_workspace": 132,
+      "post_install_reboot_passed": true,
+      "privilege_boundary_passed": true,
+      "native_frontend_tests_passed": true,
+      "owned_vm_shut_down": true,
+      "export_sha256": "2e91f159711a91c499b9e59c3bdab4cce6a612a27b6bd480326d881767ae4524"
+    },
+    "debian12": {
+      "installed_files_matching_workspace": 132,
+      "post_install_reboot_passed": true,
+      "privilege_boundary_passed": true,
+      "native_frontend_tests_passed": true,
+      "owned_vm_shut_down": true,
+      "export_sha256": "9d38f44db0779350fecea3c9497fc941a8dfafc2ba6390802071cd75be5c2fcb",
+      "restic_compatibility": {
+        "passed": true,
+        "restic_version": "restic 0.14.0 compiled with go1.19.8 on linux/amd64",
+        "tests": 22,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 0,
+        "source_sha256": "5e32081da993ff46c0678b518611e4323256a7f78214f84f9ca4756cb9db7d9e",
+        "scope": "Actual encryption/verification/restoration tests in synthetic temporary folders; independent-disk API/browser roundtrip is separate Ubuntu evidence"
+      }
+    }
+  },
+  "limits": [
+    "Synthetic owned VMs only",
+    "Full host automatic recovery and production hardware validation remain separate gates"
+  ]
+}

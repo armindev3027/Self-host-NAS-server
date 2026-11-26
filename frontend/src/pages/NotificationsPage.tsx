@@ -27,11 +27,13 @@ export function NotificationsPage({
 }) {
   const { lang, t } = useI18n();
   const [feed, setFeed] = useState<NotificationFeedResponse | null>(null);
+  const [loadError, setLoadError] = useState("");
   const [cat, setCat] = useState<FilterTab>("all");
   const [unreadOnly, setUnreadOnly] = useState(false);
 
   const load = async (targetCat: FilterTab = cat, onlyUnread: boolean = unreadOnly) => {
     try {
+      setLoadError("");
       const qs = new URLSearchParams({
         category: targetCat,
         unread_only: onlyUnread ? "true" : "false",
@@ -40,8 +42,8 @@ export function NotificationsPage({
       const res = await apiFetch<NotificationFeedResponse>(`/api/notifications?${qs}`);
       setFeed(res);
       onUnreadChange?.(res.unread_count);
-    } catch {
-      /* handled cleanly */
+    } catch (e) {
+      setLoadError(e instanceof Error ? e.message : "Failed to load notifications");
     }
   };
 
@@ -50,18 +52,26 @@ export function NotificationsPage({
   }, [cat, unreadOnly]);
 
   const markRead = async (ids?: string[]) => {
-    const res = await apiFetch<{ ok: boolean; unread_count: number }>("/api/notifications/read", {
-      method: "POST",
-      body: JSON.stringify({ ids: ids ?? null }),
-    });
-    onUnreadChange?.(res.unread_count);
-    await load(cat, unreadOnly);
+    try {
+      const res = await apiFetch<{ ok: boolean; unread_count: number }>("/api/notifications/read", {
+        method: "POST",
+        body: JSON.stringify({ ids: ids ?? null }),
+      });
+      onUnreadChange?.(res.unread_count);
+      await load(cat, unreadOnly);
+    } catch (e) {
+      onNotify(e instanceof Error ? e.message : "Failed to update notifications");
+    }
   };
 
   const clearList = async () => {
-    await apiFetch(`/api/notifications?category=${encodeURIComponent(cat)}`, { method: "DELETE" });
-    onNotify(t.notifications.clearAll);
-    await load(cat, unreadOnly);
+    try {
+      await apiFetch(`/api/notifications?category=${encodeURIComponent(cat)}`, { method: "DELETE" });
+      onNotify(t.notifications.clearAll);
+      await load(cat, unreadOnly);
+    } catch (e) {
+      onNotify(e instanceof Error ? e.message : "Failed to clear notifications");
+    }
   };
 
   const tabs: { key: FilterTab; label: string; badge?: number }[] = [
@@ -90,7 +100,16 @@ export function NotificationsPage({
     }
   };
 
-  if (!feed) return <PageSkeleton cards={0} rows={5} />;
+  if (!feed) {
+    return loadError ? (
+      <div role="alert" className="card">
+        <p>{loadError}</p>
+        <button type="button" className="btn btn-sm" onClick={() => void load(cat, unreadOnly)}>{t.common.refresh}</button>
+      </div>
+    ) : (
+      <PageSkeleton cards={0} rows={5} />
+    );
+  }
 
   const sevKind = (sev: NotificationItem["severity"]) =>
     sev === "error" ? "danger" : sev === "warn" ? "warn" : sev === "resolved" ? "ok" : "info";

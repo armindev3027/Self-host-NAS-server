@@ -9,17 +9,18 @@ from typing import Literal
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 
-from ..config import CustomApp, CustomWatchDir, NotificationsConfig, SambaShareDef, load_config, save_config
-from ..deps import require_auth, require_csrf
+from ..config import RESERVED_HOST_PORTS, CustomApp, CustomWatchDir, NotificationsConfig, SambaShareDef, find_admin, load_config, save_config
+from ..deps import require_auth, require_csrf, require_owner
+from ..operations import serialized
+from ..services.protected_storage import validate_managed_scopes
 from ..services.notification_center import add_notification
 from ..services.notifications import send_alert_notification
-from ..services.stack_generator import ensure_mount_guards, write_and_reload_caddy
+from ..services.config_publication import publish_configuration
 from ..services.stack_orchestrator import trigger_reconcile_stacks
 
 router = APIRouter(prefix="/api/settings", tags=["settings"], dependencies=[Depends(require_auth)])
 
 _PERSIAN_DIGITS = str.maketrans("۰۱۲۳۴۵۶۷۸۹٠١٢٣٤٥٦٧٨٩", "01234567890123456789")
-_RESERVED_PORTS = {22, 80, 443, 445, 5432, 6379, 8090}
 _UNSAFE_CTRL_RE = re.compile(r"[\r\n\x00]")
 
 
@@ -51,28 +52,40 @@ class SettingsUpdateRequest(BaseModel):
 
 
 @router.get("/config")
-def get_settings() -> dict:
+def get_settings(user: str = Depends(require_auth)) -> dict:
     cfg = load_config()
-    return cfg.model_dump(exclude={"auth"})
+    result = cfg.model_dump(exclude={"auth"})
+    admin = find_admin(cfg, user)
+    if not admin or admin.role != "owner":
+        for field in ("telegram_bot_token", "telegram_chat_id", "telegram_proxy_url", "webhook_url"):
+            result["notifications"][field] = ""
+    return result
 
 
-@router.put("/config", dependencies=[Depends(require_csrf)])
+@router.put("/config", dependencies=[Depends(require_csrf), Depends(require_owner)])
+@serialized("settings")
 def update_settings(body: SettingsUpdateRequest) -> dict:
     cfg = load_config()
+    previous=cfg.model_copy(deep=True)
     clean_app_name = _UNSAFE_CTRL_RE.sub(" ", body.app_name).strip()
     if not clean_app_name:
         raise HTTPException(status_code=400, detail="Hub display name is required")
-    if body.immich_port in _RESERVED_PORTS or body.filebrowser_port in _RESERVED_PORTS:
+    if body.immich_port in RESERVED_HOST_PORTS or body.filebrowser_port in RESERVED_HOST_PORTS:
         raise HTTPException(status_code=400, detail="Ports 22, 80, 443, 445, 5432, 6379, and 8090 are reserved by host services")
     if body.immich_port == body.filebrowser_port:
         raise HTTPException(status_code=400, detail="Immich port and FileBrowser port must differ")
 
     clean_watches: list[CustomWatchDir] = []
+    watch_slugs: set[str] = set()
     for w in body.custom_watch_dirs:
         w_name = _UNSAFE_CTRL_RE.sub(" ", w.name).strip()
         w_path = _UNSAFE_CTRL_RE.sub("", w.path).strip()
         if not w_name or not w_path:
             continue
+        slug = re.sub(r"[^A-Za-z0-9_-]", "_", w_name)[:32] or "custom"
+        if slug.casefold() in watch_slugs:
+            raise HTTPException(status_code=400, detail="Watched folder names must have distinct backup identifiers; use distinct Latin letters or digits in their names")
+        watch_slugs.add(slug.casefold())
         if ".." in w_path.replace("\\", "/").split("/") or not w_path.startswith(("/mnt/", "/srv/", "/media/", "/data/")):
             raise HTTPException(status_code=400, detail=f"Watched folder path must be under /mnt/, /srv/, /media/, or /data/: {w_path}")
         clean_watches.append(CustomWatchDir(name=w_name, path=w_path, backup_to_mirror=w.backup_to_mirror))
@@ -134,16 +147,16 @@ def update_settings(body: SettingsUpdateRequest) -> dict:
         n.daily_summary_time = t_clean
         cfg.notifications = n
 
-    save_config(cfg)
-    _, caddy_msg = write_and_reload_caddy(cfg)
-    ensure_mount_guards(cfg)
+    validate_managed_scopes(cfg)
+    caddy_msg=publish_configuration(cfg,previous)
+    caddy_ok=True
     deploy_queued = False
     if body.reconcile_stacks and not os.environ.get("SELFHOST_NAS_SKIP_BG_DEPLOY"):
         deploy_queued, _ = trigger_reconcile_stacks(cfg, force_hub_manage=False)
-    return {"ok": True, "caddy": caddy_msg, "deploy_queued": deploy_queued}
+    return {"ok": True, "caddy": caddy_msg, "caddy_applied": caddy_ok, "deploy_queued": deploy_queued}
 
 
-@router.post("/test-notification", dependencies=[Depends(require_csrf)])
+@router.post("/test-notification", dependencies=[Depends(require_csrf), Depends(require_owner)])
 def test_notification() -> dict:
     cfg = load_config()
     fa = cfg.app.language == "fa"
@@ -171,7 +184,8 @@ def test_notification() -> dict:
     return {"ok": True, "message": msg}
 
 
-@router.post("/reset-wizard", dependencies=[Depends(require_csrf)])
+@router.post("/reset-wizard", dependencies=[Depends(require_csrf), Depends(require_owner)])
+@serialized("settings")
 def reset_wizard() -> dict:
     cfg = load_config()
     cfg.app.wizard_completed = False

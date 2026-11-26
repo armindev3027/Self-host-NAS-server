@@ -1,0 +1,41 @@
+{
+  "passed": true,
+  "source_tree_only": true,
+  "actual_native_samba_policy_capture": true,
+  "account_count": 3,
+  "restricted_workstation_hours_kickoff_and_bad_password_count_preserved": true,
+  "global_password_age_length_and_lockout_preserved": true,
+  "repeated_capture_stable": true,
+  "clone_passdb_bytes_unchanged_by_capture": true,
+  "main_credentials_configuration_and_original_file_unchanged": true,
+  "native_selected_tests": 32,
+  "failures": 0,
+  "errors": 0,
+  "skipped": 0,
+  "distribution_restic_version": "restic 0.14.0 compiled with go1.19.8 on linux/amd64",
+  "capture_format": 2,
+  "access_enabled": false,
+  "account_policies_restored": false,
+  "recorded_at_utc": "2026-11-26T17:00:14.580249+00:00",
+  "variant": "debian12",
+  "production_nas_contacted": false,
+  "source_sha256": {
+    "backend/app/services/samba_policy.py": "04fe183c33865d3b63262d8850b0a1034a0dfe88125f5493374e227cfa0146e0",
+    "backend/app/services/samba_identity.py": "7584270c6f0853908a0ba903926a1726e21e979fe0a5d6cffb3b151f9fd83c58",
+    "backend/app/services/recovery_activation.py": "8626bed3db12d4cd7d7f7a5c6d072a1aee046ba7b5a75e77fb1574b5741995ec",
+    "backend/app/services/recovery_credentials.py": "32ba250a6e189b927bf4a93751a4756e683aa4fce8f2f7726ef01d1efd82d581",
+    "scripts/samba_policy.py": "07ef6e510ed515aea1096ce41627a45a4f7a01f9f2c08a0c864bb4771c2c1bd5",
+    "scripts/install.sh": "062a3b68a151220916d829a9ab723fa3fa9b47ba6a50cd7960c1a79278079ae0",
+    "backend/tests/test_samba_policy.py": "c2853d1739b4e9cc34dd4beae814cf65c124922fa37c9219983b627260a65468",
+    "backend/tests/test_samba_identity.py": "3719ba8fa316b604929e48e40e80d533d8906a3a0d05ce7566e7616749c85c74",
+    "backend/tests/test_encrypted_backup.py": "c1f5b76f792f0a15fee3ca2564670adfb35b1a668cedaea4af16b870ae0b4f19",
+    "backend/tests/test_recovery_activation.py": "80ecb7cd9f06b4f2cadd212dbc4713ce9721dd09714f489484d246b7b72c7d46",
+    "scripts/lab_samba_policy.py": "ba5e4b0008d495615ea6e4ba2c144e8fc4253bcbd32649aa0b335644a3922e6c"
+  },
+  "limits": [
+    "Actual native capture uses a private disposable passdb clone; main configuration/passdb and prepared original are not modified",
+    "Selected pytest encrypted roundtrip uses actual distribution Restic with synthetic mount/service fixtures",
+    "Policy capture is not restoration or activation; old format-1 backups remain policy-incomplete",
+    "No installed application upgrade, full SAM/SID/session/ACL restoration, new long-duration profile or reliability percentage is claimed"
+  ]
+}

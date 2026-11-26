@@ -3,6 +3,7 @@ import { apiFetch, ApiError } from "./api/client";
 import type { AuthState, OverviewResponse, PageKey } from "./api/types";
 import { CommandPalette, type PaletteItem } from "./components/CommandPalette";
 import { Shell } from "./components/Shell";
+import { OperationStatus } from "./components/OperationStatus";
 import { I18nProvider, useI18n } from "./i18n";
 import { BackupsPage } from "./pages/BackupsPage";
 import { LoginPage } from "./pages/LoginPage";
@@ -24,9 +25,10 @@ function readPageFromHash(): PageKey {
 }
 
 function HubRoot() {
-  const { setLang, t } = useI18n();
+  const { lang, setLang, t } = useI18n();
   useAccentColor();
   const [auth, setAuth] = useState<AuthState | null>(null);
+  const [connectionError, setConnectionError] = useState("");
   const [overview, setOverview] = useState<OverviewResponse | null>(null);
   const [page, setPageState] = useState<PageKey>(readPageFromHash);
   const [settingsTabReq, setSettingsTabReq] = useState<{ tab: "general" | "modules" | "notifications" | "admins"; seq: number }>({
@@ -53,6 +55,7 @@ function HubRoot() {
   const refreshAuth = async () => {
     const st = await apiFetch<AuthState>("/api/auth/state");
     setAuth(st);
+    setConnectionError("");
     applyDefaultServerTheme(st.default_theme);
     applyDefaultServerAccent(st.default_accent);
     try {
@@ -69,10 +72,12 @@ function HubRoot() {
     try {
       const ov = await apiFetch<OverviewResponse>("/api/system/overview");
       setOverview(ov);
+      setConnectionError("");
       setUnreadNotifs(ov.unread_notifications ?? 0);
     } catch (e) {
+      setConnectionError(e instanceof Error ? e.message : "Connection failed");
       if (e instanceof ApiError && e.status === 401) {
-        refreshAuth();
+        refreshAuth().catch(() => undefined);
       }
     }
   };
@@ -82,7 +87,7 @@ function HubRoot() {
       if (st.authenticated && st.wizard_completed) {
         loadOverview();
       }
-    });
+    }).catch((e) => setConnectionError(e instanceof Error ? e.message : "Connection failed"));
   }, []);
 
   useEffect(() => {
@@ -123,10 +128,19 @@ function HubRoot() {
     return (
       <div className="auth-stage">
         <div className="auth-card" style={{ gap: "0.85rem" }}>
-          <div className="skeleton skeleton-title" style={{ inlineSize: "55%" }} />
-          <div className="skeleton skeleton-text" style={{ inlineSize: "80%" }} />
-          <div className="skeleton skeleton-row" />
-          <div className="skeleton skeleton-row" />
+          {connectionError ? (
+            <div role="alert" style={{ display: "flex", flexDirection: "column", gap: "0.65rem" }}>
+              <span>{connectionError}</span>
+              <button type="button" className="btn btn-sm" onClick={() => window.location.reload()}>{t.common.refresh}</button>
+            </div>
+          ) : (
+            <>
+              <div className="skeleton skeleton-title" style={{ inlineSize: "55%" }} />
+              <div className="skeleton skeleton-text" style={{ inlineSize: "80%" }} />
+              <div className="skeleton skeleton-row" />
+              <div className="skeleton skeleton-row" />
+            </>
+          )}
         </div>
       </div>
     );
@@ -136,6 +150,7 @@ function HubRoot() {
     return (
       <LoginPage
         initialized={auth.initialized}
+        setupTokenRequired={Boolean(auth.setup_token_required)}
         appName={auth.app_name}
         onSuccess={async () => {
           const st = await refreshAuth();
@@ -146,14 +161,16 @@ function HubRoot() {
   }
 
   if (!auth.wizard_completed) {
+    if (auth.role !== "owner") return <section className="card"><p>{lang === "fa" ? "مالک اصلی باید راه‌اندازی اولیه را کامل کند. حساب شما اجازه تغییر دیسک و نصب سرویس‌ها را ندارد." : "The owner needs to complete setup. This account cannot assign disks or install services."}</p><button type="button" className="btn" onClick={() => { void apiFetch("/api/auth/logout", { method: "POST" }).then(refreshAuth).catch(e => setConnectionError(e.message)); }}>{lang === "fa" ? "خروج" : "Sign out"}</button></section>;
     return (
-      <WizardPage
+      <><OperationStatus owner={auth.role === "owner"} /><WizardPage
+        owner={auth.role === "owner"}
         onCompleted={async () => {
           await refreshAuth();
           await loadOverview();
           navigate("overview");
         }}
-      />
+      /></>
     );
   }
 
@@ -192,14 +209,28 @@ function HubRoot() {
       alerts={overview?.alerts ?? []}
       unreadNotifs={unreadNotifs}
     >
-      {page === "overview" && (overview ? <OverviewPage data={overview} onRefresh={loadOverview} onNavigate={navigate} onNotify={notify} /> : <PageSkeleton cards={4} rows={3} />)}
-      {page === "storage" && <StoragePage onNotify={notify} />}
-      {page === "services" && <ServicesPage onNotify={notify} />}
-      {page === "backups" && <BackupsPage onNotify={notify} />}
-      {page === "shares" && <SharesPage onNotify={notify} />}
+      {connectionError && <div role="alert" className="card">{connectionError} — {t.common.refresh}</div>}
+      <OperationStatus owner={auth.role === "owner"} />
+      {page === "overview" && (
+        overview ? (
+          <OverviewPage owner={auth.role === "owner"} data={overview} onRefresh={loadOverview} onNavigate={navigate} onNotify={notify} />
+        ) : connectionError ? (
+          <div role="alert" className="card">
+            <p>{connectionError}</p>
+            <button type="button" className="btn btn-sm" onClick={loadOverview}>{t.common.refresh}</button>
+          </div>
+        ) : (
+          <PageSkeleton cards={4} rows={3} />
+        )
+      )}
+      {page === "storage" && <StoragePage onNotify={notify} owner={auth.role === "owner"} />}
+      {page === "services" && <ServicesPage onNotify={notify} owner={auth.role === "owner"} />}
+      {page === "backups" && <BackupsPage onNotify={notify} owner={auth.role === "owner"} />}
+      {page === "shares" && <SharesPage onNotify={notify} owner={auth.role === "owner"} />}
       {page === "notifications" && <NotificationsPage onUnreadChange={setUnreadNotifs} onNotify={notify} />}
       {page === "settings" && (
         <SettingsPage
+          owner={auth.role === "owner"}
           hubUsername={auth.username}
           requestedTab={settingsTabReq}
           onSaved={() => { refreshAuth(); loadOverview(); }}

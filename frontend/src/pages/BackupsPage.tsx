@@ -1,5 +1,5 @@
 import { ArchiveRestore, BookOpen, Download, Play, RefreshCw, ShieldCheck, Trash2 } from "lucide-react";
-import { useEffect, useId, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { apiFetch } from "../api/client";
 import type { ArchiveFileItem, BackupSummary } from "../api/types";
 import { ConfirmModal } from "../components/ConfirmModal";
@@ -9,10 +9,12 @@ import { PageSkeleton } from "../components/Skeleton";
 import { SquircleIcon } from "../components/SquircleIcon";
 import { StatusBadge } from "../components/StatusBadge";
 import { useI18n } from "../i18n";
+import { ExternalBackup } from "../components/ExternalBackup";
 
-export function BackupsPage({ onNotify }: { onNotify: (msg: string) => void }) {
+export function BackupsPage({ onNotify, owner = false }: { onNotify: (msg: string) => void; owner?: boolean }) {
   const { lang, t } = useI18n();
   const [data, setData] = useState<BackupSummary | null>(null);
+  const [loadError, setLoadError] = useState("");
   const [mode, setMode] = useState<"5x" | "1x">("5x");
   const [timesStr, setTimesStr] = useState("02:00, 07:00, 12:00, 17:00, 22:00");
   const [singleTime, setSingleTime] = useState("02:00");
@@ -24,28 +26,34 @@ export function BackupsPage({ onNotify }: { onNotify: (msg: string) => void }) {
   const [selectedDay, setSelectedDay] = useState<{ category: string; date: string } | null>(null);
   const [archiveItems, setArchiveItems] = useState<ArchiveFileItem[]>([]);
   const [loadingArchive, setLoadingArchive] = useState(false);
+  const scheduleDirtyRef = useRef(false);
   const capId = useId();
 
   const load = () => {
     apiFetch<BackupSummary>("/api/backups/summary")
       .then((d) => {
+        setLoadError("");
         setData(d);
-        if (d.timer) {
+        if (d.timer && !scheduleDirtyRef.current) {
           setMode(d.timer.mode);
           setTimesStr(d.timer.times.join(", "));
           setSingleTime(d.timer.single_time);
         }
       })
-      .catch(() => undefined);
+      .catch((e) => setLoadError(e instanceof Error ? e.message : "Backup status unavailable"));
   };
 
   useEffect(() => {
     load();
-    const id = window.setInterval(load, 8000);
+    const id = window.setInterval(() => {
+      if (document.visibilityState === "visible") {
+        load();
+      }
+    }, 8000);
     return () => window.clearInterval(id);
   }, []);
 
-  const postAction = async (url: string, body?: unknown) => {
+  const postAction = async (url: string, body?: unknown): Promise<boolean> => {
     try {
       const r = await apiFetch<{ message: string }>(url, {
         method: "POST",
@@ -53,8 +61,10 @@ export function BackupsPage({ onNotify }: { onNotify: (msg: string) => void }) {
       });
       onNotify(r.message);
       load();
+      return true;
     } catch (e) {
       onNotify(e instanceof Error ? e.message : "Operation failed");
+      return false;
     }
   };
 
@@ -104,7 +114,7 @@ export function BackupsPage({ onNotify }: { onNotify: (msg: string) => void }) {
     }
   };
 
-  if (!data) return <PageSkeleton cards={2} rows={4} />;
+  if (!data) return loadError ? <div role="alert" className="card">{loadError} <button type="button" className="btn" onClick={load}>{t.common.refresh}</button></div> : <PageSkeleton cards={2} rows={4} />;
   if (!data.enabled) {
     return (
       <>
@@ -114,14 +124,24 @@ export function BackupsPage({ onNotify }: { onNotify: (msg: string) => void }) {
             <p className="page-sub">{t.backups.sub}</p>
           </div>
           <div className="topbar-group">
-            <button type="button" className="btn btn-primary btn-sm" onClick={() => postAction("/api/backups/local-snapshot")}>
-              <Play size={14} aria-hidden="true" /> {t.backups.createLocalSnapshot}
-            </button>
+            {owner && (
+              <button type="button" className="btn btn-primary btn-sm" onClick={() => postAction("/api/backups/local-snapshot")}>
+                <Play size={14} aria-hidden="true" /> {t.backups.createLocalSnapshot}
+              </button>
+            )}
             <button type="button" className="btn btn-sm" onClick={load} aria-label={t.common.refresh}>
               <RefreshCw size={14} aria-hidden="true" />
             </button>
           </div>
         </div>
+        {!owner && (
+          <p role="status" className="field-hint">
+            {lang === "fa"
+              ? "بکاپ، زمان‌بندی، بازیابی و دانلود آرشیوها فقط با حساب مالک اصلی امکان‌پذیر است."
+              : "Running backups, editing schedules, restoring files, and downloading archives require the owner account."}
+          </p>
+        )}
+        <ExternalBackup owner={owner} />
         <section className="hero-banner">
           <div style={{ display: "flex", alignItems: "center", gap: "0.85rem" }}>
             <SquircleIcon kind="backup" size={20} />
@@ -143,9 +163,11 @@ export function BackupsPage({ onNotify }: { onNotify: (msg: string) => void }) {
                     <div className="mono ltr" style={{ fontSize: "0.78rem", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{f.name}</div>
                     <div className="stat-meta ltr">{f.size_h} · {f.mtime}</div>
                   </div>
-                  <a className="btn btn-sm" style={{ flexShrink: 0 }} href={`/api/backups/download/db/${encodeURIComponent(f.name)}`} download={f.name}>
-                    <Download size={13} aria-hidden="true" /> {t.backups.downloadBtn}
-                  </a>
+                  {owner && (
+                    <a className="btn btn-sm" style={{ flexShrink: 0 }} href={`/api/backups/download/db/${encodeURIComponent(f.name)}`} download={f.name}>
+                      <Download size={13} aria-hidden="true" /> {t.backups.downloadBtn}
+                    </a>
+                  )}
                 </div>
               ))}
               {data.sys_tarballs?.slice(0, 4).map((f) => (
@@ -154,9 +176,11 @@ export function BackupsPage({ onNotify }: { onNotify: (msg: string) => void }) {
                     <div className="mono ltr" style={{ fontSize: "0.78rem", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{f.name}</div>
                     <div className="stat-meta ltr">{f.size_h} · {f.mtime}</div>
                   </div>
-                  <a className="btn btn-sm" style={{ flexShrink: 0 }} href={`/api/backups/download/sys/${encodeURIComponent(f.name)}`} download={f.name}>
-                    <Download size={13} aria-hidden="true" /> {t.backups.downloadBtn}
-                  </a>
+                  {owner && (
+                    <a className="btn btn-sm" style={{ flexShrink: 0 }} href={`/api/backups/download/sys/${encodeURIComponent(f.name)}`} download={f.name}>
+                      <Download size={13} aria-hidden="true" /> {t.backups.downloadBtn}
+                    </a>
+                  )}
                 </div>
               ))}
             </div>
@@ -170,15 +194,19 @@ export function BackupsPage({ onNotify }: { onNotify: (msg: string) => void }) {
 
   return (
     <>
+      <ExternalBackup owner={owner} />
+      {loadError && <div role="alert" className="card">{lang === "fa" ? "دریافت وضعیت ناموفق بود؛ اطلاعات زیر ممکن است قدیمی باشد: " : "Status refresh failed; data below may be stale: "}{loadError}</div>}
       <div className="page-head">
         <div>
           <h1 className="page-title">{t.backups.title}</h1>
           <p className="page-sub">{t.backups.sub}</p>
         </div>
         <div className="topbar-group">
-          <button type="button" className="btn btn-primary btn-sm" disabled={data.timer?.running_now} onClick={() => postAction("/api/backups/run-now")}>
-            <Play size={14} aria-hidden="true" /> {t.backups.runNow}
-          </button>
+          {owner && (
+            <button type="button" className="btn btn-primary btn-sm" disabled={data.timer?.running_now} onClick={() => postAction("/api/backups/run-now")}>
+              <Play size={14} aria-hidden="true" /> {t.backups.runNow}
+            </button>
+          )}
           <button type="button" className="btn btn-sm" onClick={openReadme}>
             <BookOpen size={14} aria-hidden="true" /> {t.backups.restoreGuide}
           </button>
@@ -188,24 +216,37 @@ export function BackupsPage({ onNotify }: { onNotify: (msg: string) => void }) {
         </div>
       </div>
 
+      {!owner && (
+        <p role="status" className="field-hint">
+          {lang === "fa"
+            ? "بخش بکاپ برای شما فقط قابل مشاهده است؛ اجرای بکاپ، بررسی صحت، پاک‌سازی سطل بازیافت، بازیابی فایل و تغییر زمان‌بندی فقط با مالک اصلی است."
+            : "Backups are read-only for this account. Running backups, verifying, pruning, restoring, downloading, and editing schedules require the owner account."}
+        </p>
+      )}
+
       {data.verify?.running && (
         <div className="card">
           <StatusBadge kind="warn" label={`${t.backups.verifyRunning} (${data.verify.phase || "sync"})…`} />
         </div>
       )}
 
-      {vRes && !data.verify?.running && (
+      {data.verify?.error && <div role="alert" className="card">{lang === "fa" ? "بررسی صحت ناموفق بود: " : "Verification failed: "}{data.verify.error}</div>}
+
+      {vRes && !data.verify?.running && !data.verify?.error && (
         <div className="card">
           <div className="card-header">
             <span className="card-title">{t.backups.verifyResultTitle} ({String(vRes.checked_at ?? "")})</span>
             <StatusBadge
-              kind={Number(vRes.immich_diff_count ?? 0) === 0 && Number(vRes.cloud_diff_count ?? 0) === 0 ? "ok" : "warn"}
-              label={`${t.backups.verifySummaryDiff}: Immich ${String(vRes.immich_diff_count ?? 0)} · Cloud ${String(vRes.cloud_diff_count ?? 0)}`}
+              kind={vRes.status === "verified" ? "ok" : "warn"}
+              label={`${t.backups.verifySummaryDiff}: Immich ${String(vRes.immich_diff_count ?? 0)} · Cloud ${String(vRes.cloud_diff_count ?? 0)} · ${lang === "fa" ? "سایر" : "Other"} ${String(vRes.additional_diff_count ?? 0)}`}
             />
           </div>
+          {vRes.status === "incomplete" && <p role="alert">{lang === "fa" ? "بررسی کامل نیست؛ اسنپ‌شات تنظیمات یا دیتابیس موجود نیست یا معتبر نیست." : "Verification is incomplete: the config or database snapshot is missing or invalid."}</p>}
+          {vRes.status === "metadata_matched" && <p>{lang === "fa" ? "بررسی سریع فقط مشخصات فایل‌ها را مقایسه کرده؛ محتوای فایل‌ها بررسی نشده است." : "Fast verification compared file metadata; file contents were not checked."}</p>}
         </div>
       )}
 
+      {data.enabled && !data.timer?.active && <div role="alert" className="card">{lang === "fa" ? "بکاپ خودکار در حال اجرا نیست؛ وضعیت دیسک و زمان‌بندی را بررسی کنید. انتخاب فضای بکاپ به‌تنهایی به معنی فعال‌بودن بکاپ خودکار نیست." : "Automatic backup is not running. Check the disk and schedule; choosing backup storage alone does not enable automatic protection."}</div>}
       <section className="card">
         <div className="card-header">
           <div style={{ display: "flex", alignItems: "center", gap: "0.65rem" }}>
@@ -214,9 +255,9 @@ export function BackupsPage({ onNotify }: { onNotify: (msg: string) => void }) {
           </div>
           {data.timer && (
             <StatusBadge
-              kind={data.timer.enabled ? "ok" : "neutral"}
+              kind={data.timer.enabled && data.timer.active ? "ok" : "warn"}
               label={`${t.backups.schedule}: ${data.timer.mode === "5x" ? t.backups.mode5x : t.backups.mode1x}`}
-              pulse={data.timer.enabled}
+              pulse={data.timer.enabled && data.timer.active}
             />
           )}
         </div>
@@ -247,9 +288,11 @@ export function BackupsPage({ onNotify }: { onNotify: (msg: string) => void }) {
       <section className="card">
         <div className="card-header">
           <h2 className="card-title">{t.backups.deletedBin}</h2>
-          <button type="button" className="btn btn-sm" onClick={() => setPruneConfirmOpen(true)}>
-            <Trash2 size={13} aria-hidden="true" /> {t.backups.pruneBtn}
-          </button>
+          {owner && (
+            <button type="button" className="btn btn-sm" onClick={() => setPruneConfirmOpen(true)}>
+              <Trash2 size={13} aria-hidden="true" /> {t.backups.pruneBtn}
+            </button>
+          )}
         </div>
         <div style={{ display: "flex", alignItems: "baseline", gap: "0.75rem", flexWrap: "wrap" }}>
           <div className="stat-val num"><span className="ltr">{data.deleted_total?.human ?? "0 B"}</span></div>
@@ -279,51 +322,56 @@ export function BackupsPage({ onNotify }: { onNotify: (msg: string) => void }) {
       </section>
 
       <ProDisclosure title={t.backups.advancedBackupTitle}>
-        <div className="topbar-group">
-          <button type="button" className="btn btn-sm" disabled={data.verify?.running} onClick={() => postAction("/api/backups/verify", { deep: false })}>
-            <ShieldCheck size={14} aria-hidden="true" /> {t.backups.fastVerify}
-          </button>
-          <button type="button" className="btn btn-sm" disabled={data.verify?.running} onClick={() => postAction("/api/backups/verify", { deep: true })}>
-            {t.backups.deepVerify}
-          </button>
-        </div>
+        {owner && (
+          <div className="topbar-group">
+            <button type="button" className="btn btn-sm" disabled={data.verify?.running} onClick={() => postAction("/api/backups/verify", { deep: false })}>
+              <ShieldCheck size={14} aria-hidden="true" /> {t.backups.fastVerify}
+            </button>
+            <button type="button" className="btn btn-sm" disabled={data.verify?.running} onClick={() => postAction("/api/backups/verify", { deep: true })}>
+              {t.backups.deepVerify}
+            </button>
+          </div>
+        )}
 
         <div className="card-grid">
           <section className="card" style={{ boxShadow: "none" }}>
             <div className="card-header">
               <h2 className="card-title">{t.backups.schedule}</h2>
-              <StatusBadge kind={data.timer?.enabled ? "ok" : "neutral"} label={data.timer?.enabled ? t.common.enabled : t.common.disabled} />
+              <StatusBadge kind={data.timer?.enabled && data.timer.active ? "ok" : "warn"} label={data.timer?.enabled && data.timer.active ? t.common.enabled : t.common.disabled} />
             </div>
             <div className="segmented">
-              <button type="button" aria-pressed={mode === "5x"} onClick={() => setMode("5x")}>{t.backups.mode5x}</button>
-              <button type="button" aria-pressed={mode === "1x"} onClick={() => setMode("1x")}>{t.backups.mode1x}</button>
+              <button type="button" disabled={!owner} aria-pressed={mode === "5x"} onClick={() => { scheduleDirtyRef.current = true; setMode("5x"); }}>{t.backups.mode5x}</button>
+              <button type="button" disabled={!owner} aria-pressed={mode === "1x"} onClick={() => { scheduleDirtyRef.current = true; setMode("1x"); }}>{t.backups.mode1x}</button>
             </div>
             {mode === "5x" ? (
               <div className="field">
                 <label htmlFor="bk-times">{t.backups.timesListLabel}</label>
-                <input id="bk-times" dir="ltr" className="input mono" value={timesStr} onChange={(e) => setTimesStr(e.target.value)} />
+                <input id="bk-times" dir="ltr" className="input mono" disabled={!owner} value={timesStr} onChange={(e) => { scheduleDirtyRef.current = true; setTimesStr(e.target.value); }} />
               </div>
             ) : (
               <div className="field">
                 <label htmlFor="bk-single">{t.backups.singleTimeLabel}</label>
-                <input id="bk-single" dir="ltr" className="input mono" value={singleTime} onChange={(e) => setSingleTime(e.target.value)} />
+                <input id="bk-single" dir="ltr" className="input mono" disabled={!owner} value={singleTime} onChange={(e) => { scheduleDirtyRef.current = true; setSingleTime(e.target.value); }} />
               </div>
             )}
-            <button
-              type="button"
-              className="btn btn-primary btn-sm"
-              style={{ alignSelf: "flex-start" }}
-              onClick={() =>
-                postAction("/api/backups/schedule", {
-                  enabled: true,
-                  mode,
-                  times: timesStr.split(",").map((s) => s.trim()).filter(Boolean),
-                  single_time: singleTime,
-                })
-              }
-            >
-              {t.common.save}
-            </button>
+            {owner && (
+              <button
+                type="button"
+                className="btn btn-primary btn-sm"
+                style={{ alignSelf: "flex-start" }}
+                onClick={async () => {
+                  const ok = await postAction("/api/backups/schedule", {
+                    enabled: true,
+                    mode,
+                    times: timesStr.split(",").map((s) => s.trim()).filter(Boolean),
+                    single_time: singleTime,
+                  });
+                  if (ok) scheduleDirtyRef.current = false;
+                }}
+              >
+                {t.common.save}
+              </button>
+            )}
           </section>
 
           {Boolean(data.custom_watch_dirs?.length) && (
@@ -355,9 +403,11 @@ export function BackupsPage({ onNotify }: { onNotify: (msg: string) => void }) {
                     <div className="mono ltr" style={{ fontSize: "0.78rem", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{f.name}</div>
                     <div className="stat-meta ltr">{f.size_h} · {f.mtime}</div>
                   </div>
-                  <a className="btn btn-sm" style={{ flexShrink: 0 }} href={`/api/backups/download/db/${encodeURIComponent(f.name)}`} download={f.name}>
-                    <Download size={13} aria-hidden="true" /> {t.backups.downloadBtn}
-                  </a>
+                  {owner && (
+                    <a className="btn btn-sm" style={{ flexShrink: 0 }} href={`/api/backups/download/db/${encodeURIComponent(f.name)}`} download={f.name}>
+                      <Download size={13} aria-hidden="true" /> {t.backups.downloadBtn}
+                    </a>
+                  )}
                 </div>
               ))}
               {data.sys_tarballs?.slice(0, 4).map((f) => (
@@ -366,9 +416,11 @@ export function BackupsPage({ onNotify }: { onNotify: (msg: string) => void }) {
                     <div className="mono ltr" style={{ fontSize: "0.78rem", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{f.name}</div>
                     <div className="stat-meta ltr">{f.size_h} · {f.mtime}</div>
                   </div>
-                  <a className="btn btn-sm" style={{ flexShrink: 0 }} href={`/api/backups/download/sys/${encodeURIComponent(f.name)}`} download={f.name}>
-                    <Download size={13} aria-hidden="true" /> {t.backups.downloadBtn}
-                  </a>
+                  {owner && (
+                    <a className="btn btn-sm" style={{ flexShrink: 0 }} href={`/api/backups/download/sys/${encodeURIComponent(f.name)}`} download={f.name}>
+                      <Download size={13} aria-hidden="true" /> {t.backups.downloadBtn}
+                    </a>
+                  )}
                 </div>
               ))}
             </div>
@@ -424,9 +476,11 @@ export function BackupsPage({ onNotify }: { onNotify: (msg: string) => void }) {
                     <div className="mono ltr" style={{ fontSize: "0.78rem", overflow: "hidden", textOverflow: "ellipsis" }}>{item.rel_path}</div>
                     <div className="stat-meta ltr">{item.size_h} · {item.mtime}</div>
                   </div>
-                  <button type="button" className="btn btn-sm btn-primary" onClick={() => restoreFile(item.rel_path)}>
-                    <ArchiveRestore size={13} aria-hidden="true" /> {t.backups.restoreFileBtn}
-                  </button>
+                  {owner && (
+                    <button type="button" className="btn btn-sm btn-primary" onClick={() => restoreFile(item.rel_path)}>
+                      <ArchiveRestore size={13} aria-hidden="true" /> {t.backups.restoreFileBtn}
+                    </button>
+                  )}
                 </div>
               ))}
             </div>

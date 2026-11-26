@@ -1,0 +1,162 @@
+{
+  "state": "succeeded",
+  "phase": "complete",
+  "started_at_utc": "2026-11-23T08:51:59.120854+00:00",
+  "requested_hours": 48.0,
+  "interval_seconds": 900,
+  "required_rounds": 192,
+  "completed_rounds": 192,
+  "passed_test_executions": 9600,
+  "recent_rounds": [
+    {
+      "round": 169,
+      "tests": 50,
+      "duration_seconds": 94.74
+    },
+    {
+      "round": 170,
+      "tests": 50,
+      "duration_seconds": 95.24
+    },
+    {
+      "round": 171,
+      "tests": 50,
+      "duration_seconds": 95.31
+    },
+    {
+      "round": 172,
+      "tests": 50,
+      "duration_seconds": 93.53
+    },
+    {
+      "round": 173,
+      "tests": 50,
+      "duration_seconds": 94.51
+    },
+    {
+      "round": 174,
+      "tests": 50,
+      "duration_seconds": 94.78
+    },
+    {
+      "round": 175,
+      "tests": 50,
+      "duration_seconds": 94.54
+    },
+    {
+      "round": 176,
+      "tests": 50,
+      "duration_seconds": 93.78
+    },
+    {
+      "round": 177,
+      "tests": 50,
+      "duration_seconds": 95.82
+    },
+    {
+      "round": 178,
+      "tests": 50,
+      "duration_seconds": 95.77
+    },
+    {
+      "round": 179,
+      "tests": 50,
+      "duration_seconds": 95.07
+    },
+    {
+      "round": 180,
+      "tests": 50,
+      "duration_seconds": 95.28
+    },
+    {
+      "round": 181,
+      "tests": 50,
+      "duration_seconds": 94.8
+    },
+    {
+      "round": 182,
+      "tests": 50,
+      "duration_seconds": 95.32
+    },
+    {
+      "round": 183,
+      "tests": 50,
+      "duration_seconds": 96.56
+    },
+    {
+      "round": 184,
+      "tests": 50,
+      "duration_seconds": 94.26
+    },
+    {
+      "round": 185,
+      "tests": 50,
+      "duration_seconds": 93.87
+    },
+    {
+      "round": 186,
+      "tests": 50,
+      "duration_seconds": 95.08
+    },
+    {
+      "round": 187,
+      "tests": 50,
+      "duration_seconds": 94.55
+    },
+    {
+      "round": 188,
+      "tests": 50,
+      "duration_seconds": 95.52
+    },
+    {
+      "round": 189,
+      "tests": 50,
+      "duration_seconds": 94.32
+    },
+    {
+      "round": 190,
+      "tests": 50,
+      "duration_seconds": 94.74
+    },
+    {
+      "round": 191,
+      "tests": 50,
+      "duration_seconds": 94.25
+    },
+    {
+      "round": 192,
+      "tests": 50,
+      "duration_seconds": 95.32
+    }
+  ],
+  "production_data_used": false,
+  "clock_drift_tolerance_seconds": 120,
+  "limits": [
+    "Periodic real Restic/rsync/tar tests on synthetic temporary files; physical mounts/systemd writer boundaries are stubbed",
+    "A completed profile is not a statistical 99 percent reliability claim",
+    "Wall/active-clock divergence beyond 120 seconds, delayed rounds, source changes or insufficient rounds invalidate completion"
+  ],
+  "updated_at_utc": "2026-11-25T08:51:59.129734+00:00",
+  "elapsed_seconds": 172800.01,
+  "wall_elapsed_seconds": 172800.01,
+  "clock_drift_seconds": 0.0,
+  "as_of_utc": "2026-11-26T06:38:49.205080+00:00",
+  "run_id": "5c2877a53e5e4d828f403b9f37e18d14",
+  "completed_profile": true,
+  "container_running": false,
+  "container_exit_code": 0,
+  "oom_killed": false,
+  "source_fingerprint_count": 104,
+  "current_source_fingerprints_match": true,
+  "all_round_logs_verified": true,
+  "tests_per_round": 50,
+  "distinct_selected_test_cases": 50,
+  "recorded_failed_rounds": 0,
+  "recorded_skipped_cases": 0,
+  "network": "none",
+  "read_only_root": true,
+  "read_only_repository": true,
+  "memory_limit_gib": 2,
+  "cpu_limit": 1,
+  "status_command": ".venv\\Scripts\\python.exe scripts/lab_soak.py status"
+}

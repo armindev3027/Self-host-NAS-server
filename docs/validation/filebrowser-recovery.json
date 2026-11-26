@@ -1,0 +1,22 @@
+{
+  "passed": true,
+  "recorded_at_utc": "2026-11-26T06:56:20.869603+00:00",
+  "image": "ghcr.io/gtsteffaniak/filebrowser:2.0.2-stable@sha256:de2b4c4d18485ea202ab2cdada5bd25d8f0b8ed071712c8216a67194c31285ae",
+  "synthetic_data_only": true,
+  "production_data_used": false,
+  "offline_stdin_owner_creation": true,
+  "source_cleanly_stopped": true,
+  "fresh_volume_recovery": true,
+  "restored_account_login": true,
+  "restored_file_listing": true,
+  "wrong_password_rejected": true,
+  "source_container_removed_before_recovery_start": true,
+  "restored_password_accounts": 3,
+  "original_and_restored_sha256": "f90b23d9fa74a0bcea68133426a0fdb514972c57a2f066fce1b98e5e67a10854",
+  "limits": [
+    "Same-version clean-stop recovery only; no cross-version migration or physical power-loss claim",
+    "Three account logins and owner file listing verified; custom non-owner path scopes are not inferred",
+    "Hub orchestration and SMB/FileBrowser permission equivalence are separate tests",
+    "This app-volume recovery does not restore OS users or activate a complete Hub external bundle"
+  ]
+}

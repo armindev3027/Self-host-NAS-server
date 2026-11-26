@@ -1,0 +1,35 @@
+{
+  "passed": true,
+  "browser": "157.0.4341.60",
+  "profiles": [
+    {
+      "language": "en",
+      "metadata_only_worker_crash": true,
+      "change_blocked_until_review": true,
+      "unchecked_confirmation_disabled": true,
+      "cancel_keeps_review_pending": true,
+      "owner_acknowledgement_recorded": true,
+      "status_remains_interrupted": true,
+      "original_retained": true,
+      "no_automatic_writer_start": true,
+      "javascript_errors": []
+    },
+    {
+      "language": "fa",
+      "metadata_only_worker_crash": true,
+      "change_blocked_until_review": true,
+      "unchecked_confirmation_disabled": true,
+      "cancel_keeps_review_pending": true,
+      "owner_acknowledgement_recorded": true,
+      "status_remains_interrupted": true,
+      "original_retained": true,
+      "no_automatic_writer_start": true,
+      "javascript_errors": []
+    }
+  ],
+  "production_data_used": false,
+  "limits": [
+    "Metadata-only crashed worker; this fixture performs no storage writes",
+    "Automated owner walkthrough, not a study with inexperienced human users"
+  ]
+}

@@ -1,0 +1,30 @@
+{
+  "passed": true,
+  "browser": "158.0.4370.33",
+  "visited_owner_pages": [
+    "Overview",
+    "Storage & SMART",
+    "Services",
+    "Backups",
+    "Users & Shares",
+    "Notifications",
+    "Settings"
+  ],
+  "visited_admin_pages": [
+    "Overview",
+    "Storage & SMART",
+    "Services",
+    "Backups",
+    "Users & Shares",
+    "Settings"
+  ],
+  "verified_checks": {
+    "native_proxy_services_ui": true,
+    "settings_reconcile_stacks_false": true,
+    "owner_created_temp_admin": true,
+    "non_owner_rbac_gating": true
+  },
+  "javascript_errors": [],
+  "server_errors": [],
+  "production_data_used": false
+}

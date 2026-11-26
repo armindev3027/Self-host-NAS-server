@@ -11,10 +11,17 @@ from typing import Any
 
 import yaml
 
-from ..config import HubConfig, save_config
+from ..config import ConfigConflictError, HubConfig, load_config, save_config
+from ..operations import latest_operation, operation_history, progress, start_background
 from .backup_service import ensure_restore_readme
 from .hardware_profiler import get_hardware_profile
 from .runner import run_cmd
+from .atomic_file import replace_bytes
+from .immich_profile import SERVER_IMAGE, ML_IMAGE, DATABASE_IMAGE, REDIS_IMAGE, require_compatible_immich
+from .filebrowser_profile import FILEBROWSER_IMAGE, data_directory as filebrowser_data_directory, require_compatible_filebrowser
+from .storage_preflight import validate_storage_selection
+from .capacity_guard import require_configured_capacity
+from .protected_storage import assert_container_runtime_writable, assert_writable, storage_pool_available, validate_managed_scopes
 
 _LOGGING_LINES = [
     "    logging:",
@@ -68,21 +75,34 @@ def _detect_existing_fb_data_dir(cfg: HubConfig) -> str:
 
 def prepare_storage_skeleton(cfg: HubConfig, role_filter: set[str] | None = None) -> None:
     """Create standard pool subdirectories safely only for Hub-managed enabled modules."""
+    validate_managed_scopes(cfg)
     live = cfg.storage.live_path.strip()
     roles = role_filter or {"live", "pc", "backup"}
 
-    if "live" in roles and live and (os.path.isdir(live) or live.startswith("/srv/")):
+    if "live" in roles and live and not os.path.isdir(live) and not storage_pool_available(live, single_disk=cfg.storage.single_disk_mode, allow_create=True):
+        raise ValueError("The selected storage filesystem is not available; no folders were created")
+    if "live" in roles and live:
         live_p = Path(live)
-        live_p.mkdir(parents=True, exist_ok=True)
+        try:
+            live_p.mkdir(parents=True, exist_ok=False)
+        except FileExistsError:
+            if not live_p.is_dir():
+                raise ValueError('The selected live namespace is not a directory')
+        else:
+            # The core's private umask would otherwise make a fresh namespace
+            # root-only and render every authenticated SMB share unreachable.
+            # Traverse-only access exposes no directory listing or file data.
+            os.chmod(live_p,0o711)
         ownership = inspect_stack_ownership(cfg)
         if cfg.modules.samba.enabled or cfg.modules.filebrowser.enabled:
             cloud_p = live_p / "CloudData"
             if not cloud_p.exists():
                 cloud_p.mkdir(parents=True, exist_ok=True)
-                run_cmd(["chgrp", "sambashare", str(cloud_p)], timeout=4)
-                run_cmd(["chmod", "2775", str(cloud_p)], timeout=4)
+                for command in (["chown", "1000:sambashare", str(cloud_p)], ["chmod", "2775", str(cloud_p)]):
+                    if run_cmd(command, timeout=4).returncode:
+                        raise RuntimeError('New shared-folder permissions could not be confirmed')
         if cfg.modules.filebrowser.enabled and ownership.get("filebrowser") != "adopted_external":
-            Path(_detect_existing_fb_data_dir(cfg)).mkdir(parents=True, exist_ok=True)
+            filebrowser_data_directory(cfg).mkdir(parents=True, exist_ok=True)
         if cfg.modules.immich.enabled and ownership.get("immich") != "adopted_external":
             for sub in ("immich/upload", "immich/pgdata", "immich/model-cache"):
                 (live_p / sub).mkdir(parents=True, exist_ok=True)
@@ -94,7 +114,8 @@ def prepare_storage_skeleton(cfg: HubConfig, role_filter: set[str] | None = None
 
     bk = cfg.storage.backup_path.strip()
     if "backup" in roles and bk and os.path.isdir(bk):
-        (Path(bk) / "Server_Backups").mkdir(parents=True, exist_ok=True)
+        if cfg.modules.mirror_backup.enabled:
+            Path(cfg.modules.mirror_backup.backup_root).mkdir(parents=True, exist_ok=True)
         _safe_touch_marker(Path(bk), "selfhost-nas-backup\n")
         if cfg.storage.archive_path:
             Path(cfg.storage.archive_path).mkdir(parents=True, exist_ok=True)
@@ -127,7 +148,7 @@ def inspect_stack_ownership(cfg: HubConfig) -> dict[str, str]:
         ("filebrowser", cfg.modules.filebrowser.container, cfg.modules.filebrowser.managed_by_hub),
     ):
         exists, wdir = _container_workdir(cname)
-        if flag or (wdir and wdir.startswith(stacks_prefix)):
+        if exists and wdir == str(get_stacks_dir()/key):
             ownership[key] = "hub_managed"
         elif exists:
             ownership[key] = "adopted_external"
@@ -177,12 +198,13 @@ def render_filebrowser_config_yaml(cfg: HubConfig) -> str:
             "trustProxyHeaders": True,
         },
         "server": {
+            "cacheDir": "/tmp/filebrowser",
             "database": {"path": "/home/filebrowser/data/database.sqlite"},
             "sources": sources,
         },
         "auth": {
             "methods": {
-                "password": {"enabled": True, "minLength": 5, "signup": False},
+                "password": {"enabled": True, "minLength": 12, "signup": False},
             }
         },
     }
@@ -195,7 +217,7 @@ def render_filebrowser_compose(cfg: HubConfig) -> str:
     bk = cfg.storage.backup_path.rstrip("/\\")
     fb = cfg.modules.filebrowser
 
-    fb_data_dir = _detect_existing_fb_data_dir(cfg)
+    fb_data_dir = str(filebrowser_data_directory(cfg))
     vols = [
         f"      - {live}/CloudData:/srv",
         f"      - {fb_data_dir}:/home/filebrowser/data",
@@ -203,7 +225,7 @@ def render_filebrowser_compose(cfg: HubConfig) -> str:
     if pc:
         vols.append(f"      - {pc}:/pc_data")
     if cfg.storage.archive_path and bk:
-        vols.append(f"      - {cfg.storage.archive_path}:/archive")
+        vols.append(f"      - {cfg.storage.archive_path}:/archive:ro")
     if bk and cfg.modules.immich.enabled and cfg.modules.mirror_backup.enabled:
         bk_root = (cfg.modules.mirror_backup.backup_root or f"{bk}/Server_Backups").rstrip("/\\")
         vols.append(f"      - {bk_root}/Immich_Mirror_Backup:/immich_backup:ro")
@@ -213,7 +235,7 @@ def render_filebrowser_compose(cfg: HubConfig) -> str:
         "services:",
         "  filebrowser:",
         f"    container_name: {fb.container}",
-        "    image: ghcr.io/gtsteffaniak/filebrowser:stable",
+        f"    image: {FILEBROWSER_IMAGE}",
         "    restart: unless-stopped",
         "    ports:",
         f'      - "127.0.0.1:{fb.backend_port}:80"',
@@ -235,12 +257,12 @@ def render_immich_compose(cfg: HubConfig, hw: dict[str, Any]) -> str:
         "services:",
         "  immich-server:",
         f"    container_name: {im.server_container}",
-        "    image: ghcr.io/immich-app/immich-server:release",
+        f"    image: {SERVER_IMAGE}",
         "    restart: unless-stopped",
         "    ports:",
         f'      - "{im.port}:2283"',
         "    volumes:",
-        f"      - {live}/{im.upload_subpath}:/usr/src/app/upload",
+        f"      - {live}/{im.upload_subpath}:/data",
         "      - /etc/localtime:/etc/localtime:ro",
         "    environment:",
         "      DB_HOSTNAME: database",
@@ -267,11 +289,12 @@ def render_immich_compose(cfg: HubConfig, hw: dict[str, Any]) -> str:
         lines.extend([
             "  immich-machine-learning:",
             "    container_name: immich-machine-learning",
-            "    image: ghcr.io/immich-app/immich-machine-learning:release",
+            f"    image: {ML_IMAGE}",
             "    restart: unless-stopped",
             "    volumes:",
             f"      - {live}/immich/model-cache:/cache",
             "    environment:",
+            "      MACHINE_LEARNING_MODEL_REVISION: v2",
             "      DB_HOSTNAME: database",
             "      DB_DATABASE_NAME: immich",
             "      DB_USERNAME: postgres",
@@ -287,7 +310,7 @@ def render_immich_compose(cfg: HubConfig, hw: dict[str, Any]) -> str:
     lines.extend([
         "  redis:",
         "    container_name: immich-redis",
-        "    image: docker.io/valkey/valkey:8-alpine",
+        f"    image: {REDIS_IMAGE}",
         "    restart: unless-stopped",
         "    networks:",
         "      - immich",
@@ -295,7 +318,7 @@ def render_immich_compose(cfg: HubConfig, hw: dict[str, Any]) -> str:
         "",
         "  database:",
         f"    container_name: {im.postgres_container}",
-        "    image: ghcr.io/immich-app/postgres:14-vectorchord0.4.3-pgvectors0.2.0",
+        f"    image: {DATABASE_IMAGE}",
         "    restart: unless-stopped",
         "    environment:",
         "      POSTGRES_USER: postgres",
@@ -316,42 +339,51 @@ def render_immich_compose(cfg: HubConfig, hw: dict[str, Any]) -> str:
     return "\n".join(lines)
 
 
-def write_stack_manifests(cfg: HubConfig, hw: dict[str, Any] | None = None) -> dict[str, Path]:
+def write_stack_manifests(cfg: HubConfig, hw: dict[str, Any] | None = None, managed_keys: set[str] | None = None) -> dict[str, Path]:
     """Generate clean stack compose files & random DB password without clobbering existing secrets."""
+    validate_managed_scopes(cfg)
+    assert_writable(cfg, get_stacks_dir())
     hw_info = hw or get_hardware_profile()
     stacks_dir = get_stacks_dir()
     written: dict[str, Path] = {}
 
-    if cfg.modules.filebrowser.enabled and cfg.storage.live_path:
+    keys = managed_keys if managed_keys is not None else {'filebrowser','immich'}
+    if 'filebrowser' in keys and cfg.modules.filebrowser.enabled and cfg.storage.live_path:
         fb_dir = stacks_dir / "filebrowser"
         fb_dir.mkdir(parents=True, exist_ok=True)
         compose_p = fb_dir / "docker-compose.yml"
-        compose_p.write_text(render_filebrowser_compose(cfg), encoding="utf-8")
+        replace_bytes(compose_p, render_filebrowser_compose(cfg).encode('utf-8'))
         if os.path.isdir(cfg.storage.live_path):
-            cfg_target = Path(_detect_existing_fb_data_dir(cfg)) / "config.yaml"
-            if not cfg_target.exists():
+            cfg_target = filebrowser_data_directory(cfg) / "config.yaml"
+            assert_writable(cfg, cfg_target)
+            rendered_fb_cfg = render_filebrowser_config_yaml(cfg).encode('utf-8')
+            existing_fb_cfg = cfg_target.read_bytes() if cfg_target.is_file() else None
+            if existing_fb_cfg != rendered_fb_cfg:
                 cfg_target.parent.mkdir(parents=True, exist_ok=True)
-                cfg_target.write_text(render_filebrowser_config_yaml(cfg), encoding="utf-8")
+                replace_bytes(cfg_target, rendered_fb_cfg, 0o644)
+                # Only managed FileBrowser metadata is assigned to the image's
+                # documented UID. Never recursively change user-file ownership.
+                if os.name == 'posix':
+                    os.chown(cfg_target.parent, 1000, 1000)
+                    os.chmod(cfg_target.parent, 0o750)
+                    os.chown(cfg_target, 1000, 1000)
         written["filebrowser"] = compose_p
 
-    if cfg.modules.immich.enabled and cfg.storage.live_path:
+    if 'immich' in keys and cfg.modules.immich.enabled and cfg.storage.live_path:
         im_dir = stacks_dir / "immich"
         im_dir.mkdir(parents=True, exist_ok=True)
         env_p = im_dir / ".env"
         if not env_p.exists():
-            env_p.write_text(f"IMMICH_DB_PASSWORD={secrets.token_urlsafe(24)}\n", encoding="utf-8")
-            try:
-                os.chmod(env_p, 0o600)
-            except OSError:
-                pass
+            replace_bytes(env_p, f"IMMICH_DB_PASSWORD={secrets.token_urlsafe(24)}\n".encode("utf-8"), 0o600)
         compose_p = im_dir / "docker-compose.yml"
-        compose_p.write_text(render_immich_compose(cfg, hw_info), encoding="utf-8")
+        replace_bytes(compose_p, render_immich_compose(cfg, hw_info).encode("utf-8"), 0o644)
         written["immich"] = compose_p
 
     return written
 
 
 def _set_deploy_status(phase: str, message: str, error: str | None = None) -> None:
+    progress(phase)
     with _DEPLOY_LOCK:
         _DEPLOY_STATE["phase"] = phase
         _DEPLOY_STATE["message"] = message
@@ -362,19 +394,32 @@ def _set_deploy_status(phase: str, message: str, error: str | None = None) -> No
 def _reconcile_worker(cfg: HubConfig, force_hub_manage: bool) -> None:
     results: dict[str, str] = {}
     try:
+        require_configured_capacity(cfg)
+        assert_container_runtime_writable(cfg)
+        validate_storage_selection(cfg.storage.live_path, cfg.storage.pc_data_path, cfg.storage.backup_path if cfg.modules.mirror_backup.enabled else "", single_disk=cfg.storage.single_disk_mode, mirror=cfg.modules.mirror_backup.enabled)
         _set_deploy_status("skeleton", "Preparing pool folders & permissions")
-        prepare_storage_skeleton(cfg)
         ownership = inspect_stack_ownership(cfg)
+        if cfg.modules.immich.enabled and (ownership.get("immich") != "adopted_external" or force_hub_manage):
+            require_compatible_immich(cfg)
+        if cfg.modules.filebrowser.enabled and (ownership.get("filebrowser") != "adopted_external" or force_hub_manage):
+            require_compatible_filebrowser(cfg)
+        prepare_storage_skeleton(cfg)
         hw = get_hardware_profile()
-        manifests = write_stack_manifests(cfg, hw)
+        managed_keys={key for key in ('immich','filebrowser') if ownership.get(key)!='adopted_external' or force_hub_manage}
+        manifests = write_stack_manifests(cfg, hw, managed_keys=managed_keys)
 
         for key in ("filebrowser", "immich"):
             mod_enabled = getattr(cfg.modules, key).enabled
             state = ownership.get(key, "uninstalled")
             if not mod_enabled:
-                if state == "hub_managed" and key in manifests:
+                if state == "hub_managed":
+                    existing_manifest = get_stacks_dir() / key / "docker-compose.yml"
+                    if not existing_manifest.is_file():
+                        raise RuntimeError(f"Cannot safely stop {key}: its managed compose file is missing")
                     _set_deploy_status(key, f"Stopping {key} stack")
-                    run_cmd(["docker", "compose", "-f", str(manifests[key]), "stop"], timeout=60)
+                    stopped = run_cmd(["docker", "compose", "-f", str(existing_manifest), "stop"], timeout=60)
+                    if stopped.returncode != 0:
+                        raise RuntimeError(stopped.stderr.strip() or f"Failed to stop {key}")
                     results[key] = "stopped"
                 else:
                     results[key] = "disabled"
@@ -395,7 +440,18 @@ def _reconcile_worker(cfg: HubConfig, force_hub_manage: bool) -> None:
                 getattr(cfg.modules, key).managed_by_hub = True
                 results[key] = "deployed"
 
-        save_config(cfg)
+        deployed_keys = [k for k, v in results.items() if v == "deployed"]
+        if deployed_keys:
+            for attempt in range(3):
+                latest_cfg = load_config()
+                for dk in deployed_keys:
+                    getattr(latest_cfg.modules, dk).managed_by_hub = True
+                try:
+                    save_config(latest_cfg)
+                    break
+                except ConfigConflictError:
+                    if attempt == 2:
+                        raise
         with _DEPLOY_LOCK:
             _DEPLOY_STATE["results"] = results
             _DEPLOY_STATE["phase"] = "done"
@@ -403,6 +459,7 @@ def _reconcile_worker(cfg: HubConfig, force_hub_manage: bool) -> None:
             _DEPLOY_STATE["ts"] = time.time()
     except Exception as exc:
         with _DEPLOY_LOCK:
+            _DEPLOY_STATE["results"] = results
             _DEPLOY_STATE["error"] = str(exc)
             _DEPLOY_STATE["phase"] = "error"
             _DEPLOY_STATE["message"] = str(exc)
@@ -420,13 +477,24 @@ def trigger_reconcile_stacks(cfg: HubConfig, force_hub_manage: bool = False) -> 
         _DEPLOY_STATE["phase"] = "starting"
         _DEPLOY_STATE["message"] = "Preparing deployment"
         _DEPLOY_STATE["results"] = {}
-    threading.Thread(target=_reconcile_worker, args=(cfg, force_hub_manage), daemon=True).start()
+    ok, message = start_background("deployment", _reconcile_worker, (cfg, force_hub_manage), get_deploy_status)
+    if not ok:
+        with _DEPLOY_LOCK:
+            _DEPLOY_STATE["running"] = False
+            _DEPLOY_STATE["error"] = message
+        return False, message
     return True, "Stack deployment queued"
 
 
 def get_deploy_status() -> dict[str, Any]:
     with _DEPLOY_LOCK:
-        return dict(_DEPLOY_STATE)
+        state = dict(_DEPLOY_STATE)
+    if not state["running"] and not state["phase"] and not state["error"] and not state["ts"]:
+        operation_history(limit=1)
+        latest = latest_operation("deployment")
+        if latest:
+            return {"running": latest["status"] == "running", "phase": latest["phase"], "message": latest["error"] or latest["status"], "error": latest["error"], "ts": latest["updated_at"], "results": latest["result"] or {}}
+    return state
 
 
 def _find_compose_file(key: str, container_name: str) -> Path | None:
@@ -451,6 +519,9 @@ def _find_compose_file(key: str, container_name: str) -> Path | None:
 def _update_worker(cfg: HubConfig) -> None:
     results: dict[str, str] = {}
     try:
+        require_configured_capacity(cfg)
+        assert_container_runtime_writable(cfg)
+        validate_storage_selection(cfg.storage.live_path, cfg.storage.pc_data_path, cfg.storage.backup_path if cfg.modules.mirror_backup.enabled else "", single_disk=cfg.storage.single_disk_mode, mirror=cfg.modules.mirror_backup.enabled)
         targets: list[tuple[str, str]] = []
         if cfg.modules.filebrowser.enabled:
             targets.append(("filebrowser", cfg.modules.filebrowser.container))
@@ -460,8 +531,11 @@ def _update_worker(cfg: HubConfig) -> None:
         for key, cname in targets:
             cfile = _find_compose_file(key, cname)
             if not cfile:
-                results[key] = "skipped"
-                continue
+                raise RuntimeError(f"Cannot update {key}: its compose configuration was not found")
+            if key == "immich":
+                require_compatible_immich(cfg, cfile)
+            if key == "filebrowser":
+                require_compatible_filebrowser(cfg, cfile)
             _set_deploy_status(key, f"Pulling latest {key} image")
             pull = run_cmd(["docker", "compose", "-f", str(cfile), "pull"], timeout=900)
             if pull.returncode != 0:
@@ -479,6 +553,7 @@ def _update_worker(cfg: HubConfig) -> None:
             _DEPLOY_STATE["ts"] = time.time()
     except Exception as exc:
         with _DEPLOY_LOCK:
+            _DEPLOY_STATE["results"] = results
             _DEPLOY_STATE["error"] = str(exc)
             _DEPLOY_STATE["phase"] = "error"
             _DEPLOY_STATE["message"] = str(exc)
@@ -496,12 +571,18 @@ def trigger_update_containers(cfg: HubConfig) -> tuple[bool, str]:
         _DEPLOY_STATE["phase"] = "updating"
         _DEPLOY_STATE["message"] = "Checking & pulling container updates"
         _DEPLOY_STATE["results"] = {}
-    threading.Thread(target=_update_worker, args=(cfg,), daemon=True).start()
+    ok, message = start_background("deployment", _update_worker, (cfg,), get_deploy_status)
+    if not ok:
+        with _DEPLOY_LOCK:
+            _DEPLOY_STATE["running"] = False
+            _DEPLOY_STATE["error"] = message
+        return False, message
     return True, "Container update started"
 
 
 def cleanup_system_space() -> tuple[bool, str]:
     """Prune dangling Docker images and vacuum old systemd journal logs safely."""
+    assert_container_runtime_writable(load_config())
     notes: list[str] = []
     img_res = run_cmd(["docker", "image", "prune", "-f"], timeout=60)
     if img_res.returncode == 0:

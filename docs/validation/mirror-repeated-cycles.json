@@ -1,0 +1,50 @@
+{
+  "recorded_at_utc": "2026-11-22T06:36:54.065494+00:00",
+  "passed": true,
+  "environment": "Docker Desktop Linux container / Python 3.12",
+  "production_nas_contacted": false,
+  "production_data_used": false,
+  "repository_read_only": true,
+  "temporary_data_only": true,
+  "seeds": [
+    19,
+    73,
+    211
+  ],
+  "successful_copy_cycles": 24,
+  "injected_destination_corruption_failures": 6,
+  "injected_writer_resumption_failures": 3,
+  "generated_payload_bytes_per_cycle": "65536 + cycle index",
+  "real_commands": [
+    "rsync copy with fsync and retained prior versions",
+    "rsync checksum dry-run verification",
+    "tar/gzip of generated configuration fixture"
+  ],
+  "assertions": [
+    "Original source bytes survive every injected failure",
+    "Corrupted destination cannot complete a mirror generation",
+    "Writer resumption failure leaves generation incomplete and prior snapshots retained",
+    "Every successful generation retains its exact configuration artifact at keep=1",
+    "Future-dated history cannot displace current run artifacts",
+    "All seven previous payload versions per seed remain in the deleted-version archive",
+    "Configuration tar contains the expected synthetic settings",
+    "Snapshot synchronization failure cannot publish completion",
+    "Earlier format-1 records remain readable"
+  ],
+  "source_sha256": {
+    "backend/app/services/mirror_status.py": "cf5ee0e232755b987d04c998e2525e3064ca2c4bfef2c90c7424199a6d9f3290",
+    "backend/app/services/backup_service.py": "c3b41e802006fe3c3a669e7d3a021e7bb16155f03022b587113adf7a1d65bc79",
+    "scripts/backup_mirror.py": "479c1a63319b36f0b384d27d4f821024845d45481ba294fc7d74b0b26f4b9470",
+    "backend/tests/test_mirror_status.py": "af9d24b3270ec820d8a13674cb35d8c4414e2fe8c92f65450962ff49754fd42c",
+    "backend/tests/test_mirror_cycles.py": "032849bc4a942607cb062694e6e5bfa2d9f667884715a3427353197426e94442",
+    "backend/tests/test_reliability.py": "91e76b5d51cbded8dcf14434810fbb9009e51a52f3f459d0aa9384098c8797cf",
+    ".github/workflows/checks.yml": "9a7dca6b9291eb39914b7b714d566ba143bbc8792498636bc2501507ecc5c1d8"
+  },
+  "limits": [
+    "Short repeated cycles; not a multi-day soak",
+    "Mount/physical-disk identity and systemd/Docker writer boundaries are stubbed here; previous native VM checks are separate",
+    "No actual system clock was changed: temporary file timestamps model backwards-clock ordering",
+    "No physical power loss, real phone library, hardware or large-library scale validation",
+    "The new CI job was exercised locally; no GitHub workflow execution claimed"
+  ]
+}

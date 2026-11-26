@@ -1,0 +1,50 @@
+{
+  "passed": true,
+  "source_actual_encrypted_staging": true,
+  "private_homes": 3,
+  "source_to_target_uid": {
+    "recde2102c60": {
+      "source": 1013,
+      "target": 1007
+    },
+    "recde2102c61": {
+      "source": 1014,
+      "target": 1008
+    },
+    "recde2102c62": {
+      "source": 1015,
+      "target": 1009
+    }
+  },
+  "root_private_gate_denied_owner_access_before_activation": true,
+  "real_default_acl_inheritance_stripped": true,
+  "fresh_copy_owners_modes_and_content_verified": true,
+  "owner_read_write_and_cross_user_read_write_denial": true,
+  "temporary_test_gate_grants_reclosed": true,
+  "test_only_bind_alias_removed": true,
+  "private_live_root_not_relaxed": true,
+  "repeat_workspace_refused": true,
+  "sigkill_after_first_nonroot_chown": true,
+  "interrupted_workspace_inaccessible_and_unverified": true,
+  "subsequent_mutations_require_review": true,
+  "original_staging_and_target_accounts_unchanged": true,
+  "main_settings_and_passdb_unchanged": true,
+  "production_access_enabled": false,
+  "limits": [
+    "Only normalized owner-only private homes; arbitrary original ACLs and shared policies are not recreated",
+    "Permission probes used a temporary bind alias and test-only traversal grants, both removed/reclosed; the actual single-disk root remained private",
+    "SIGKILL is not a physical/VM power cut; no full host or Samba activation"
+  ],
+  "recorded_at_utc": "2026-11-26T09:24:37.807625+00:00",
+  "production_nas_contacted": false,
+  "installed_release": true,
+  "source_sha256": {
+    "backend/app/services/recovery_ownership.py": "73eea1dba7a55bf7847fc3c741ca53c1de8c1aefefe052ed6cd6ab3241f593ac",
+    "scripts/recovery_ownership.py": "226cef5d45c9c6050b03e88e5878b61b3503e24fc79ff1606a1ea1c7adb2118d",
+    "scripts/lab_recovery_ownership.py": "89f49cc397c3f987385ad5dbd0c6a9b0cfe595408b2fbe5d1e92195321b1cf67"
+  },
+  "installed_source_sha256": {
+    "backend/app/services/recovery_ownership.py": "73eea1dba7a55bf7847fc3c741ca53c1de8c1aefefe052ed6cd6ab3241f593ac",
+    "scripts/recovery_ownership.py": "226cef5d45c9c6050b03e88e5878b61b3503e24fc79ff1606a1ea1c7adb2118d"
+  }
+}

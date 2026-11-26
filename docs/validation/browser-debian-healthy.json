@@ -1,0 +1,19 @@
+{
+  "passed": true,
+  "scenario": "debian-healthy",
+  "browser": "157.0.4341.60",
+  "fresh_profile": true,
+  "real_ui_login": true,
+  "navigation": [
+    "Storage & SMART",
+    "Services",
+    "Users & Shares",
+    "Overview"
+  ],
+  "javascript_errors": [],
+  "server_errors": [],
+  "production_data_used": false,
+  "limitations": [
+    "Desktop Edge smoke check only; not full accessibility or mobile end-to-end coverage"
+  ]
+}

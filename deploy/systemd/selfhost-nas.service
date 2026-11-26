@@ -1,16 +1,37 @@
 [Unit]
 Description=Self-Host NAS Control Plane (FastAPI)
-After=network-online.target docker.service
-Wants=network-online.target
+After=network-online.target selfhost-nas-core.service
+Wants=network-online.target selfhost-nas-core.service
 
 [Service]
 Type=simple
 WorkingDirectory=/opt/selfhost-nas/backend
-EnvironmentFile=/etc/selfhost-nas/.env
-ExecStart=/opt/selfhost-nas/.venv/bin/uvicorn app.main:app --host 0.0.0.0 --port 8090
+Environment=PYTHONDONTWRITEBYTECODE=1
+UnsetEnvironment=SELFHOST_NAS_SECRET SELFHOST_NAS_CONFIG SELFHOST_NAS_STATE_DIR
+ExecStart=/opt/selfhost-nas/.venv/bin/python -m uvicorn app.gateway:app --host 127.0.0.1 --port 8090
 Restart=always
 RestartSec=3s
-User=root
+User=nas-web
+Group=nas-web
+UMask=0077
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+LockPersonality=yes
+LimitCORE=0
+CapabilityBoundingSet=
+AmbientCapabilities=
+ProtectSystem=strict
+ProtectHome=yes
+PrivateDevices=yes
+ProtectKernelLogs=yes
+RestrictSUIDSGID=yes
+RestrictNamespaces=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+SystemCallArchitectures=native
+InaccessiblePaths=-/etc/selfhost-nas -/var/lib/selfhost-nas -/var/lib/docker -/run/docker.sock -/run/selfhost-nas-proxy -/mnt -/srv -/media -/data
 
 [Install]
 WantedBy=multi-user.target

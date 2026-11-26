@@ -1,0 +1,30 @@
+{
+  "recorded_at_utc": "2026-11-22T06:59:08.626603+00:00",
+  "passed": true,
+  "tests": 15,
+  "failures": 0,
+  "skipped": 0,
+  "host_node_version": "v24.19.0",
+  "native_node_tests": "npm test passed on Ubuntu and Debian using Node 22; see VM evidence",
+  "typecheck_passed": true,
+  "production_build_passed": true,
+  "automatic_retry": false,
+  "checks": [
+    "Persian and English disconnected reads give refresh guidance",
+    "POST/PUT/DELETE transport failures explain uncertain outcome and advise checking history",
+    "Unparseable mutation responses cannot be treated as proof of refusal",
+    "Intentional AbortErrors remain cancellation errors",
+    "Administrative-service outages have Persian guidance",
+    "CSRF headers and same-origin credentials are retained",
+    "Structured validation fields are retained"
+  ],
+  "source_sha256": {
+    "frontend/src/api/client.ts": "b94c33ce393da031996846e502bf488c3d00a1cc9a37f56126cfa6932e5b409f",
+    "frontend/src/components/ExternalBackup.tsx": "450e0a1d315f35d9b0b1034dd92de8ce6a473abdcebb286c8736422192fbc2d5",
+    "frontend/tests/api-client.test.mjs": "340ba7d9069db72a60652b52f75027e6f2dd9bd1c1673ffe8d8aa4c998910f2d",
+    "frontend/package.json": "ea42d5e30e6607120a5e6b379085cd63fea5d6833e419f2447e599e3a1eee5d4"
+  },
+  "limits": [
+    "Request unit tests simulate fetch and response failures; actual accepted-backup response loss is separate browser evidence"
+  ]
+}

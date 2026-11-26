@@ -5,6 +5,7 @@ export type PageKey = "overview" | "storage" | "services" | "backups" | "shares"
 
 export interface AuthState {
   initialized: boolean;
+  setup_token_required?: boolean;
   authenticated: boolean;
   username: string;
   role?: "owner" | "admin" | "";
@@ -339,6 +340,7 @@ export interface ShareLocationOption {
 }
 
 export interface SambaShareItem {
+  available?: boolean;
   name: string;
   path: string;
   description: string;

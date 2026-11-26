@@ -1,0 +1,59 @@
+{
+  "passed": true,
+  "recorded_at_utc": "2026-11-26T07:27:46.317539+00:00",
+  "production_nas_contacted": false,
+  "source_and_target_different_vms": true,
+  "accounts": 3,
+  "encrypted_snapshot_verified": true,
+  "plaintext_nt_hashes_absent_from_repository": true,
+  "verified_staging_and_read_only_recovery_plan": true,
+  "target": {
+    "passed": true,
+    "recovered_password_accounts": 3,
+    "same_password_login_and_content_verified": true,
+    "parent_alias_own_read_and_other_private_denial": true,
+    "existing_name_conflict_refused": true,
+    "repeat_recovery_conflict_refused": true,
+    "new_uid_mapping": {
+      "recde2102c60": {
+        "source": 1013,
+        "target": 1007
+      },
+      "recde2102c61": {
+        "source": 1014,
+        "target": 1008
+      },
+      "recde2102c62": {
+        "source": 1015,
+        "target": 1009
+      }
+    },
+    "source_sudo_docker_groups_not_granted": true,
+    "unix_console_accounts_locked_nologin": true,
+    "main_smb_configuration_and_passdb_unchanged": true,
+    "isolated_loopback_port": 1445,
+    "limits": [
+      "Isolated test activation, not a production automatic host-recovery workflow",
+      "Three password-protected standalone Samba accounts; domain and guest accounts are not covered"
+    ]
+  },
+  "source_sha256": {
+    "backend/app/services/samba_identity.py": "06ba867582ea10551024af99694615a4d750411dc6e2c46327491ebfe2fca6e9",
+    "backend/app/services/encrypted_backup.py": "5e32081da993ff46c0678b518611e4323256a7f78214f84f9ca4756cb9db7d9e",
+    "scripts/samba_recovery.py": "0f24d84fea88af90e898622308e1e720ff39ddd6dfe2c7623d61d0e1c6a463eb"
+  },
+  "limits": [
+    "The CLI currently previews only; activation here is tightly owned test code",
+    "Complete host activation, broader share policies and arbitrary Unix identity migration remain separate gates"
+  ],
+  "installed_cli_checks": {
+    "passed": true,
+    "installed_cli": true,
+    "existing_accounts_exit_code": 2,
+    "fresh_renames_exit_code": 0,
+    "missing_staging_exit_code": 1,
+    "credential_fields_and_tracebacks_absent": true,
+    "activation_performed": false
+  },
+  "test_harness_sha256": "c5cfb6afa1775248a135640c4f398aa43e90c64ecdee8e87d0231e9866f149a4"
+}

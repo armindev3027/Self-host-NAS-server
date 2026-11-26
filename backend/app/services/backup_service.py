@@ -3,21 +3,27 @@
 from __future__ import annotations
 
 import datetime
-import gzip
+import hashlib
 import os
 import re
 import shutil
-import subprocess
 import tarfile
+import tempfile
 import threading
 import time
+import uuid
 from collections import deque
 from pathlib import Path
 from typing import Any
 
-from ..config import HubConfig, get_config_path, load_config, save_config
+from ..config import HubConfig, get_config_path, load_config, save_config, save_managed_config
+from ..operations import latest_operation, operation_history, progress, serialized, start_background
 from .disk_service import fmt_bytes
 from .runner import run_cmd
+from .database_snapshot import create_postgres_dump
+from .capacity_guard import require_capacity
+from .atomic_file import replace_bytes
+from .protected_storage import assert_writable, validate_managed_scopes, verify_pool_identities
 from .samba_manager import get_smb_conf_path
 from .stack_generator import get_caddyfile_path
 
@@ -37,6 +43,7 @@ def _scan_dir_now(path_str: str) -> dict[str, Any]:
         return res
 
     total_bytes = 0
+    scan_error = False
     files = 0
     stack = [path_str]
     while stack:
@@ -51,10 +58,10 @@ def _scan_dir_now(path_str: str) -> dict[str, Any]:
                             files += 1
                             total_bytes += entry.stat(follow_symlinks=False).st_size
                     except OSError:
-                        pass
+                        scan_error = True
         except OSError:
-            pass
-    res = {"exists": True, "bytes": total_bytes, "human": fmt_bytes(total_bytes), "files": files}
+            scan_error = True
+    res = {"exists": True, "bytes": total_bytes, "human": fmt_bytes(total_bytes), "files": files, "scan_error": scan_error}
     with _CACHE_LOCK:
         _STAT_CACHE[path_str] = (now, res)
     return res
@@ -173,25 +180,57 @@ def get_local_snapshot_root(cfg: HubConfig) -> Path:
 
 def run_local_db_config_snapshot(cfg: HubConfig) -> tuple[bool, str]:
     """Create a local PostgreSQL DB dump (if Immich running) and Hub/Samba config snapshot."""
+    verify_pool_identities(cfg)
+    assert_writable(cfg, get_local_snapshot_root(cfg))
+    if cfg.modules.mirror_backup.enabled:
+        backup_pool = cfg.storage.backup_path
+        if not backup_pool or run_cmd(["mountpoint", "-q", backup_pool], timeout=4).returncode != 0:
+            return False, "Backup pool is not mounted; snapshot stopped to avoid writing to the OS disk"
+    else:
+        if not cfg.storage.live_path.strip() or not Path(cfg.storage.live_path.strip()).is_dir():
+            return False, "Live pool is not available; snapshot stopped"
     snap_root = get_local_snapshot_root(cfg)
+    if cfg.modules.mirror_backup.enabled and not snap_root.resolve().is_relative_to(Path(cfg.storage.backup_path).resolve()):
+        return False, "Snapshot root must be inside the mounted backup pool"
+    require_capacity(cfg, snap_root, 64 * 1024**2)
     sys_dir = snap_root / "System_Configs"
     db_dir = snap_root / "Immich_DB"
     sys_dir.mkdir(parents=True, exist_ok=True)
-    stamp = f"{datetime.datetime.now():%Y-%m-%d_%H%M}"
+    stamp = f"{datetime.datetime.now():%Y-%m-%d_%H%M%S_%f}"
+
+    pinned_names: set[str] = set()
+    if cfg.modules.mirror_backup.enabled:
+        from .mirror_status import verified_snapshot
+        from .external_backup import has_immich_data
+        snap = verified_snapshot(snap_root, has_immich_data(cfg))
+        if snap:
+            pinned_names = {p.name for p in snap[1].values()}
 
     # 1. Archive NAS config, smb.conf, Caddyfile cleanly
     sys_tar = sys_dir / f"system-configs-{stamp}.tar.gz"
     sources = [p for p in (get_config_path(), get_smb_conf_path(), get_caddyfile_path()) if p.is_file()]
-    with tarfile.open(sys_tar, "w:gz") as tf:
-        for src_f in sources:
-            tf.add(src_f, arcname=src_f.name)
+    fd, temp_name = tempfile.mkstemp(prefix=".system-configs-", suffix=".tmp", dir=sys_dir)
+    staging = Path(temp_name)
     try:
-        os.chmod(sys_tar, 0o600)
-    except OSError:
-        pass
+        with os.fdopen(fd, "wb") as raw:
+            with tarfile.open(fileobj=raw, mode="w:gz") as tf:
+                for src_f in sources:
+                    tf.add(src_f, arcname=src_f.name)
+            raw.flush()
+            os.fsync(raw.fileno())
+        os.replace(staging, sys_tar)
+    finally:
+        staging.unlink(missing_ok=True)
     prune_files = sorted(sys_dir.glob("system-configs-*.tar.gz"), key=lambda x: x.stat().st_mtime, reverse=True)
-    for old in prune_files[max(1, cfg.modules.mirror_backup.sys_configs_keep):]:
-        old.unlink(missing_ok=True)
+    keep_sys = max(1, cfg.modules.mirror_backup.sys_configs_keep)
+    retained_sys = {sys_tar} | {p for p in prune_files if p.name in pinned_names}
+    for p in prune_files:
+        if len(retained_sys) >= keep_sys + len(pinned_names):
+            break
+        retained_sys.add(p)
+    for old in prune_files:
+        if old not in retained_sys:
+            old.unlink(missing_ok=True)
 
     # 2. Dump Immich PostgreSQL if enabled & running
     db_note = ""
@@ -202,28 +241,27 @@ def run_local_db_config_snapshot(cfg: HubConfig) -> tuple[bool, str]:
             db_dir.mkdir(parents=True, exist_ok=True)
             db_file = db_dir / f"immich-postgres-{stamp}.sql.gz"
             try:
-                proc = subprocess.Popen(
-                    ["docker", "exec", pg, "sh", "-c", 'PGPASSWORD="$POSTGRES_PASSWORD" pg_dumpall -U postgres'],
-                    stdout=subprocess.PIPE,
-                    stderr=subprocess.PIPE,
-                )
-                assert proc.stdout is not None
-                with gzip.open(db_file, "wb") as gz_out:
-                    shutil.copyfileobj(proc.stdout, gz_out)
-                rc = proc.wait(timeout=120)
-                if rc == 0:
+                create_postgres_dump(pg, db_file)
+                if db_file.is_file():
                     try:
                         os.chmod(db_file, 0o600)
                     except OSError:
                         pass
                     old_dbs = sorted(db_dir.glob("immich-postgres-*.sql.gz"), key=lambda x: x.stat().st_mtime, reverse=True)
-                    for old in old_dbs[max(1, cfg.modules.mirror_backup.db_dumps_keep):]:
-                        old.unlink(missing_ok=True)
+                    keep_db = max(1, cfg.modules.mirror_backup.db_dumps_keep)
+                    retained_db = {db_file} | {p for p in old_dbs if p.name in pinned_names}
+                    for p in old_dbs:
+                        if len(retained_db) >= keep_db + len(pinned_names):
+                            break
+                        retained_db.add(p)
+                    for old in old_dbs:
+                        if old not in retained_db:
+                            old.unlink(missing_ok=True)
                     db_note = " + Immich DB"
-                else:
-                    db_file.unlink(missing_ok=True)
-            except Exception:
-                db_file.unlink(missing_ok=True)
+            except Exception as exc:
+                return False, f"Config snapshot saved, but PostgreSQL backup failed: {exc}"
+        else:
+            return False, "Config snapshot saved, but PostgreSQL is not running or could not be inspected"
 
     try:
         ensure_restore_readme(cfg)
@@ -233,6 +271,8 @@ def run_local_db_config_snapshot(cfg: HubConfig) -> tuple[bool, str]:
 
 
 def get_backup_summary(cfg: HubConfig, *, include_dir_walk: bool = True) -> dict[str, Any]:
+    operation_history(limit=1)
+    latest_backup = latest_operation("backup")
     mb = cfg.modules.mirror_backup
     if not mb.enabled:
         snap_root = get_local_snapshot_root(cfg)
@@ -259,16 +299,19 @@ def get_backup_summary(cfg: HubConfig, *, include_dir_walk: bool = True) -> dict
             "dst_path": dst,
             "src": s_st,
             "dst": d_st,
-            "synced": s_st["files"] == d_st["files"] and s_st["bytes"] == d_st["bytes"],
+            "synced": _stats_match(s_st, d_st),
         })
 
     for key, src_p, dst_p in (
         ("clouddata", str(live / "CloudData"), str(bk_root / "CloudData_Mirror" / "CloudData")),
         ("appdata", str(live / "appdata"), str(bk_root / "CloudData_Mirror" / "appdata")),
     ):
+        required = (cfg.modules.filebrowser.enabled or cfg.modules.samba.enabled) if key == "clouddata" else cfg.modules.filebrowser.enabled
+        if not required and not Path(src_p).exists() and not Path(dst_p).exists():
+            continue
         s_st = dir_stats(src_p, allow_stale=stale)
         d_st = dir_stats(dst_p, allow_stale=stale)
-        synced = (s_st["files"] == d_st["files"] and s_st["bytes"] == d_st["bytes"]) if key == "clouddata" else (s_st["files"] <= d_st["files"])
+        synced = _stats_match(s_st, d_st)
         pairs.append({"key": key, "src_path": src_p, "dst_path": dst_p, "src": s_st, "dst": d_st, "synced": synced})
 
     if mb.include_pc_data and cfg.storage.pc_data_path:
@@ -281,7 +324,7 @@ def get_backup_summary(cfg: HubConfig, *, include_dir_walk: bool = True) -> dict
             "dst_path": dst_pc,
             "src": s_st,
             "dst": d_st,
-            "synced": s_st["files"] == d_st["files"] and s_st["bytes"] == d_st["bytes"],
+            "synced": _stats_match(s_st, d_st),
         })
 
     custom_dirs = [
@@ -290,9 +333,14 @@ def get_backup_summary(cfg: HubConfig, *, include_dir_walk: bool = True) -> dict
     ]
     with _VERIFY_LOCK:
         verify_copy = dict(_VERIFY_STATE)
+    if not verify_copy["running"] and not verify_copy["ts"] and not verify_copy["error"]:
+        persisted = latest_operation("verification")
+        if persisted:
+            verify_copy = {"running": persisted["status"] == "running", "phase": persisted["phase"], "ts": persisted["updated_at"], "result": persisted["result"], "error": persisted["error"]}
 
     return {
         "enabled": True,
+        "last_operation": latest_backup,
         "backup_root": str(bk_root),
         "timer": get_timer_status(cfg),
         "pairs": pairs,
@@ -307,54 +355,108 @@ def get_backup_summary(cfg: HubConfig, *, include_dir_walk: bool = True) -> dict
 
 
 def _set_verify_phase(phase: str) -> None:
+    progress(phase)
     with _VERIFY_LOCK:
         _VERIFY_STATE["phase"] = phase
+
+
+def _stats_match(src: dict[str, Any], dst: dict[str, Any]) -> bool:
+    """Size/count equality is only a preliminary comparison, never proof of recovery."""
+    return bool(
+        src.get("exists") and dst.get("exists")
+        and not src.get("pending") and not dst.get("pending")
+        and not src.get("scan_error") and not dst.get("scan_error")
+        and src["files"] == dst["files"] and src["bytes"] == dst["bytes"]
+    )
 
 
 def _verify_worker(cfg: HubConfig, deep: bool) -> None:
     started = time.time()
     try:
+        validate_managed_scopes(cfg)
         mb = cfg.modules.mirror_backup
         live = Path(cfg.storage.live_path)
         bk_root = Path(mb.backup_root)
+        from .external_backup import has_immich_data
+        from .mirror_status import verified_generation, verified_snapshot
+        photo_required=has_immich_data(cfg)
+        snapshot=verified_snapshot(bk_root,photo_required)
+        generation,snapshots=snapshot if snapshot else (None,{})
         flags = "-rcn" if deep else "-rt"
         extra = [] if deep else ["--dry-run"]
-        t_out = 240 if deep else 90
+        t_out = 3600 if deep else 300
 
         immich_diff: list[str] = []
-        if cfg.modules.immich.enabled:
+        if photo_required:
+            if not (live / cfg.modules.immich.upload_subpath).is_dir() or not (bk_root / "Immich_Mirror_Backup").is_dir():
+                raise RuntimeError("Immich source or backup directory is missing; verification stopped")
             _set_verify_phase("immich")
             r1 = run_cmd(
-                ["rsync", flags, *extra, "--itemize-changes", "--delete",
+                ["rsync", flags, *extra, "--exclude=backups/immich-postgres-latest.sql.gz", "--itemize-changes", "--delete",
                  f"{live / cfg.modules.immich.upload_subpath}/", f"{bk_root / 'Immich_Mirror_Backup'}/"],
                 timeout=t_out,
             )
+            if r1.returncode != 0:
+                raise RuntimeError(f"Immich verification failed ({r1.returncode}): {r1.stderr.strip()}")
             immich_diff = [ln.strip() for ln in r1.stdout.splitlines() if ln.strip() and not ln.strip().endswith("/")]
 
-        _set_verify_phase("clouddata")
-        r2 = run_cmd(
-            ["rsync", flags, *extra, "--itemize-changes", "--delete",
-             f"{live / 'CloudData'}/", f"{bk_root / 'CloudData_Mirror' / 'CloudData'}/"],
-            timeout=t_out,
-        )
-        cloud_diff = [ln.strip() for ln in r2.stdout.splitlines() if ln.strip() and not ln.strip().endswith("/")]
+        cloud_diff: list[str] = []
+        cloud_src, cloud_dst = live / "CloudData", bk_root / "CloudData_Mirror" / "CloudData"
+        if cfg.modules.filebrowser.enabled or cfg.modules.samba.enabled or cloud_src.exists():
+            _set_verify_phase("clouddata")
+            if not cloud_src.is_dir() or not cloud_dst.is_dir():
+                raise RuntimeError("CloudData source or backup directory is missing; verification stopped")
+            r2 = run_cmd(
+                ["rsync", flags, *extra, "--itemize-changes", "--delete", f"{cloud_src}/", f"{cloud_dst}/"],
+                timeout=t_out,
+            )
+            if r2.returncode != 0:
+                raise RuntimeError(f"CloudData verification failed ({r2.returncode}): {r2.stderr.strip()}")
+            cloud_diff = [ln.strip() for ln in r2.stdout.splitlines() if ln.strip() and not ln.strip().endswith("/")]
+
+        additional_diffs: dict[str, list[str]] = {}
+        datasets = []
+        app_src, app_dst = live / "appdata", bk_root / "CloudData_Mirror" / "appdata"
+        if cfg.modules.filebrowser.enabled or app_src.exists():
+            datasets.append(("appdata", app_src, app_dst, ["*/tmp/*"]))
+        if mb.include_pc_data and cfg.storage.pc_data_path.strip():
+            datasets.append(("pc_data", Path(cfg.storage.pc_data_path), bk_root / "PC_Data_Mirror", ["lost+found"]))
+        for watch in cfg.storage.custom_watch_dirs:
+            if watch.backup_to_mirror:
+                slug = re.sub(r"[^A-Za-z0-9_-]", "_", watch.name)[:32] or "custom"
+                datasets.append((f"watch:{watch.name}", Path(watch.path), bk_root / "Custom_Watch_Mirror" / slug, ["lost+found"]))
+        for key, source, destination, excludes in datasets:
+            _set_verify_phase(key)
+            if not source.is_dir() or not destination.is_dir():
+                raise RuntimeError(f"{key} source or backup directory is missing; verification stopped")
+            exclude_args = [arg for pattern in excludes for arg in ("--exclude", pattern)]
+            result = run_cmd(["rsync", flags, *extra, *exclude_args, "--itemize-changes", "--delete", f"{source}/", f"{destination}/"], timeout=t_out)
+            if result.returncode != 0:
+                raise RuntimeError(f"{key} verification failed ({result.returncode}): {result.stderr.strip()}")
+            additional_diffs[key] = [line.strip() for line in result.stdout.splitlines() if line.strip() and not line.strip().endswith("/")]
 
         _set_verify_phase("archives")
-        db_files = sorted((bk_root / "Immich_DB").glob("immich-postgres-*.sql.gz"), key=lambda x: x.stat().st_mtime, reverse=True)
-        sys_files = sorted((bk_root / "System_Configs").glob("system-configs-*.tar.gz"), key=lambda x: x.stat().st_mtime, reverse=True)
-        db_ok = (run_cmd(["gzip", "-t", str(db_files[0])], timeout=30).returncode == 0) if db_files else None
-        sys_ok = (run_cmd(["gzip", "-t", str(sys_files[0])], timeout=60).returncode == 0) if sys_files else None
+        db_file,sys_file=snapshots.get('Immich_DB'),snapshots.get('System_Configs')
+        db_ok = (run_cmd(["gzip", "-t", str(db_file)], timeout=30).returncode == 0) if db_file else None
+        sys_ok = (run_cmd(["gzip", "-t", str(sys_file)], timeout=60).returncode == 0) if sys_file else None
 
         now_ts = time.time()
+        complete_generation = bool(generation and generation==verified_generation(bk_root,photo_required))
         res = {
             "mode": "deep" if deep else "fast",
             "checked_at": f"{datetime.datetime.now():%Y-%m-%d %H:%M:%S}",
             "duration_sec": round(now_ts - started, 1),
             "immich_diff_count": len(immich_diff),
             "cloud_diff_count": len(cloud_diff),
-            "sample_diffs": (immich_diff + cloud_diff)[:25],
+            "additional_diff_count": sum(len(lines) for lines in additional_diffs.values()),
+            "dataset_diff_counts": {key: len(lines) for key, lines in additional_diffs.items()},
+            "sample_diffs": (immich_diff + cloud_diff + [line for lines in additional_diffs.values() for line in lines])[:25],
             "db_ok": db_ok,
             "sys_ok": sys_ok,
+            "complete_generation_confirmed": complete_generation,
+            "status": "different" if immich_diff or cloud_diff or any(additional_diffs.values()) else (
+                ("verified" if deep else "metadata_matched") if complete_generation and sys_ok is True and (not photo_required or db_ok is True) else "incomplete"
+            ),
         }
         with _VERIFY_LOCK:
             _VERIFY_STATE["result"] = res
@@ -363,6 +465,7 @@ def _verify_worker(cfg: HubConfig, deep: bool) -> None:
     except Exception as exc:
         with _VERIFY_LOCK:
             _VERIFY_STATE["error"] = str(exc)
+            _VERIFY_STATE["result"] = None
     finally:
         with _VERIFY_LOCK:
             _VERIFY_STATE["running"] = False
@@ -375,11 +478,23 @@ def trigger_verify(cfg: HubConfig, deep: bool) -> tuple[bool, str]:
             return False, "Verification already running"
         _VERIFY_STATE["running"] = True
         _VERIFY_STATE["error"] = None
-    threading.Thread(target=_verify_worker, args=(cfg, deep), daemon=True).start()
+        _VERIFY_STATE["result"] = None
+    def outcome():
+        with _VERIFY_LOCK:
+            return dict(_VERIFY_STATE)
+    ok, message = start_background("verification", _verify_worker, (cfg, deep), outcome)
+    if not ok:
+        with _VERIFY_LOCK:
+            _VERIFY_STATE["running"] = False
+            _VERIFY_STATE["error"] = message
+        return False, message
     return True, "Verification started"
 
 
+@serialized("backup_request")
 def trigger_backup_run(cfg: HubConfig) -> tuple[bool, str]:
+    if not cfg.modules.mirror_backup.enabled:
+        return False, "Mirror backup module is disabled"
     st = get_timer_status(cfg)
     if st["running_now"]:
         return False, "Backup already running"
@@ -387,13 +502,26 @@ def trigger_backup_run(cfg: HubConfig) -> tuple[bool, str]:
     if res.returncode == 0:
         with _CACHE_LOCK:
             _STAT_CACHE.clear()
-        return True, "Backup started"
+        return True, "Backup request submitted; completion will be reported separately"
     return False, res.stderr.strip() or "Failed to trigger backup"
 
 
+@serialized('backup_schedule')
 def update_schedule(enabled: bool, mode: str, times: list[str], single_time: str) -> tuple[bool, str]:
     cfg = load_config()
     mb = cfg.modules.mirror_backup
+    previous_enabled = mb.enabled
+    previous_cfg=cfg.model_copy(deep=True)
+    if mb.timer_unit!='nas-mirror.timer' or mb.service_unit!='nas-mirror.service':
+        return False,'Custom backup units require OS-owner review; automatic scheduling only changes the installed NAS mirror units'
+    if enabled:
+        from .storage_preflight import validate_storage_selection
+        from .storage_planner import validate_backup_folder
+        try:
+            validate_storage_selection(cfg.storage.live_path,cfg.storage.pc_data_path,cfg.storage.backup_path,single_disk=cfg.storage.single_disk_mode,mirror=True)
+            validate_backup_folder(cfg,cfg.storage.backup_path,mb.backup_root)
+        except (ValueError,OSError) as error:
+            return False,'Choose and verify independent backup storage before enabling automatic backup: '+str(error)
     time_re = re.compile(r"^([01]\d|2[0-3]):([0-5]\d)$")
 
     mb.enabled = enabled
@@ -420,61 +548,89 @@ def update_schedule(enabled: bool, mode: str, times: list[str], single_time: str
         f"[Install]\nWantedBy=timers.target\n"
     )
     timer_path = Path(os.environ.get("SELFHOST_NAS_SYSTEMD_DIR", "/etc/systemd/system")) / mb.timer_unit
-    if timer_path.parent.is_dir():
-        timer_path.write_text(timer_txt, encoding="utf-8")
-        run_cmd(["systemctl", "daemon-reload"], timeout=8)
+    if not timer_path.parent.is_dir():
+        return False, "System service directory is unavailable; schedule was not saved"
+    if not timer_path.is_file() or timer_path.is_symlink():
+        return False,'The installed NAS backup timer is missing or redirected; repair the installation before changing schedules'
+    previous = timer_path.read_bytes()
+    proposed=timer_txt.encode('utf-8')
+    save_managed_config(cfg,{timer_path:(previous,proposed,0o644)})
+    try:
+        loaded = run_cmd(["systemctl", "daemon-reload"], timeout=8)
+        if loaded.returncode:
+            raise RuntimeError(loaded.stderr.strip() or "Timer reload failed")
         action = "enable" if enabled else "disable"
-        run_cmd(["systemctl", action, "--now", mb.timer_unit], timeout=8)
-    save_config(cfg)
+        applied = run_cmd(["systemctl", action, "--now", mb.timer_unit], timeout=8)
+        if applied.returncode:
+            raise RuntimeError(applied.stderr.strip() or "Timer activation failed")
+    except Exception as exc:
+        previous_cfg._revision=cfg._revision
+        try:
+            save_managed_config(previous_cfg,{timer_path:(proposed,previous,0o644)})
+        except Exception:
+            return False,f'Schedule activation failed: {exc}; configuration rollback was not confirmed. Review the timer and settings before retrying'
+        reloaded = run_cmd(["systemctl", "daemon-reload"], timeout=8)
+        reverted = run_cmd(["systemctl", "enable" if previous_enabled else "disable", "--now", mb.timer_unit], timeout=8)
+        suffix = "previous timer restored" if not reloaded.returncode and not reverted.returncode else "previous file restored; timer runtime rollback was not confirmed"
+        return False, f"Schedule update failed: {exc}; {suffix}"
     return True, "Schedule updated"
 
 
 def prune_deleted_now(cfg: HubConfig) -> tuple[bool, str]:
+    if not cfg.modules.mirror_backup.backup_root.strip():
+        return False, "Backup root is not configured"
+    verify_pool_identities(cfg)
+    assert_writable(cfg, Path(cfg.modules.mirror_backup.backup_root) / "_Deleted_Archive")
     del_dir = Path(cfg.modules.mirror_backup.backup_root) / "_Deleted_Archive"
     if not del_dir.is_dir():
         return True, "Archive is empty"
     days = cfg.modules.mirror_backup.retention_days
-    run_cmd(["find", str(del_dir), "-mindepth", "2", "-maxdepth", "2", "-type", "d", "-mtime", f"+{days}", "-exec", "rm", "-rf", "{}", "+"], timeout=30)
-    run_cmd(["find", str(del_dir), "-mindepth", "2", "-type", "d", "-empty", "-delete"], timeout=15)
+    removed = run_cmd(["find", str(del_dir), "-mindepth", "2", "-maxdepth", "2", "-type", "d", "-mtime", f"+{days}", "-exec", "rm", "-rf", "{}", "+"], timeout=30)
+    if removed.returncode:
+        return False, removed.stderr.strip() or "Expired archive cleanup failed"
+    emptied = run_cmd(["find", str(del_dir), "-mindepth", "2", "-type", "d", "-empty", "-delete"], timeout=15)
+    if emptied.returncode:
+        return False, emptied.stderr.strip() or "Empty archive folder cleanup failed"
     with _CACHE_LOCK:
         _STAT_CACHE.clear()
     return True, "Pruned expired archived files"
 
 
-def ensure_restore_readme(cfg: HubConfig) -> Path:
-    """Ensure a bilingual disaster-recovery guide exists inside backup_root."""
+def render_restore_readme(cfg: HubConfig) -> str:
+    """Build a guide without writing to a possibly disconnected storage path."""
     bk_root = get_local_snapshot_root(cfg)
+    live = cfg.storage.live_path or "/mnt/disk1"
+    return (
+        f"{cfg.app.name} — Disaster Recovery & Backup Restore Guide\n"
+        "راهنمای بازیابی فایل‌ها و دیتابیس\n\n"
+        f"Backup Root: {bk_root}\nLive Pool: {live}\n\n"
+        "1) Deleted files / فایل‌های حذف‌شده:\n"
+        "Open Hub -> Backups -> Deleted Archive -> Browse & Restore.\n"
+        "Restore into a separate folder first and inspect the files.\n"
+        "ابتدا فایل‌ها را در پوشه‌ای جدا بازیابی و بررسی کنید.\n\n"
+        "2) Immich and PostgreSQL recovery / بازیابی کامل:\n"
+        "Select exactly ONE verified database dump and its corresponding media backup.\n"
+        "Restore to a clean isolated instance with compatible Immich/PostgreSQL versions.\n"
+        "Verify photos, videos, users, and metadata before replacing production data.\n"
+        "Never pipe all database dumps using a wildcard into the database.\n"
+        "فقط یک نسخه دیتابیس را انتخاب کنید؛ چند نسخه را با هم وارد دیتابیس نکنید.\n"
+        "بازیابی باید ابتدا در محیط جدا انجام و نتیجه آن بررسی شود.\n\n"
+        "3) Other data / سایر اطلاعات:\n"
+        f"CloudData and app data: {bk_root}/CloudData_Mirror/\n"
+        f"System configuration snapshots: {bk_root}/System_Configs/\n"
+        "Stop writers before restoring application data; do not overwrite running databases.\n"
+        "پیش از بازیابی اطلاعات برنامه‌ها، سرویس‌های نویسنده را متوقف کنید.\n"
+    )
+
+
+def ensure_restore_readme(cfg: HubConfig) -> Path:
+    """Publish the current generated guide during a guarded write operation."""
+    bk_root = get_local_snapshot_root(cfg)
+    assert_writable(cfg, bk_root / "README_RESTORE.txt")
     readme_file = bk_root / "README_RESTORE.txt"
-    if not readme_file.is_file():
+    content = render_restore_readme(cfg)
+    if not readme_file.is_file() or readme_file.read_text(encoding="utf-8") != content:
         bk_root.mkdir(parents=True, exist_ok=True)
-        live = cfg.storage.live_path or "/mnt/disk1"
-        pg = cfg.modules.immich.postgres_container
-        im_sub = cfg.modules.immich.upload_subpath
-        content = (
-            f"================================================================\n"
-            f"  {cfg.app.name} — Disaster Recovery & Backup Restore Guide\n"
-            f"  راهنمای بازیابی بکاپ آینه‌ای و دیتابیس پس از تعویض هارد یا سیستم‌عامل\n"
-            f"================================================================\n\n"
-            f"Backup Root : {bk_root}\n"
-            f"Live Pool   : {live}\n\n"
-            f"1) Restore Deleted Files (سطل بازیافت ۳۰ روزه):\n"
-            f"   - Open Hub -> Backups -> 30-Day Deleted Archive -> Browse & Restore.\n"
-            f"   - Or copy manually from: {bk_root}/_Deleted_Archive/\n\n"
-            f"2) Restore Immich Media & PostgreSQL Database (بازیابی کامل Immich):\n"
-            f"   a. Stop Immich server & ML:\n"
-            f"      docker stop {cfg.modules.immich.server_container} immich-machine-learning\n"
-            f"   b. Sync photos/videos back to live pool:\n"
-            f"      rsync -av {bk_root}/Immich_Mirror_Backup/ {live}/{im_sub}/\n"
-            f"   c. Restore latest PostgreSQL dump:\n"
-            f"      gunzip -c {bk_root}/Immich_DB/immich-postgres-*.sql.gz | docker exec -i {pg} psql -U postgres\n"
-            f"   d. Start Immich stack again:\n"
-            f"      docker start {cfg.modules.immich.server_container} immich-machine-learning\n\n"
-            f"3) Restore CloudData & AppData:\n"
-            f"   rsync -av {bk_root}/CloudData_Mirror/CloudData/ {live}/CloudData/\n"
-            f"   rsync -av {bk_root}/CloudData_Mirror/appdata/ {live}/appdata/\n\n"
-            f"4) System Config Snapshots (Samba, Hub YAML, Caddyfile):\n"
-            f"   Archive location: {bk_root}/System_Configs/system-configs-*.tar.gz\n"
-        )
         readme_file.write_text(content, encoding="utf-8")
     return readme_file
 
@@ -525,6 +681,7 @@ def restore_archive_entry(
     mode: str = "restored_folder",
 ) -> tuple[bool, str, str]:
     """Safely copy an archived deleted file back to a recovery directory or live location."""
+    verify_pool_identities(cfg)
     day_dir = _validate_archive_day_dir(cfg, category, date_tag)
     if not day_dir:
         return False, "Invalid archive category or date", ""
@@ -537,13 +694,19 @@ def restore_archive_entry(
 
     live = Path(cfg.storage.live_path)
     effective_rel = clean_rel
+    # New archives retain every run, including multiple changes to one file per day.
+    parts = clean_rel.split("/", 1)
+    if len(parts) == 2 and re.fullmatch(r"run_\d{6}_[0-9a-f]{8}", parts[0]):
+        effective_rel = parts[1]
     if mode == "original":
         if category == "Immich":
             dest_root = live / cfg.modules.immich.upload_subpath
-        elif category == "PC_Data" and cfg.storage.pc_data_path:
+        elif category == "PC_Data":
+            if not cfg.storage.pc_data_path:
+                return False, "PC Data pool is not configured; restore into the restored folder instead", ""
             dest_root = Path(cfg.storage.pc_data_path)
-        elif category == "CloudData" and clean_rel.startswith("_watch_"):
-            parts = clean_rel.split("/", 1)
+        elif category == "CloudData" and effective_rel.startswith("_watch_"):
+            parts = effective_rel.split("/", 1)
             watch_slug = parts[0][len("_watch_"):]
             matched_watch = next(
                 (
@@ -565,12 +728,45 @@ def restore_archive_entry(
     dest = (dest_root / effective_rel).resolve()
     if not dest.is_relative_to(dest_root.resolve()):
         return False, "Target path validation failed", ""
+    assert_writable(cfg, dest)
+    require_capacity(cfg, dest.parent, src.stat().st_size + 1024**2)
     dest.parent.mkdir(parents=True, exist_ok=True)
     if dest.exists():
         stem = dest.stem
         suf = dest.suffix
-        dest = dest.with_name(f"{stem}.restored_{int(time.time())}{suf}")
-    shutil.copy2(src, dest)
+        dest = dest.with_name(f"{stem}.restored_{uuid.uuid4().hex}{suf}")
+    before = src.stat()
+    fd, name = tempfile.mkstemp(prefix=".restore-", suffix=".tmp", dir=dest.parent)
+    staged = Path(name)
+    try:
+        original_hash = hashlib.sha256()
+        with src.open("rb") as reader, os.fdopen(fd, "wb") as writer:
+            for block in iter(lambda: reader.read(1024**2), b""):
+                require_capacity(cfg, dest.parent, len(block))
+                writer.write(block)
+                original_hash.update(block)
+            writer.flush()
+            os.fsync(writer.fileno())
+        verified_hash = hashlib.sha256()
+        with staged.open("rb") as copied:
+            for block in iter(lambda: copied.read(1024**2), b""):
+                verified_hash.update(block)
+        after = src.stat()
+        if (before.st_dev, before.st_ino, before.st_size, before.st_mtime_ns, before.st_ctime_ns) != (after.st_dev, after.st_ino, after.st_size, after.st_mtime_ns, after.st_ctime_ns) or original_hash.digest() != verified_hash.digest():
+            return False, "Restore content verification failed; original archive retained", ""
+        shutil.copystat(src, staged)
+        os.chmod(staged, before.st_mode & 0o777)
+        # A hard-link publication fails if another writer has created the name;
+        # it never replaces an existing user file, even on a concurrent click.
+        os.link(staged, dest)
+        if os.name == "posix":
+            directory = os.open(dest.parent, os.O_RDONLY | os.O_DIRECTORY)
+            try:
+                os.fsync(directory)
+            finally:
+                os.close(directory)
+    finally:
+        staged.unlink(missing_ok=True)
     return True, f"Restored to {dest}", str(dest)
 
 

@@ -1,0 +1,36 @@
+{
+  "passed": true,
+  "source_tree_only": true,
+  "controlled_format2_staging_extends_earlier_encrypted_staging": true,
+  "fresh_locked_linux_accounts": 6,
+  "actual_verified_account_ownership_and_policy_inputs": true,
+  "candidate_accounts": 6,
+  "native_source_capture_merge_and_fresh_independent_readback": true,
+  "sealed_marker_and_proof_bound_to_inputs_and_successful_operation": true,
+  "failed_operation_refused_with_intact_marker": true,
+  "sigkill_after_marker_before_job_commit_refused": true,
+  "process_loss_requires_operation_review": true,
+  "original_completed_candidate_and_both_source_bundles_unchanged": true,
+  "main_credentials_config_and_protected_file_unchanged": true,
+  "destination_is_main": false,
+  "access_enabled": false,
+  "activation_authorized": false,
+  "variant": "debian12",
+  "recorded_at_utc": "2026-11-26T21:10:21.430741+00:00",
+  "source_sha256": {
+    "backend/app/services/recovery_candidate.py": "9a291b3b66b44886ade3b723616c2d5a3248595413e4c8f1e4ff1d9dc8fc0707",
+    "backend/app/services/samba_local_identity.py": "42933fe9920e45434d37251b8308e5904481a84c851dd0d06f1116d1f5739ad3",
+    "backend/app/services/samba_candidate_merge.py": "25aa41d686d8e4d6576a59c8e59dd0af437e63f3ea9ab484b4ebba5531689f42",
+    "backend/app/services/samba_sid_mapping.py": "fda16e0f21765b79957b0a88e69f5463c3b087108a24fe5b4f7fe5caa985e992",
+    "backend/app/services/samba_policy_restore.py": "c736459edced70e64cae4bcc672ab083ffc29da88562c306388df23285faee92",
+    "scripts/recovery_candidate_native.py": "6bf884219f4d5561e0bf06f936d15562949190c0e6a9a583802e5d9d1c9050a4",
+    "scripts/lab_recovery_candidate.py": "949c0b04113ec629533fb1ad13d6e5b7f707565f8cc9a29e2e4b33585e0766de",
+    "scripts/lab_policy_restore.py": "d5b3996f860f033d0de72f8052b29eed887045df27277e9afc6c38984bd73356"
+  },
+  "limits": [
+    "Private union of two recovered preparations; baseline is not a verified main-SAM clone and no live publication is enabled",
+    "Controlled format-2 receipt built using prior encrypted staging and actual native policy capture; not a new encrypted-source roundtrip",
+    "Source-tree helpers with installed runtimes; no application/helper release upgrade",
+    "SIGKILL is process loss, not VM/physical power loss or reboot; no new soak or reliability percentage"
+  ]
+}

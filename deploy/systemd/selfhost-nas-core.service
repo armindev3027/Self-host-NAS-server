@@ -1,0 +1,34 @@
+[Unit]
+Description=Self-Host NAS local administrative worker
+After=network-online.target selfhost-nas-install-recovery.service selfhost-nas-storage-recovery.service
+Wants=network-online.target
+Before=selfhost-nas.service
+
+[Service]
+Type=simple
+WorkingDirectory=/opt/selfhost-nas/backend
+EnvironmentFile=/etc/selfhost-nas/.env
+Environment=PYTHONDONTWRITEBYTECODE=1
+Environment=SELFHOST_NAS_REQUIRE_SETUP_TOKEN=1
+ExecStart=/opt/selfhost-nas/.venv/bin/python -m app.control_worker
+Restart=always
+RestartSec=3s
+User=root
+Group=nas-web
+RuntimeDirectory=selfhost-nas-control
+RuntimeDirectoryMode=0750
+UMask=0077
+NoNewPrivileges=yes
+# Identity probes must drop to the selected LAN user; a denied setresuid must
+# not be mistaken for a file-permission failure. This applies only to the local
+# root worker, never the network gateway.
+AmbientCapabilities=CAP_SETUID CAP_SETGID CAP_FSETID
+PrivateTmp=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+LockPersonality=yes
+LimitCORE=0
+
+[Install]
+WantedBy=multi-user.target

@@ -42,21 +42,28 @@ const UNIT_ROLES: Record<string, { fa: string; en: string }> = {
   "smbd.service": { fa: "اشتراک فایل شبکه ویندوز / مک (Samba :445)", en: "Windows / macOS LAN file server (Samba :445)" },
   "nmbd.service": { fa: "کشف نام سرور در شبکه محلی (NetBIOS)", en: "LAN NetBIOS discovery helper" },
   "nas-mirror.timer": { fa: "زمان‌بندی خودکار بکاپ آینه‌ای روی هارد دوم", en: "Scheduled disk-to-disk mirror timer" },
+  "selfhost-nas-proxy.service": {
+    fa: "پروکسی معکوس وب (سرویس سیستمی) — سرو پنل (/) و فایل‌ها (/files/) روی پورت ۸۰/۴۴۳",
+    en: "Native Web Reverse Proxy — serves Hub UI (/) and /files/ on port 80/443",
+  },
   "selfhost-nas.service": { fa: "هسته کنترل‌پنل وب + پورت اضطراری :8090", en: "Web control plane + emergency :8090 recovery UI" },
 };
 
-export function ServicesPage({ onNotify }: { onNotify: (msg: string) => void }) {
+const PROTECTED_UNITS = new Set(["selfhost-nas-proxy.service", "selfhost-nas.service", "selfhost-nas-core.service"]);
+
+export function ServicesPage({ onNotify, owner = false }: { onNotify: (msg: string) => void; owner?: boolean }) {
   const { lang, t } = useI18n();
   const [containers, setContainers] = useState<ContainerInfo[]>([]);
   const [units, setUnits] = useState<SystemUnit[]>([]);
   const [loaded, setLoaded] = useState(false);
+  const [loadError, setLoadError] = useState("");
   const [deploy, setDeploy] = useState<DeployStatus | null>(null);
   const [logTitle, setLogTitle] = useState("");
   const [logLines, setLogLines] = useState<string[]>([]);
   const [logQuery, setLogQuery] = useState("");
   const [logErrorsOnly, setLogErrorsOnly] = useState(false);
   const [logOpen, setLogOpen] = useState(false);
-  const [pendingStop, setPendingStop] = useState<string | null>(null);
+  const [pendingStop, setPendingStop] = useState<{ kind: "container" | "unit"; name: string } | null>(null);
   const [stopping, setStopping] = useState(false);
   const dockerCap = useId();
   const sysCap = useId();
@@ -64,12 +71,16 @@ export function ServicesPage({ onNotify }: { onNotify: (msg: string) => void }) 
   const load = () => {
     apiFetch<{ containers: ContainerInfo[]; units: SystemUnit[]; deploy?: DeployStatus }>("/api/services/list")
       .then((d) => {
+        setLoadError("");
         setContainers(d.containers);
         setUnits(d.units);
         if (d.deploy) setDeploy(d.deploy);
         setLoaded(true);
       })
-      .catch(() => setLoaded(true));
+      .catch((e) => {
+        setLoadError(e instanceof Error ? e.message : "Failed to load services");
+        setLoaded(true);
+      });
   };
 
   useEffect(() => {
@@ -97,7 +108,7 @@ export function ServicesPage({ onNotify }: { onNotify: (msg: string) => void }) 
     }
   };
 
-  const actUnit = async (unit: string, action: "start" | "restart") => {
+  const actUnit = async (unit: string, action: "start" | "stop" | "restart") => {
     try {
       const r = await apiFetch<{ message: string }>(`/api/services/unit/${encodeURIComponent(unit)}/${action}`, { method: "POST" });
       onNotify(r.message);
@@ -185,7 +196,9 @@ export function ServicesPage({ onNotify }: { onNotify: (msg: string) => void }) 
   };
 
   const caddy = containers.find((c) => c.name === "selfhost-nas-caddy");
-  const caddyRunning = caddy?.state === "running";
+  const proxyUnit = units.find((u) => u.unit === "selfhost-nas-proxy.service");
+  const proxyPresent = Boolean(proxyUnit || caddy);
+  const proxyRunning = proxyUnit ? proxyUnit.active : Boolean(caddy && caddy.state === "running");
   const hostName = typeof window !== "undefined" ? window.location.hostname : "127.0.0.1";
   const fallbackUrl = `http://${hostName}:8090/`;
 
@@ -229,11 +242,14 @@ export function ServicesPage({ onNotify }: { onNotify: (msg: string) => void }) 
       key: "caddy",
       kind: "os" as const,
       title: t.services.caddyTitle,
-      desc: caddyRunning ? t.services.caddyUpDesc : t.services.caddyDownDesc,
-      present: Boolean(caddy),
-      running: caddyRunning,
-      healthy: caddyRunning,
-      onAction: () => caddy && actContainer(caddy.name, caddyRunning ? "restart" : "start"),
+      desc: proxyRunning ? t.services.caddyUpDesc : t.services.caddyDownDesc,
+      present: proxyPresent,
+      running: proxyRunning,
+      healthy: proxyRunning,
+      onAction: () =>
+        proxyUnit
+          ? actUnit(proxyUnit.unit, proxyUnit.active ? "restart" : "start")
+          : caddy && actContainer(caddy.name, caddy.state === "running" ? "restart" : "start"),
     },
     ...(mirrorU
       ? [
@@ -268,9 +284,21 @@ export function ServicesPage({ onNotify }: { onNotify: (msg: string) => void }) 
         </div>
       </div>
 
+      {loadError && (
+        <div role="alert" className="alert-item alert-error">
+          <span>{loadError}</span>
+        </div>
+      )}
+      {!owner && (
+        <p role="status" className="field-hint">
+          {lang === "fa"
+            ? "وضعیت سرویس‌ها برای شما فقط قابل مشاهده است؛ شروع، توقف، به‌روزرسانی و مشاهده لاگ‌ها فقط با مالک اصلی است."
+            : "Services are read-only for this account. Starting, stopping, updating, and reading logs require the owner account."}
+        </p>
+      )}
       {deploy?.error && <div className="alert-item alert-error">{deploy.error}</div>}
 
-      {caddy && !caddyRunning && (
+      {proxyPresent && !proxyRunning && (
         <section className="alert-item alert-warn">
           <div className="card-header" style={{ flexWrap: "wrap", inlineSize: "100%" }}>
             <strong style={{ display: "inline-flex", alignItems: "center", gap: "0.45rem", fontSize: "0.92rem" }}>
@@ -279,15 +307,31 @@ export function ServicesPage({ onNotify }: { onNotify: (msg: string) => void }) 
             </strong>
             <div className="topbar-group">
               <StatusBadge kind="danger" label={t.common.offline} />
-              <button type="button" className="btn btn-primary btn-sm" onClick={() => actContainer(caddy.name, "start")}>
-                <Play size={13} aria-hidden="true" /> {t.services.start} Caddy
-              </button>
+              {owner && (
+                <button
+                  type="button"
+                  className="btn btn-primary btn-sm"
+                  onClick={() => (proxyUnit ? actUnit(proxyUnit.unit, "start") : caddy && actContainer(caddy.name, "start"))}
+                >
+                  <Play size={13} aria-hidden="true" /> {t.services.start} Caddy
+                </button>
+              )}
             </div>
           </div>
           <p className="field-hint" style={{ color: "var(--text-primary)" }}>{t.services.caddyDownDesc}</p>
           <div style={{ display: "flex", alignItems: "center", gap: "0.5rem", flexWrap: "wrap" }}>
-            <span className="field-hint">{t.services.fallbackUrlHint}</span>
-            <code className="badge badge-neutral mono ltr">{fallbackUrl}</code>
+            {proxyUnit ? (
+              <span className="field-hint">
+                {lang === "fa"
+                  ? "هسته پنل فقط روی localhost (127.0.0.1:8090) گوش می‌دهد؛ در صورت قطع پورت ۸۰، از طریق SSH سرویس selfhost-nas-proxy را راه‌اندازی کنید."
+                  : "Core API binds loopback only (127.0.0.1:8090); if port 80 is unreachable, restart selfhost-nas-proxy.service via SSH."}
+              </span>
+            ) : (
+              <>
+                <span className="field-hint">{t.services.fallbackUrlHint}</span>
+                <code className="badge badge-neutral mono ltr">{fallbackUrl}</code>
+              </>
+            )}
           </div>
         </section>
       )}
@@ -320,7 +364,7 @@ export function ServicesPage({ onNotify }: { onNotify: (msg: string) => void }) 
                 </div>
                 <p className="field-hint" style={{ color: "var(--text-secondary)", lineHeight: 1.5 }}>{svc.desc}</p>
               </div>
-              {svc.present && (
+              {owner && svc.present && (
                 <div className="topbar-group">
                   <button type="button" className="btn btn-sm" onClick={svc.onAction}>
                     {svc.running ? <RotateCw size={13} aria-hidden="true" /> : <Play size={13} aria-hidden="true" />}
@@ -335,23 +379,35 @@ export function ServicesPage({ onNotify }: { onNotify: (msg: string) => void }) 
 
       <ProDisclosure title={t.services.advancedInfraTitle}>
         <div className="topbar-group" style={{ justifyContent: "space-between" }}>
-          <div className="topbar-group">
-            <button type="button" className="btn btn-sm btn-primary" disabled={deploy?.running} onClick={reconcileStacks}>
-              <Layers size={14} aria-hidden="true" />
-              <span>{deploy?.running ? (deploy.message || t.common.loading) : t.services.reconcileBtn}</span>
-            </button>
-            <button type="button" className="btn btn-sm" disabled={deploy?.running} onClick={updateStacks}>
-              <ArrowDownToLine size={14} aria-hidden="true" />
-              <span>{t.services.updateAppsBtn}</span>
-            </button>
-            <button type="button" className="btn btn-sm" onClick={cleanupSystem}>
-              <Sparkles size={14} aria-hidden="true" />
-              <span>{t.services.cleanupSpaceBtn}</span>
-            </button>
-          </div>
+          {owner && (
+            <div className="topbar-group">
+              <button type="button" className="btn btn-sm btn-primary" disabled={deploy?.running} onClick={reconcileStacks}>
+                <Layers size={14} aria-hidden="true" />
+                <span>{deploy?.running ? (deploy.message || t.common.loading) : t.services.reconcileBtn}</span>
+              </button>
+              <button type="button" className="btn btn-sm" disabled={deploy?.running} onClick={updateStacks}>
+                <ArrowDownToLine size={14} aria-hidden="true" />
+                <span>{t.services.updateAppsBtn}</span>
+              </button>
+              <button type="button" className="btn btn-sm" onClick={cleanupSystem}>
+                <Sparkles size={14} aria-hidden="true" />
+                <span>{t.services.cleanupSpaceBtn}</span>
+              </button>
+            </div>
+          )}
           <div style={{ display: "flex", alignItems: "center", gap: "0.45rem", flexWrap: "wrap" }}>
-            <span className="field-hint">{t.services.fallbackUrlHint}</span>
-            <code className="badge badge-neutral mono ltr">{fallbackUrl}</code>
+            {proxyUnit ? (
+              <span className="field-hint">
+                {lang === "fa"
+                  ? "پروکسی بومی فعال است (API فقط روی 127.0.0.1:8090)."
+                  : "Native proxy active (API binds loopback 127.0.0.1:8090 only)."}
+              </span>
+            ) : (
+              <>
+                <span className="field-hint">{t.services.fallbackUrlHint}</span>
+                <code className="badge badge-neutral mono ltr">{fallbackUrl}</code>
+              </>
+            )}
           </div>
         </div>
 
@@ -393,26 +449,32 @@ export function ServicesPage({ onNotify }: { onNotify: (msg: string) => void }) 
                     <td className="mono num">{c.mem}</td>
                     <td>
                       <div className="topbar-group">
-                        {c.name === "selfhost-nas-caddy" ? (
-                          <span className="badge badge-os">
-                            <Lock size={11} aria-hidden="true" />
-                            <span>{lang === "fa" ? "محافظت‌شده" : "Protected"}</span>
-                          </span>
-                        ) : c.state !== "running" ? (
-                          <button type="button" className="btn btn-sm" onClick={() => actContainer(c.name, "start")}>
-                            <Play size={13} aria-hidden="true" /> {t.services.start}
-                          </button>
+                        {!owner ? (
+                          <span className="badge badge-neutral">{lang === "fa" ? "فقط مشاهده" : "Read-only"}</span>
                         ) : (
-                          <button type="button" className="btn btn-sm btn-danger" onClick={() => setPendingStop(c.name)}>
-                            <Square size={13} aria-hidden="true" /> {t.services.stop}
-                          </button>
+                          <>
+                            {c.name === "selfhost-nas-caddy" ? (
+                              <span className="badge badge-os">
+                                <Lock size={11} aria-hidden="true" />
+                                <span>{lang === "fa" ? "محافظت‌شده" : "Protected"}</span>
+                              </span>
+                            ) : c.state !== "running" ? (
+                              <button type="button" className="btn btn-sm" onClick={() => actContainer(c.name, "start")}>
+                                <Play size={13} aria-hidden="true" /> {t.services.start}
+                              </button>
+                            ) : (
+                              <button type="button" className="btn btn-sm btn-danger" onClick={() => setPendingStop({ kind: "container", name: c.name })}>
+                                <Square size={13} aria-hidden="true" /> {t.services.stop}
+                              </button>
+                            )}
+                            <button type="button" className="btn btn-sm" onClick={() => actContainer(c.name, "restart")}>
+                              <RotateCw size={13} aria-hidden="true" /> {t.services.restart}
+                            </button>
+                            <button type="button" className="btn btn-sm" onClick={() => openContainerLogs(c.name)}>
+                              <FileText size={13} aria-hidden="true" /> {t.services.logs}
+                            </button>
+                          </>
                         )}
-                        <button type="button" className="btn btn-sm" onClick={() => actContainer(c.name, "restart")}>
-                          <RotateCw size={13} aria-hidden="true" /> {t.services.restart}
-                        </button>
-                        <button type="button" className="btn btn-sm" onClick={() => openContainerLogs(c.name)}>
-                          <FileText size={13} aria-hidden="true" /> {t.services.logs}
-                        </button>
                       </div>
                     </td>
                   </tr>
@@ -448,12 +510,32 @@ export function ServicesPage({ onNotify }: { onNotify: (msg: string) => void }) 
                     <td>{u.enabled ? t.common.enabled : t.common.disabled}</td>
                     <td>
                       <div className="topbar-group">
-                        <button type="button" className="btn btn-sm" onClick={() => actUnit(u.unit, "restart")}>
-                          <RotateCw size={13} aria-hidden="true" /> {t.services.restart}
-                        </button>
-                        <button type="button" className="btn btn-sm" onClick={() => openUnitLogs(u.unit)}>
-                          <FileText size={13} aria-hidden="true" /> {t.services.hostJournalBtn}
-                        </button>
+                        {!owner ? (
+                          <span className="badge badge-neutral">{lang === "fa" ? "فقط مشاهده" : "Read-only"}</span>
+                        ) : (
+                          <>
+                            {PROTECTED_UNITS.has(u.unit) ? (
+                              <span className="badge badge-os">
+                                <Lock size={11} aria-hidden="true" />
+                                <span>{lang === "fa" ? "محافظت‌شده" : "Protected"}</span>
+                              </span>
+                            ) : !u.active ? (
+                              <button type="button" className="btn btn-sm" onClick={() => actUnit(u.unit, "start")}>
+                                <Play size={13} aria-hidden="true" /> {t.services.start}
+                              </button>
+                            ) : (
+                              <button type="button" className="btn btn-sm btn-danger" onClick={() => setPendingStop({ kind: "unit", name: u.unit })}>
+                                <Square size={13} aria-hidden="true" /> {t.services.stop}
+                              </button>
+                            )}
+                            <button type="button" className="btn btn-sm" onClick={() => actUnit(u.unit, "restart")}>
+                              <RotateCw size={13} aria-hidden="true" /> {t.services.restart}
+                            </button>
+                            <button type="button" className="btn btn-sm" onClick={() => openUnitLogs(u.unit)}>
+                              <FileText size={13} aria-hidden="true" /> {t.services.hostJournalBtn}
+                            </button>
+                          </>
+                        )}
                       </div>
                     </td>
                   </tr>
@@ -503,23 +585,27 @@ export function ServicesPage({ onNotify }: { onNotify: (msg: string) => void }) 
 
       <ConfirmModal
         open={Boolean(pendingStop)}
-        title={`${t.services.stopConfirmTitle}: ${pendingStop ?? ""}`}
+        title={`${t.services.stopConfirmTitle}: ${pendingStop?.name ?? ""}`}
         message={t.services.stopConfirmMsg}
         bullets={
           pendingStop
             ? lang === "fa"
               ? [
-                  pendingStop.includes("postgres") || pendingStop.includes("redis")
+                  pendingStop.name.includes("postgres") || pendingStop.name.includes("redis")
                     ? "توقف دیتابیس یا Redis باعث اختلال فوری در کارکرد کامل گالری Immich می‌شود."
-                    : pendingStop === "immich-server"
+                    : pendingStop.name === "immich-server"
                       ? "اپلیکیشن موبایل Immich و صفحه وب عکس‌ها موقتاً از دسترس خارج می‌شوند."
-                      : pendingStop === "filebrowser"
+                      : pendingStop.name === "filebrowser"
                         ? "بخش فایل‌منیجر وب (/files) تا شروع مجدد باز نخواهد شد (فایل‌ها روی دیسک محفوظ می‌مانند)."
-                        : "این کانتینر موقتاً متوقف شده و سرویس وابسته از دسترس خارج می‌شود.",
+                        : pendingStop.name === "smbd.service" || pendingStop.name === "nmbd.service"
+                          ? "اشتراک‌های شبکه ویندوز و مک (Samba) موقتاً متوقف می‌شوند (برای کپی یا بکاپ امن لازم است)."
+                          : pendingStop.name === "nas-mirror.timer"
+                            ? "زمان‌بندی خودکار بکاپ آینه‌ای تا شروع مجدد متوقف می‌شود."
+                            : "این سرویس موقتاً متوقف شده و سرویس وابسته از دسترس خارج می‌شود.",
                   "هیچ عکس یا فایلی پاک نمی‌شود و هر زمان بخواهید می‌توانید دوباره دکمه «شروع» را بزنید.",
                 ]
               : [
-                  `Stopping ${pendingStop} temporarily interrupts that service until started again.`,
+                  `Stopping ${pendingStop.name} temporarily interrupts that service until started again.`,
                   "Your files and databases on disk remain completely intact.",
                 ]
             : undefined
@@ -532,7 +618,11 @@ export function ServicesPage({ onNotify }: { onNotify: (msg: string) => void }) 
         onConfirm={async () => {
           if (!pendingStop) return;
           setStopping(true);
-          await actContainer(pendingStop, "stop");
+          if (pendingStop.kind === "unit") {
+            await actUnit(pendingStop.name, "stop");
+          } else {
+            await actContainer(pendingStop.name, "stop");
+          }
           setStopping(false);
           setPendingStop(null);
         }}

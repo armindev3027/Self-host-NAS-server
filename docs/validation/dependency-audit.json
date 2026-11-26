@@ -1,0 +1,12 @@
+{
+  "date": "2026-11-21",
+  "python_requirements": "backend/requirements.lock",
+  "python_audit_command": "pip-audit --disable-pip --no-deps -r backend/requirements.lock",
+  "python_known_vulnerabilities": 0,
+  "pytest_version_after_fix": "9.0.3",
+  "frontend_lockfile": "frontend/package-lock.json",
+  "frontend_audit_command": "npm audit --json",
+  "frontend_known_vulnerabilities": 0,
+  "vite_version_after_fix": "7.3.8",
+  "limitation": "Dependency advisory scan only; not proof of complete application security."
+}

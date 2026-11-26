@@ -1,0 +1,34 @@
+{
+  "passed": true,
+  "prior_real_encrypted_stage_used": true,
+  "real_staged_sources": 1,
+  "real_staged_files_copied": 101,
+  "fresh_destination_cli_copy_verified": true,
+  "repeat_existing_destination_refused": true,
+  "staging_corruption_refused_before_destination_creation": true,
+  "three_dataset_single_os_disk_copy_verified": true,
+  "three_dataset_fixture_scope": "Synthetic receipt-shaped fixture; the separate positive case consumes the earlier actual encrypted cross-host restore",
+  "hard_process_kill_after_first_copy": true,
+  "partial_journal_not_marked_verified": true,
+  "subsequent_mutations_blocked_pending_review": true,
+  "source_staging_retained_and_reverified": true,
+  "live_configuration_and_samba_settings_unchanged": true,
+  "activation_performed": false,
+  "limits": [
+    "Actual installed backend and CLI exercised on the owned Debian release",
+    "A killed process is not a VM power cut or a physical power-loss test",
+    "No live account, service, database or full host activation"
+  ],
+  "recorded_at_utc": "2026-11-26T08:02:58.021297+00:00",
+  "production_nas_contacted": false,
+  "source_sha256": {
+    "backend/app/services/host_recovery.py": "5a0bc910db96afa6e8bb544c08e187ea12cf00cfb29bff0150aff6d3c6482a0a",
+    "scripts/host_recovery.py": "f254a80bf6938f6a16b4b5a111266ee970a2c69b4c3ba4fdbf18ce30dfe53b81",
+    "scripts/lab_host_data_recovery.py": "4cf2e46dbfccddf9401019891b61b3bae7a1fc0c3e60b6913046cf094f7ed509"
+  },
+  "installed_release": true,
+  "installed_source_sha256": {
+    "backend/app/services/host_recovery.py": "5a0bc910db96afa6e8bb544c08e187ea12cf00cfb29bff0150aff6d3c6482a0a",
+    "scripts/host_recovery.py": "f254a80bf6938f6a16b4b5a111266ee970a2c69b4c3ba4fdbf18ce30dfe53b81"
+  }
+}

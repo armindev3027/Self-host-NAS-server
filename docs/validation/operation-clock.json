@@ -1,0 +1,19 @@
+{
+  "recorded_at_utc": "2026-11-22T07:25:41.784928+00:00",
+  "passed": true,
+  "regression_tests": 6,
+  "before_fix_failed": 6,
+  "after_fix_passed": 6,
+  "behavior": "Latest operations, history and pending reviews use append order rather than wall-clock timestamps. A later backup failure cannot be hidden behind an earlier success after clock rollback or equal timestamps.",
+  "implementation": "Append-only SQLite table rowid ordering; no journal schema migration or timestamp rewriting",
+  "clock_changed_on_host_or_vm": false,
+  "test_method": "Mocked wall-clock timestamps in isolated operation journals",
+  "source_sha256": {
+    "backend/app/operations.py": "51c32e953febcebe0d50197ed6922a4e995c468d5647c6bf801dd82eec9f4ebd",
+    "backend/tests/test_operation_clock.py": "73f51218d38698bc25ccb00f9dcb4d87b8a0a2561986041270e0ee4a490a66fb"
+  },
+  "limits": [
+    "No claim about arbitrary external rewrites/restores of the private journal database",
+    "Display timestamps still follow the system clock"
+  ]
+}

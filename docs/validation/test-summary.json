@@ -1,0 +1,16 @@
+{
+  "date": "2026-11-21",
+  "linux_python_3_11": {"passed": 145, "skipped": 2},
+  "linux_python_3_12_with_fault_mounts": {"passed": 147, "skipped": 0},
+  "linux_python_3_13": {"passed": 145, "skipped": 2},
+  "frontend_typecheck": "passed",
+  "frontend_production_build": "passed",
+  "frontend_clean_linux_node_22_build": "passed",
+  "installer_bash_syntax": "passed",
+  "postgresql_synthetic_recovery": "passed",
+  "production_nas_changed": false,
+  "full_vm_installation_tested": false,
+  "physical_power_loss_tested": false,
+  "full_immich_application_recovery_tested": false,
+  "privileged_helper_separation_completed": false
+}

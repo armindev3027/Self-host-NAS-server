@@ -1,0 +1,22 @@
+{
+  "passed": true,
+  "browser": "157.0.4341.60",
+  "encrypted_default": true,
+  "missing_and_mismatched_passphrases_blocked": true,
+  "separate_key_acknowledgement": true,
+  "real_ui_backup_and_staged_recovery": true,
+  "password_cleared_and_not_in_local_storage": true,
+  "accepted_backup_with_lost_response": {
+    "server_finished_verified": true,
+    "uncertainty_visible": true,
+    "confirmation_closed": true,
+    "old_preview_discarded": true,
+    "password_cleared": true,
+    "submissions": 1
+  },
+  "javascript_errors": [],
+  "production_data_used": false,
+  "limitations": [
+    "Synthetic files in the owned Ubuntu VM only; not complete mobile/accessibility or real-library coverage"
+  ]
+}

@@ -3,18 +3,26 @@
 from __future__ import annotations
 
 import os
+from pathlib import Path
 from typing import Any
 
 from ..config import HubConfig
+from ..operations import latest_operation, operation_history
 from .backup_service import read_log_tail
 from .hardware_profiler import read_power_and_thermal
 from .runner import run_cmd
+from .capacity_guard import configured_capacity
+from .storage_transaction import public_status
 
 
 def _last_backup_failed(cfg: HubConfig) -> tuple[bool, str]:
     mb = cfg.modules.mirror_backup
     if not mb.enabled:
         return False, ""
+    operation_history(limit=1)
+    latest = latest_operation("backup")
+    if latest and latest["status"] in ("failed", "interrupted"):
+        return True, latest["error"] or "Backup did not finish successfully"
     res = run_cmd(
         ["systemctl", "show", mb.service_unit, "--property=Result,ActiveState,SubState"],
         timeout=4,
@@ -34,6 +42,27 @@ def collect_system_alerts(
 ) -> list[dict[str, Any]]:
     """Evaluate active host health and emit prioritized actionable alerts."""
     alerts: list[dict[str, Any]] = []
+    if public_status()['needs_recovery']:
+        alerts.append({'code': 'storage_configuration_recovery', 'severity': 'error', 'page': 'storage',
+                       'title_en': 'Storage configuration recovery required', 'title_fa': 'تنظیمات فضای ذخیره‌سازی نیاز به بازیابی دارد',
+                       'detail_en': 'Data services and changes are blocked. Run the OS-root storage recovery tool and review the interrupted operation.',
+                       'detail_fa': 'تغییرات و سرویس‌های داده مسدودند. ابزار بازیابی تنظیمات را با دسترسی مدیر لینوکس اجرا و عملیات قطع‌شده را بررسی کنید.'})
+    if cfg.modules.mirror_backup.enabled:
+        timer=run_cmd(['systemctl','is-active',cfg.modules.mirror_backup.timer_unit],timeout=5)
+        if timer.returncode or timer.stdout.strip()!='active':
+            alerts.append({'code':'backup_schedule_inactive','severity':'error','page':'backups',
+                           'title_en':'Automatic backup is not running','title_fa':'بکاپ خودکار فعال نیست',
+                           'detail_en':'Backup storage is configured, but its timer is inactive. Review storage and enable the backup schedule.',
+                           'detail_fa':'فضای بکاپ تنظیم شده اما زمان‌بندی در حال اجرا نیست. وضعیت دیسک و زمان‌بندی بکاپ را بررسی کنید.'})
+    try:
+        for item in configured_capacity(cfg):
+            if item["critical"]:
+                alerts.append({"code": "storage_headroom_" + item["path"], "severity": "error", "page": "storage",
+                    "title_en": "Storage safety reserve reached", "title_fa": "فضای ذخیره ایمنی دیسک رو به اتمام است",
+                    "detail_en": f"Free space is below the safety reserve: {item['path']}. Managed writers may be stopped; clear space and restart manually.",
+                    "detail_fa": f"فضای خالی از حاشیه ایمنی کمتر شده است: {item['path']}. پس از آزادکردن فضا، سرویس‌های متوقف‌شده را دستی راه‌اندازی کنید."})
+    except OSError:
+        alerts.append({"code": "capacity_unavailable", "severity": "error", "page": "storage", "title_en": "Storage capacity could not be inspected", "title_fa": "بررسی فضای خالی ناموفق بود", "detail_en": "Check disk access before writing", "detail_fa": "قبل از نوشتن، اتصال و دسترسی دیسک را بررسی کنید"})
     warn_pct = max(50, min(98, cfg.storage.disk_warn_pct))
     temp_warn = max(40, min(75, cfg.storage.temp_warn_c))
 
@@ -83,6 +112,16 @@ def collect_system_alerts(
 
     for d in smart:
         bad = d.get("reallocated", 0) + d.get("pending", 0) + d.get("uncorrectable", 0)
+        if d.get("passed") is None and bad == 0:
+            alerts.append({
+                "code": f"smart_unavailable_{d['name']}",
+                "severity": "warn",
+                "page": "storage",
+                "title_en": f"Drive health could not be confirmed: {d['device']}",
+                "title_fa": f"سلامت هارد قابل تأیید نیست: {d['device']}",
+                "detail_en": "SMART status is unavailable. This does not prove a drive failure or a healthy drive.",
+                "detail_fa": "اطلاعات SMART در دسترس نیست؛ سلامت یا خرابی دیسک تأیید نشده است.",
+            })
         if d.get("passed") is False or bad > 0:
             alerts.append({
                 "code": f"smart_warn_{d['name']}",
@@ -116,23 +155,38 @@ def collect_system_alerts(
             })
 
     c_map = {c["name"]: c for c in containers}
-    expected: list[str] = ["selfhost-nas-caddy"]
+    sys_dir = Path(os.environ.get("SELFHOST_NAS_SYSTEMD_DIR", "/etc/systemd/system"))
+    native_proxy = (sys_dir / "selfhost-nas-proxy.service").is_file()
+    expected: list[str] = [] if native_proxy else ["selfhost-nas-caddy"]
     if cfg.modules.filebrowser.enabled:
         expected.append(cfg.modules.filebrowser.container)
     if cfg.modules.immich.enabled:
         expected.append(cfg.modules.immich.server_container)
         expected.append(cfg.modules.immich.postgres_container)
+    if native_proxy:
+        proxy_res = run_cmd(["systemctl", "is-active", "selfhost-nas-proxy.service"], timeout=4)
+        proxy_state = proxy_res.stdout.strip() or "unknown"
+        if proxy_res.returncode != 0 or proxy_state != "active":
+            alerts.append({
+                "code": "service_down_selfhost-nas-proxy",
+                "severity": "error",
+                "page": "services",
+                "title_en": "Management proxy service issue: selfhost-nas-proxy.service",
+                "title_fa": "اختلال در سرویس پروکسی مدیریت (selfhost-nas-proxy.service)",
+                "detail_en": f"State: {proxy_state}",
+                "detail_fa": f"وضعیت فعلی: {proxy_state}",
+            })
     for cname in expected:
         c = c_map.get(cname)
-        if c and (c["state"] != "running" or not c["healthy"]):
+        if not c or c["state"] != "running" or not c["healthy"]:
             alerts.append({
                 "code": f"container_down_{cname}",
-                "severity": "warn" if c["state"] == "running" else "error",
+                "severity": "warn" if c and c["state"] == "running" else "error",
                 "page": "services",
                 "title_en": f"Service container issue: {cname}",
                 "title_fa": f"اختلال در کانتینر {cname}",
-                "detail_en": f"State: {c['status'] or c['state']}",
-                "detail_fa": f"وضعیت فعلی: {c['status'] or c['state']}",
+                "detail_en": f"State: {c['status'] or c['state']}" if c else "Expected container was not found or Docker could not be inspected.",
+                "detail_fa": f"وضعیت فعلی: {c['status'] or c['state']}" if c else "کانتینر مورد انتظار یافت نشد یا بررسی Docker ناموفق بود.",
             })
 
     for w in cfg.storage.custom_watch_dirs:

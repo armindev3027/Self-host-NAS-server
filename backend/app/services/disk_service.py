@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import Any
 
 from .runner import run_cmd
+from .protected_storage import storage_pool_available
 
 _SMART_CACHE: dict[str, Any] = {"ts": 0.0, "data": []}
 
@@ -32,7 +33,9 @@ def get_mount_usage(path_str: str, label: str = "", role: str = "", allow_subpoo
     if exists:
         mounted = run_cmd(["mountpoint", "-q", path_str], timeout=3).returncode == 0
         if not mounted and (path_str == "/" or (allow_subpool and path_str.startswith("/srv/"))):
-            mounted = os.path.isdir(path_str)
+            mounted = path_str == "/" or storage_pool_available(path_str, single_disk=path_str == "/srv/selfhost-nas")
+        if not mounted and allow_subpool:
+            mounted = storage_pool_available(path_str, single_disk=path_str == "/srv/selfhost-nas")
     total = used = free = 0
     pct = 0.0
     if exists:
@@ -107,8 +110,30 @@ def resolve_physical_disks(path_str: str) -> set[str]:
     """Resolve physical base disk names (e.g. {'sda'}) backing a mount path, including LVM."""
     if not path_str or not os.path.exists(path_str):
         return set()
+    fs = run_cmd(["findmnt", "-no", "FSTYPE", "--target", path_str], timeout=4)
+    if fs.returncode:
+        return set()
+    if fs.stdout.strip() == "btrfs":
+        # findmnt's SOURCE lists only one member of multi-device Btrfs. Never
+        # mistake a second member/partition for an independent backup disk.
+        topology = run_cmd(["btrfs", "filesystem", "show", "--raw", path_str], timeout=8)
+        count = re.search(r"Total devices\s+(\d+)", topology.stdout)
+        members = re.findall(r"devid\s+\d+\s+size\s+\d+\s+used\s+\d+\s+path\s+(.+)", topology.stdout)
+        if topology.returncode or not count or len(members) != int(count.group(1)):
+            return set()
+        disks = set()
+        for member in members:
+            if not member.strip().startswith("/dev/"):
+                return set()
+            resolved = resolve_source_disks(member.strip())
+            if not resolved:
+                return set()
+            disks.update(resolved)
+        return disks
+    if fs.stdout.strip() not in {"ext4", "xfs", "ntfs", "ntfs3", "exfat", "vfat"}:
+        return set()
     src_res = run_cmd(["findmnt", "-no", "SOURCE", "--target", path_str], timeout=4)
-    source = src_res.stdout.strip()
+    source = src_res.stdout.strip().split("[", 1)[0]
     if not source.startswith("/dev/"):
         return set()
     return resolve_source_disks(source)
@@ -209,6 +234,16 @@ def get_smart_disks(force: bool = False) -> list[dict[str, Any]]:
                         info["pending"] = raw_val
                     elif aid == 198:
                         info["uncorrectable"] = raw_val
+                nvme = sj.get("nvme_smart_health_information_log")
+                if isinstance(nvme, dict):
+                    if info["temp_c"] is None and nvme.get("temperature") is not None:
+                        info["temp_c"] = int(nvme["temperature"])
+                    if info["power_hours"] is None and nvme.get("power_on_hours") is not None:
+                        info["power_hours"] = int(nvme["power_on_hours"])
+                    info["uncorrectable"] += int(nvme.get("media_errors", 0) or 0)
+                    info["nvme_wear_pct"] = nvme.get("percentage_used")
+                    if int(nvme.get("critical_warning", 0) or 0) > 0:
+                        info["passed"] = False
             except (json.JSONDecodeError, TypeError, ValueError):
                 pass
         if info["passed"] is None:

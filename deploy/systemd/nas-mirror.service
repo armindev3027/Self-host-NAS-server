@@ -4,6 +4,14 @@ After=network.target docker.service
 
 [Service]
 Type=oneshot
+UMask=0077
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+LockPersonality=yes
+EnvironmentFile=-/etc/selfhost-nas/.env
 Environment=SELFHOST_NAS_CONFIG=/etc/selfhost-nas/config.yaml
 ExecStart=/opt/selfhost-nas/.venv/bin/python3 /opt/selfhost-nas/scripts/backup_mirror.py
 

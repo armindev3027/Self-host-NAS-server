@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from contextlib import contextmanager
 import datetime
 import json
 import os
@@ -11,6 +12,7 @@ from pathlib import Path
 from typing import Any, Literal
 
 from ..config import HubConfig
+from .atomic_file import replace_bytes
 from .notifications import send_alert_notification
 
 NotifCategory = Literal["backups", "storage", "services", "security"]
@@ -59,19 +61,28 @@ def _read_all_unlocked() -> list[dict[str, Any]]:
     return items[-_MAX_ITEMS:]
 
 
+@contextmanager
+def _cross_process_lock():
+    path = get_notif_file().with_suffix(".jsonl.lock")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("a+b") as lock_file:
+        if os.name == "posix":
+            import fcntl
+            fcntl.flock(lock_file.fileno(), fcntl.LOCK_EX)
+        try:
+            yield
+        finally:
+            if os.name == "posix":
+                import fcntl
+                fcntl.flock(lock_file.fileno(), fcntl.LOCK_UN)
+
+
 def _write_all_unlocked(items: list[dict[str, Any]]) -> None:
     path = get_notif_file()
     path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_suffix(".jsonl.tmp")
     capped = items[-_MAX_ITEMS:]
-    with tmp.open("w", encoding="utf-8") as fh:
-        for obj in capped:
-            fh.write(json.dumps(obj, ensure_ascii=False) + "\n")
-    os.replace(tmp, path)
-    try:
-        os.chmod(path, 0o600)
-    except OSError:
-        pass
+    payload = "".join(json.dumps(obj, ensure_ascii=False) + "\n" for obj in capped).encode("utf-8")
+    replace_bytes(path, payload, 0o600)
 
 
 def reset_tracker_for_tests() -> None:
@@ -108,7 +119,7 @@ def add_notification(
         "source": source,
         "read": False,
     }
-    with _NOTIF_LOCK:
+    with _NOTIF_LOCK, _cross_process_lock():
         items = _read_all_unlocked()
         items.append(item)
         _write_all_unlocked(items)
@@ -125,7 +136,15 @@ def add_notification(
             lang = cfg.app.language
             t_txt = title_fa if lang == "fa" else title_en
             d_txt = detail_fa if lang == "fa" else detail_en
-            send_alert_notification(cfg, t_txt, d_txt)
+            if os.environ.get("PYTEST_CURRENT_TEST") or os.environ.get("SELFHOST_NAS_SKIP_BG_DEPLOY"):
+                send_alert_notification(cfg, t_txt, d_txt)
+            else:
+                threading.Thread(
+                    target=send_alert_notification,
+                    args=(cfg, t_txt, d_txt),
+                    daemon=True,
+                    name="nas-notif-dispatch",
+                ).start()
 
     return item
 
@@ -138,7 +157,7 @@ def list_notifications(
     limit: int = 100,
 ) -> dict[str, Any]:
     """Return newest-first notifications with category & unread totals."""
-    with _NOTIF_LOCK:
+    with _NOTIF_LOCK, _cross_process_lock():
         all_items = _read_all_unlocked()
 
     unread_total = sum(1 for x in all_items if not x.get("read"))
@@ -165,14 +184,14 @@ def list_notifications(
 
 
 def get_unread_count() -> int:
-    with _NOTIF_LOCK:
+    with _NOTIF_LOCK, _cross_process_lock():
         return sum(1 for x in _read_all_unlocked() if not x.get("read"))
 
 
 def mark_notifications_read(ids: list[str] | None = None) -> int:
     """Mark specific IDs or all notifications as read; returns updated unread count."""
     target_set = set(ids) if ids else None
-    with _NOTIF_LOCK:
+    with _NOTIF_LOCK, _cross_process_lock():
         items = _read_all_unlocked()
         changed = False
         for item in items:
@@ -186,7 +205,7 @@ def mark_notifications_read(ids: list[str] | None = None) -> int:
 
 def clear_notifications(category: str | None = None) -> int:
     """Remove all notifications (or only one category); returns remaining item count."""
-    with _NOTIF_LOCK:
+    with _NOTIF_LOCK, _cross_process_lock():
         items = _read_all_unlocked()
         if category and category != "all":
             remaining = [x for x in items if x.get("category") != category]

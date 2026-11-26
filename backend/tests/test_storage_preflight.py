@@ -84,7 +84,8 @@ def test_mount_partition_safely_refuses_os_and_mounts_unmounted(tmp_path: Path, 
     with (
         patch("app.services.storage_preflight.list_block_devices", return_value=SAMPLE_BLK),
         patch("app.services.storage_preflight.get_smart_disks", return_value=[]),
-        patch("app.services.storage_preflight.run_cmd", return_value=CmdResult(0, "", "")) as mocked_run,
+        patch("app.services.storage_preflight.run_cmd", side_effect=lambda argv, **kw: CmdResult(0, "TYPE=ext4\nUUID=EXT4-999\n" if argv[0] == "blkid" else "", "")) as mocked_run,
+        patch("app.services.storage_preflight.filesystem_location", return_value={"uuid": "EXT4-999", "mount": str(mnt_base / "newdisk")}),
     ):
         ok_os, msg_os, _ = mount_partition_safely("/dev/sda1", "rootcopy", True)
         assert ok_os is False

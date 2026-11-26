@@ -172,7 +172,13 @@ def get_hardware_profile() -> dict[str, Any]:
             "detail_fa": "سرویس‌های Immich، FileBrowser و Caddy به Docker فعال نیاز دارند.",
             "command_hint": "sudo systemctl enable --now docker",
         })
-    caddy_active = run_cmd(["docker", "inspect", "-f", "{{.State.Running}}", "selfhost-nas-caddy"], timeout=4).stdout.strip().lower() == "true"
+    native_proxy_active = (
+        run_cmd(["systemctl", "is-active", "selfhost-nas-proxy.service"], timeout=4).stdout.strip() == "active"
+    )
+    caddy_active = (
+        native_proxy_active
+        or run_cmd(["docker", "inspect", "-f", "{{.State.Running}}", "selfhost-nas-caddy"], timeout=4).stdout.strip().lower() == "true"
+    )
     for p, proc in listeners.items():
         if p == 80 and not caddy_active and "docker" not in proc.lower() and "caddy" not in proc.lower():
             known_proc = proc not in ("listening", "unknown", "")

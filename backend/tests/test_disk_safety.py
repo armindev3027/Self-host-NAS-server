@@ -16,6 +16,8 @@ def test_cross_disk_isolation_detects_separate_disks(tmp_path) -> None:
 
     def fake_run(args: list[str], timeout: int = 15) -> CmdResult:
         cmd = " ".join(args)
+        if "findmnt -no FSTYPE" in cmd:
+            return CmdResult(0, "ext4\n", "")
         if "findmnt" in cmd and str(live) in cmd:
             return CmdResult(0, "/dev/mapper/vg_nas-lv_mobile\n", "")
         if "findmnt" in cmd and str(bk) in cmd:
@@ -48,6 +50,8 @@ def test_cross_disk_isolation_warns_on_same_disk(tmp_path) -> None:
 
     def fake_run(args: list[str], timeout: int = 15) -> CmdResult:
         cmd = " ".join(args)
+        if "findmnt -no FSTYPE" in cmd:
+            return CmdResult(0, "ext4\n", "")
         if "findmnt" in cmd and str(live) in cmd:
             return CmdResult(0, "/dev/sda5\n", "")
         if "findmnt" in cmd and str(bk) in cmd:
