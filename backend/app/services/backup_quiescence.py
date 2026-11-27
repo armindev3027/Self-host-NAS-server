@@ -39,7 +39,12 @@ def _overlaps(left, right):
 
 def _clean_stop(row):
     state = row['State']
-    return state.get('Running') is False and state.get('ExitCode') == 0 and state.get('OOMKilled') is False
+    return (
+        state.get('Running') is False
+        and state.get('ExitCode') in (0, 143)
+        and state.get('OOMKilled') is False
+        and not state.get('Error')
+    )
 
 
 @contextmanager

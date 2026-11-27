@@ -84,3 +84,17 @@ def test_storage_loss_never_resumes_writers():
             with pytest.raises(RuntimeError,match='disk missing'):
                 with quiet.quiet_writers(cfg,['/live/CloudData'],'/backup'): pass
         assert not row['State']['Running'] and not state['samba']
+
+
+def test_sigterm_exit_143_is_treated_as_clean_stop_and_resumed():
+    with fixture_writer() as (cfg,row,state):
+        orig_inspect_or_stop = quiet.run_cmd.side_effect
+        def sigterm_stop(args, **kwargs):
+            res = orig_inspect_or_stop(args, **kwargs)
+            if args[:2] == ['docker', 'stop']:
+                row['State'].update(Running=False, ExitCode=143, OOMKilled=False, Error='')
+            return res
+        quiet.run_cmd.side_effect = sigterm_stop
+        with quiet.quiet_writers(cfg,['/live/CloudData'],'/backup'):
+            assert not row['State']['Running'] and not state['samba']
+        assert row['State']['Running'] and state['samba']
