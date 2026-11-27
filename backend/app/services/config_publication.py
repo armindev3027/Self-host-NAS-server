@@ -68,9 +68,13 @@ def publish_configuration(cfg, previous, *, samba=None):
             if result.returncode:
                 state = proxy.run_cmd(['systemctl', 'is-active', 'selfhost-nas-proxy.service'], timeout=5)
                 legacy = proxy.run_cmd(['docker', 'inspect', '-f', '{{.State.Running}}', 'selfhost-nas-caddy'], timeout=5)
-                native_stopped = state.stdout.strip() in ('inactive', 'failed')
-                legacy_running = legacy.returncode == 0 and legacy.stdout.strip().lower() == 'true'
-                if native_stopped and not legacy_running:
+                native_stopped = state.returncode in (3, 4) and state.stdout.strip() in ('inactive', 'failed', 'unknown')
+                legacy_err = (legacy.stderr or '').lower()
+                legacy_stopped = (
+                    (legacy.returncode == 0 and legacy.stdout.strip().lower() == 'false')
+                    or (legacy.returncode != 0 and ('no such object' in legacy_err or 'no such container' in legacy_err))
+                )
+                if native_stopped and legacy_stopped:
                     return
                 raise StorageRecoveryError('Previous files were restored, but proxy runtime recovery needs OS-owner review')
     save_managed_config(cfg,files,apply=apply,rollback=rollback)

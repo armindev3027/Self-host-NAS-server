@@ -38,7 +38,7 @@ cd Self-host-NAS-server
 sudo ./scripts/install.sh
 ```
 
-Run `./scripts/install.sh --check` first for a read-only platform check. The installer requires a running systemd host, Python 3.11+, and x86-64 or ARM64. An ordinary application container is not an installation target. Platform detection is not a guarantee that every host configuration has been tested.
+Run `./scripts/install.sh --check` first for a read-only platform check. Hardware-verified support in v1.0 is **Ubuntu 24.04 LTS and Debian 12 (x86-64)** on a booted systemd host; other distributions, ARM64 boards, and arbitrary non-standard host services are not yet hardware-tested. Python 3.11+ is required, and an ordinary application container is not an installation target.
 
 `./scripts/install.sh --diagnose` provides machine-readable readiness diagnostics without installing packages or modifying storage. The installer uses the tested Linux dependency versions in `backend/requirements.lock`; updates to that lock need release validation.
 
@@ -48,7 +48,7 @@ Upgrades build a staged release before stopping the Hub, preserve `/etc/selfhost
 
 The public HTTP gateway runs as a dedicated unprivileged account and sends validated API requests to a local Unix control worker. Native first-owner setup requires the private installation code printed by the installer. The administrative worker still has broad root privileges; see [the actual privilege boundary](docs/PRIVILEGE_BOUNDARY.md).
 
-External backup defaults to standard Restic encryption, confirms that the recovery passphrase has been saved, and restores into a fresh verification folder. Same-disk partitions do not qualify as independent backup storage. The scheduled mirror stops verified managed writers, verifies file contents and tracks complete generations; a failed or interrupted run is never presented as a completed generation. See [encrypted recovery](docs/ENCRYPTED_BACKUP.md), [scheduled backups](docs/SCHEDULED_BACKUP.md) and [independent FileBrowser accounts](docs/FILEBROWSER_PROFILE.md).
+External backup defaults to standard Restic encryption, confirms that the recovery passphrase has been saved, and in v1.0 provides **Staged Recovery** (restoring and verifying files, configs, and DB snapshots into a fresh folder; automated one-click live host/passdb activation is planned for a future release). Same-disk partitions do not qualify as independent backup storage. The scheduled mirror stops verified managed writers, verifies file contents and tracks complete generations; a failed or interrupted run is never presented as a completed generation. See [encrypted recovery](docs/ENCRYPTED_BACKUP.md), [scheduled backups](docs/SCHEDULED_BACKUP.md) and [independent FileBrowser accounts](docs/FILEBROWSER_PROFILE.md).
 
 The management proxy runs as a separate non-root systemd service so the dashboard remains reachable when data-disk guards stop Docker. Installation extracts a pinned Caddy binary from the official image; the proxy has no Docker runtime dependency. New Immich deployments use a fixed v3.4.2 profile with the current `/data` media layout. Older or unverified Immich installations are kept intact and require a separate verified version migration before deployment/update. See [observed tests and remaining gates](docs/VALIDATION.md).
 

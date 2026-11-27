@@ -340,14 +340,36 @@ def recover(*, reconcile=None):
 def _proxy_reload_command():
     import subprocess
     native = Path('/opt/selfhost-nas/bin/caddy')
-    if native.is_file():
-        active = subprocess.run(['systemctl', 'is-active', 'selfhost-nas-proxy.service'], capture_output=True, text=True, timeout=5, check=False)
-        if active.returncode == 0 and active.stdout.strip() == 'active':
-            return [str(native), 'reload', '--address', 'unix//run/selfhost-nas-proxy/admin.sock', '--config', '-', '--adapter', 'caddyfile']
-    legacy = subprocess.run(['docker', 'inspect', '-f', '{{.State.Running}}', 'selfhost-nas-caddy'], capture_output=True, text=True, timeout=5, check=False)
-    if legacy.returncode == 0 and legacy.stdout.strip().lower() == 'true':
-        return ['docker', 'exec', '-i', 'selfhost-nas-caddy', 'caddy', 'reload', '--address', 'unix//run/selfhost-nas-proxy/admin.sock', '--config', '-', '--adapter', 'caddyfile']
-    return None
+    unit = Path(os.environ.get('SELFHOST_NAS_SYSTEMD_DIR', '/etc/systemd/system')) / 'selfhost-nas-proxy.service'
+    native_confirmed_stopped = False
+    if not native.is_file() and not unit.is_file():
+        native_confirmed_stopped = True
+    else:
+        try:
+            active = subprocess.run(['systemctl', 'is-active', 'selfhost-nas-proxy.service'], capture_output=True, text=True, timeout=5, check=False)
+            state = active.stdout.strip()
+            if active.returncode == 0 and state == 'active':
+                return [str(native), 'reload', '--address', 'unix//run/selfhost-nas-proxy/admin.sock', '--config', '-', '--adapter', 'caddyfile']
+            if active.returncode in (3, 4) and state in ('inactive', 'failed', 'unknown'):
+                native_confirmed_stopped = True
+        except (OSError, subprocess.SubprocessError):
+            native_confirmed_stopped = False
+
+    legacy_confirmed_stopped = False
+    try:
+        legacy = subprocess.run(['docker', 'inspect', '-f', '{{.State.Running}}', 'selfhost-nas-caddy'], capture_output=True, text=True, timeout=5, check=False)
+        state = legacy.stdout.strip().lower()
+        err = (legacy.stderr or '').lower()
+        if legacy.returncode == 0 and state == 'true':
+            return ['docker', 'exec', '-i', 'selfhost-nas-caddy', 'caddy', 'reload', '--address', 'unix//run/selfhost-nas-proxy/admin.sock', '--config', '-', '--adapter', 'caddyfile']
+        if (legacy.returncode == 0 and state == 'false') or (legacy.returncode != 0 and ('no such object' in err or 'no such container' in err)):
+            legacy_confirmed_stopped = True
+    except (OSError, subprocess.SubprocessError):
+        legacy_confirmed_stopped = False
+
+    if native_confirmed_stopped and legacy_confirmed_stopped:
+        return None
+    raise StorageRecoveryError('Previous configuration files were restored, but proxy runtime state could not be confirmed; review and reload proxy manually')
 
 
 def reconcile_runtime(record):

@@ -6,6 +6,7 @@ import hashlib
 import json
 import re
 import shlex
+import subprocess
 from pathlib import Path
 
 import vm_lab as lab
@@ -35,7 +36,9 @@ def export(variant):
     storage_program = "import hashlib,json,pathlib,sys; sys.path.insert(0,'/usr/local/lib/selfhost-nas'); p=pathlib.Path('/usr/local/lib/selfhost-nas/storage_transaction.py'); " + "import storage_transaction as t; print(json.dumps({'helper_sha256':hashlib.sha256(p.read_bytes()).hexdigest(),'status':t.public_status()}))"
     if controller.ssh(value, "sudo test -f /usr/local/lib/selfhost-nas/storage_transaction.py", check=False).returncode == 0:
         recovery['storage_configuration'] = json.loads(controller.ssh(value, "sudo python3 -c " + shlex.quote(storage_program)).stdout)
-    result.update(recorded_at_utc=datetime.datetime.now(datetime.timezone.utc).isoformat(),
+    git_commit = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=controller.REPO, text=True).strip()
+    result.update(git_commit=git_commit,
+                  recorded_at_utc=datetime.datetime.now(datetime.timezone.utc).isoformat(),
                   environment={"os_release_and_kernel": system.strip(), "architecture": "x86_64", "virtualizer": "VirtualBox 7.0.18",
                                "memory_mib": int(re.search(r"^memory=(\d+)", info, re.M).group(1)), "vcpus": int(re.search(r"^cpus=(\d+)", info, re.M).group(1)),
                                "os_disk_gib": 48, "network": "NAT; host SSH/HTTP forwarding bound to loopback only", "production_nas_contacted": False,

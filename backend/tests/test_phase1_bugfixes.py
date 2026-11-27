@@ -121,9 +121,26 @@ def test_storage_transaction_reconcile_runtime_skips_when_proxy_stopped(cfg_env,
     caddy = stack_generator.get_caddyfile_path()
     caddy.write_text(":80 {}\n")
     record = {"files": [{"path": str(caddy), "before": base64.b64encode(b":80 {}\n").decode(), "after": base64.b64encode(b":8080 {}\n").decode(), "mode": 0o600}]}
-    with patch("subprocess.run", return_value=subprocess.CompletedProcess([], 3, "inactive\n", "")) as sub:
+    def fake_sub(args, **kwargs):
+        if args[:2] == ["systemctl", "is-active"]:
+            return subprocess.CompletedProcess(args, 3, "inactive\n", "")
+        return subprocess.CompletedProcess(args, 1, "", "Error: No such object: selfhost-nas-caddy\n")
+    with patch("subprocess.run", side_effect=fake_sub) as sub:
         storage_transaction.reconcile_runtime(record)
     assert not any("reload" in c.args[0] for c in sub.call_args_list)
+
+
+def test_storage_transaction_reconcile_runtime_raises_when_proxy_state_undetermined(cfg_env, tmp_path):
+    caddy = stack_generator.get_caddyfile_path()
+    caddy.write_text(":80 {}\n")
+    record = {"files": [{"path": str(caddy), "before": base64.b64encode(b":80 {}\n").decode(), "after": base64.b64encode(b":8080 {}\n").decode(), "mode": 0o600}]}
+    def fake_sub(args, **kwargs):
+        if args[:2] == ["systemctl", "is-active"]:
+            return subprocess.CompletedProcess(args, 3, "inactive\n", "")
+        return subprocess.CompletedProcess(args, 1, "", "Cannot connect to the Docker daemon\n")
+    with patch("subprocess.run", side_effect=fake_sub):
+        with pytest.raises(storage_transaction.StorageRecoveryError, match="proxy runtime state"):
+            storage_transaction.reconcile_runtime(record)
 
 
 def test_config_publication_rollback_skips_error_when_native_proxy_inactive(cfg_env):
@@ -141,6 +158,8 @@ def test_config_publication_rollback_skips_error_when_native_proxy_inactive(cfg_
     def fake_run(args, **kwargs):
         if args[:2] == ["systemctl", "is-active"]:
             return CmdResult(3, "inactive\n", "")
+        if args[:2] == ["docker", "inspect"]:
+            return CmdResult(1, "", "Error: No such object: selfhost-nas-caddy\n")
         return CmdResult(1, "", "connection refused")
 
     from app.operations import serialized
@@ -152,6 +171,35 @@ def test_config_publication_rollback_skips_error_when_native_proxy_inactive(cfg_
         with pytest.raises(Exception, match="reload failed"):
             do_pub()
     assert storage_transaction.read()["phase"] == "rolled_back"
+
+
+def test_config_publication_rollback_raises_when_docker_state_undetermined(cfg_env):
+    cfg = HubConfig()
+    save_config(cfg)
+    caddy = stack_generator.get_caddyfile_path()
+    caddy.write_text(stack_generator.render_caddyfile(cfg))
+    for path, content in stack_generator.render_mount_guards(cfg).items():
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(content)
+
+    previous = cfg.model_copy(deep=True)
+    cfg.modules.filebrowser.backend_port = 8083
+
+    def fake_run(args, **kwargs):
+        if args[:2] == ["systemctl", "is-active"]:
+            return CmdResult(3, "inactive\n", "")
+        if args[:2] == ["docker", "inspect"]:
+            return CmdResult(1, "", "Cannot connect to the Docker daemon\n")
+        return CmdResult(1, "", "connection refused")
+
+    from app.operations import serialized
+    @serialized("settings")
+    def do_pub():
+        return config_publication.publish_configuration(cfg, previous)
+
+    with patch.object(stack_generator, "run_cmd", side_effect=fake_run):
+        with pytest.raises(storage_transaction.StorageRecoveryError, match="runtime recovery"):
+            do_pub()
 
 
 # ---------------------------------------------------------------------------
@@ -367,7 +415,7 @@ def test_capacity_guard_no_sqlite_spam_when_writers_stopped_and_ml_disabled(cfg_
     assert operation_history()["items"] == []
 
 
-def test_telegram_bot_stale_replay_group_run_backup_and_busy_handling(monkeypatch):
+def test_telegram_bot_stale_replay_group_run_backup_and_busy_handling(cfg_env, monkeypatch):
     cfg = HubConfig(
         notifications=NotificationsConfig(
             telegram_bot_token="123:ABC",

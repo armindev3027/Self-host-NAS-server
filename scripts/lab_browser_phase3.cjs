@@ -230,8 +230,37 @@ async function cleanupTempAdmin(browser, url, ownerAccount) {
     assert.equal(errors.length, 0, `JS errors observed: ${JSON.stringify(errors)}`);
     assert.equal(failed.length, 0, `Server >=500 errors observed: ${JSON.stringify(failed)}`);
 
+const reportMeta = JSON.parse(
+  execFileSync(
+    python,
+    [
+      '-c',
+      `
+import hashlib, json, pathlib, shlex, subprocess, sys
+sys.path.insert(0, 'scripts')
+import vm_lab as lab
+v = lab.state()
+files = sorted({str(p.relative_to(lab.REPO)).replace('\\\\', '/')
+                for base, pats in (('backend/app', ('*.py',)), ('frontend/src', ('*.ts', '*.tsx', '*.css')), ('deploy/systemd', ('*.service', '*.timer')))
+                for pat in pats for p in (lab.REPO / base).rglob(pat)}
+               | {'scripts/' + n for n in ('install.sh', 'install_recovery.py', 'proxy_migration.py', 'storage_recovery.py')}
+               | {'backend/requirements.lock', 'deploy/Caddyfile.template', 'deploy/docker-compose.yml'})
+prog = "import hashlib,json,pathlib; root=pathlib.Path('/opt/selfhost-nas'); files=" + repr(files) + "; print(json.dumps({n:hashlib.sha256((root/n).read_bytes()).hexdigest() for n in files if (root/n).is_file()}))"
+installed = json.loads(lab.ssh(v, 'python3 -c ' + shlex.quote(prog)).stdout)
+expected = {n: hashlib.sha256((lab.REPO / n).read_bytes()).hexdigest() for n in files}
+commit = subprocess.check_output(['git', 'rev-parse', 'HEAD'], cwd=lab.REPO, text=True).strip()
+print(json.dumps({'git_commit': commit, 'installed_source_match': installed == expected}))
+`,
+    ],
+    { cwd: repo, encoding: 'utf8' },
+  ),
+);
+
     const report = {
       passed: true,
+      git_commit: reportMeta.git_commit,
+      recorded_at_utc: new Date().toISOString(),
+      installed_source_match: reportMeta.installed_source_match,
       browser: browser.version(),
       visited_owner_pages: visitedOwner,
       visited_admin_pages: visitedAdmin,
