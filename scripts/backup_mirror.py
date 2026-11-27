@@ -153,7 +153,7 @@ def rsync_mirror(src: str, dst: str, backup_dir: str, excludes: list[str], log_f
         raise RuntimeError(f"Required backup source is missing: {src}")
     require_disjoint_paths(src, dst, backup_dir)
     before = _source_tree_digest(Path(src), excludes)
-    preview = ["rsync", "-a", "--checksum", "--dry-run", "--stats"]
+    preview = ["rsync", "-a", "--dry-run", "--stats"]
     for pattern in excludes:
         preview.extend(["--exclude", pattern])
     # Dry run does not create its destination. Parent existence is confirmed by
@@ -165,7 +165,7 @@ def rsync_mirror(src: str, dst: str, backup_dir: str, excludes: list[str], log_f
             ancestor = ancestor.parent
         preview_target = ancestor / f".nas-dry-run-{secrets.token_hex(8)}"
     preview.extend([src.rstrip("/") + "/", str(preview_target).rstrip("/") + "/"])
-    checked = run_process(preview, capture_output=True, text=True, timeout=600, env={**os.environ, "LC_ALL": "C"})
+    checked = run_process(preview, capture_output=True, text=True, timeout=3600, env={**os.environ, "LC_ALL": "C"})
     match = re.search(r"Total transferred file size:\s*([\d,]+) bytes", checked.stdout)
     if checked.returncode != 0 or not match:
         raise RuntimeError("Could not estimate required mirror space; no copy was started")
