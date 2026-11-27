@@ -1,5 +1,8 @@
 {
   "passed": true,
+  "git_commit": "81551a629a120000dae6beb651e374884fb3f3ab",
+  "recorded_at_utc": "2026-11-27T07:27:44.990Z",
+  "installed_source_match": true,
   "browser": "158.0.4370.33",
   "visited_owner_pages": [
     "Overview",
