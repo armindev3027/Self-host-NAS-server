@@ -38,7 +38,7 @@ cd Self-host-NAS-server
 sudo ./scripts/install.sh
 ```
 
-Run `./scripts/install.sh --check` first for a read-only platform check. Hardware-verified support in v1.0 is **Ubuntu 24.04 LTS and Debian 12 (x86-64)** on a booted systemd host; other distributions, ARM64 boards, and arbitrary non-standard host services are not yet hardware-tested. Python 3.11+ is required, and an ordinary application container is not an installation target.
+Run `./scripts/install.sh --check` first for a read-only platform check. VM-verified support in v1.0 covers **Ubuntu 24.04 LTS and Debian 12 (x86-64)** on a booted systemd host; bare-metal physical hardware matrices, other distributions, ARM64 boards, and arbitrary non-standard host services are not yet verified. Python 3.11+ is required, and an ordinary application container is not an installation target.
 
 `./scripts/install.sh --diagnose` provides machine-readable readiness diagnostics without installing packages or modifying storage. The installer uses the tested Linux dependency versions in `backend/requirements.lock`; updates to that lock need release validation.
 
