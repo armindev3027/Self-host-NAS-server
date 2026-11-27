@@ -1,7 +1,7 @@
 {
   "passed": true,
   "scenario": "debian-healthy",
-  "browser": "157.0.4341.60",
+  "browser": "158.0.4370.33",
   "fresh_profile": true,
   "real_ui_login": true,
   "navigation": [
