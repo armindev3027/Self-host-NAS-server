@@ -24,6 +24,7 @@ import urllib.request
 from pathlib import Path
 
 MARKER = ".nas-release-id"
+INSTALL_LOCK = Path("/run/selfhost-nas-install.lock")
 UNIT_NAME = re.compile(r"^[A-Za-z0-9_@.-]+\.(?:service|timer)(?:\.d/mounts\.conf)?$")
 
 
@@ -270,6 +271,10 @@ class Recovery:
         self._phase(record, "files_restored")
         return record
 
+    def activation_pending(self):
+        record = self.read()
+        return bool(record and record["phase"] not in ("committed", "rolled_back"))
+
     def recover(self, stop_services=True):
         record = self.read()
         if not record or record["phase"] in ("committed", "rolled_back"):
@@ -368,10 +373,15 @@ def state_directory():
 
 
 @contextlib.contextmanager
-def locks(state, install_fd=None, operation_fd=None):
+def locks(state, install_fd=None, operation_fd=None, *, operation_required=None):
     opened = []
     try:
-        for index, (path, inherited) in enumerate(((Path("/run/selfhost-nas-install.lock"), install_fd), (state / "operation.lock", operation_fd))):
+        for index, (path, inherited) in enumerate(((INSTALL_LOCK, install_fd), (state / "operation.lock", operation_fd))):
+            # With activation excluded by the first lock, a settled boot
+            # check is read-only. A service start may belong to a setup that
+            # already holds the operation lock while it waits on systemd.
+            if index == 1 and operation_required is not None and not operation_required():
+                break
             if inherited is None:
                 stream = path.open("a+b")
             else:
@@ -442,8 +452,9 @@ if __name__ == "__main__":
             manager.review(acknowledge_legacy_proxy=args.acknowledge_legacy_proxy)
         else:
             getattr(manager, args.action.replace("-", "_"))()
+    boot_probe = manager.activation_pending if args.boot and args.action == "recover" else None
     try:
-        with locks(state, args.install_fd, args.operation_fd):
+        with locks(state, args.install_fd, args.operation_fd, operation_required=boot_probe):
             execute()
     except ActiveInstaller:
         if not args.boot:

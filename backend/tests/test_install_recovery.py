@@ -122,6 +122,24 @@ def test_committed_release_is_not_rolled_back_after_reboot(activation):
     assert (app / "new.py").is_file() and (previous / "old.py").is_file()
 
 
+@pytest.mark.parametrize("settled", [True, False])
+def test_systemd_boot_probe_only_needs_operation_lock_for_pending_activation(activation, monkeypatch, settled):
+    module, manager, *_ = activation
+    monkeypatch.setattr(module, "INSTALL_LOCK", manager.state / "install.lock")
+    if settled:
+        manager.activate()
+        manager.publish_units()
+        manager.commit()
+    with (manager.state / "operation.lock").open("a+b") as setup_lock:
+        module.fcntl.flock(setup_lock, module.fcntl.LOCK_EX | module.fcntl.LOCK_NB)
+        if settled:
+            with module.locks(manager.state, operation_required=manager.activation_pending):
+                assert not manager.recover(stop_services=False)
+        else:
+            with pytest.raises(BlockingIOError), module.locks(manager.state, operation_required=manager.activation_pending):
+                pytest.fail("A pending activation must keep the operation lock requirement")
+
+
 def test_proxy_edit_or_damaged_recovery_helper_blocks_before_services(activation):
     module, manager, app, stage, previous, units = activation
     manager.activate()
