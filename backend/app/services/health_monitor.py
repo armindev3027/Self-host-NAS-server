@@ -34,6 +34,23 @@ def _last_backup_failed(cfg: HubConfig) -> tuple[bool, str]:
     return False, ""
 
 
+def _backup_quiescing_writers(cfg: HubConfig) -> set[str]:
+    """Return writer container names legitimately paused by an active backup lock."""
+    try:
+        state = operation_history(limit=1)
+    except Exception:
+        return set()
+    current = state.get("current") or {}
+    if not (state.get("busy") and current.get("status") == "running" and current.get("kind") in ("backup", "external_backup")):
+        return set()
+    writers: set[str] = set()
+    if cfg.modules.filebrowser.enabled:
+        writers.add(cfg.modules.filebrowser.container)
+    if cfg.modules.immich.enabled:
+        writers.add(cfg.modules.immich.server_container)
+    return writers
+
+
 def collect_system_alerts(
     cfg: HubConfig,
     mounts: list[dict[str, Any]],
@@ -176,8 +193,13 @@ def collect_system_alerts(
                 "detail_en": f"State: {proxy_state}",
                 "detail_fa": f"وضعیت فعلی: {proxy_state}",
             })
+    quiesced_writers = _backup_quiescing_writers(cfg)
     for cname in expected:
         c = c_map.get(cname)
+        if cname in quiesced_writers and c and c.get("state") == "exited":
+            status_txt = str(c.get("status") or "")
+            if status_txt.startswith(("Exited (0)", "Exited (143)")):
+                continue
         if not c or c["state"] != "running" or not c["healthy"]:
             alerts.append({
                 "code": f"container_down_{cname}",

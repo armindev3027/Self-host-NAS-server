@@ -598,3 +598,53 @@ def test_storage_guard_handles_coordination_unavailable(monkeypatch):
     monkeypatch.setattr(mod, "operation_history", lambda: (_ for _ in ()).throw(CoordinationUnavailable("db locked")))
     with pytest.raises(CoordinationUnavailable):
         mod.check_storage(HubConfig(), "live")
+
+
+def test_health_monitor_suppresses_only_clean_quiesced_writers_during_active_backup(cfg_env, monkeypatch, tmp_path):
+    sys_dir = tmp_path / "systemd"
+    sys_dir.mkdir(exist_ok=True)
+    (sys_dir / "selfhost-nas-proxy.service").write_text("[Unit]\n")
+    monkeypatch.setenv("SELFHOST_NAS_SYSTEMD_DIR", str(sys_dir))
+
+    cfg = HubConfig()
+    cfg.modules.mirror_backup.enabled = False
+    cfg.modules.filebrowser.enabled = True
+    cfg.modules.immich.enabled = True
+
+    containers_clean_paused = [
+        {"name": "filebrowser", "state": "exited", "status": "Exited (0) 4 minutes ago", "healthy": False},
+        {"name": "immich-server", "state": "exited", "status": "Exited (143) 4 minutes ago", "healthy": False},
+        {"name": "immich-postgres", "state": "running", "status": "Up 2 hours (healthy)", "healthy": True},
+    ]
+
+    with (
+        patch("app.services.health_monitor.run_cmd", return_value=CmdResult(0, "active\n", "")),
+        patch("app.services.health_monitor.operation_history", return_value={"busy": True, "current": {"kind": "backup", "status": "running"}}),
+    ):
+        alerts = health_monitor.collect_system_alerts(cfg, mounts=[], smart=[], containers=containers_clean_paused)
+        assert not any(a["code"].startswith("container_down_") for a in alerts)
+
+        containers_pg_down = [
+            *containers_clean_paused[:2],
+            {"name": "immich-postgres", "state": "exited", "status": "Exited (0) 1 minute ago", "healthy": False},
+        ]
+        alerts_pg = health_monitor.collect_system_alerts(cfg, mounts=[], smart=[], containers=containers_pg_down)
+        assert {a["code"] for a in alerts_pg if a["code"].startswith("container_down_")} == {"container_down_immich-postgres"}
+
+        containers_crashed = [
+            {"name": "filebrowser", "state": "exited", "status": "Exited (137) 1 minute ago", "healthy": False},
+            containers_clean_paused[1],
+            containers_clean_paused[2],
+        ]
+        alerts_crash = health_monitor.collect_system_alerts(cfg, mounts=[], smart=[], containers=containers_crashed)
+        assert {a["code"] for a in alerts_crash if a["code"].startswith("container_down_")} == {"container_down_filebrowser"}
+
+    with (
+        patch("app.services.health_monitor.run_cmd", return_value=CmdResult(0, "active\n", "")),
+        patch("app.services.health_monitor.operation_history", return_value={"busy": False, "current": None}),
+    ):
+        alerts_idle = health_monitor.collect_system_alerts(cfg, mounts=[], smart=[], containers=containers_clean_paused)
+        assert {a["code"] for a in alerts_idle if a["code"].startswith("container_down_")} == {
+            "container_down_filebrowser",
+            "container_down_immich-server",
+        }
