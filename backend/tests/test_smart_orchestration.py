@@ -127,6 +127,18 @@ def test_default_immich_profile_does_not_impose_an_automatic_hard_limit():
     assert "mem_limit:" not in rendered
 
 
+def test_six_gib_host_offers_immich_without_local_ml_or_an_automatic_memory_cap():
+    memory = {"ram_total": 5925 * 1024**2, "ram_total_h": "5.79 GiB", "swap_total": 1024**3}
+    with (
+        patch("app.services.hardware_profiler.read_mem_and_swap", return_value=memory),
+        patch("app.services.hardware_profiler.run_cmd", return_value=CmdResult(0, "", "")),
+    ):
+        profile = get_hardware_profile()
+    assert profile["immich_recommended"]
+    assert not profile["ml_recommended"]
+    assert profile["recommended_immich_mem_mb"] == 0
+
+
 def test_health_monitor_alerts_and_archive_restore_security(tmp_path: Path, client: TestClient) -> None:
     bk = tmp_path / "bk"
     live = tmp_path / "live"
