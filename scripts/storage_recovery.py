@@ -13,6 +13,28 @@ if source.is_dir():
 import storage_transaction as transaction
 
 
+def recover_storage(state_parent, *, boot):
+    state_parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+    with (state_parent / 'operation.lock').open('a+b') as lock:
+        try:
+            fcntl.flock(lock.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            # The first start of Samba may follow a completed publication
+            # while the initiating API request still holds the operation lock.
+            if boot:
+                record = transaction.read()
+                if not record or record['phase'] != 'prepared':
+                    return
+            raise SystemExit("Another NAS operation is active; storage recovery deferred") from None
+        record = transaction.read()
+        if not record or record['phase'] != 'prepared':
+            return
+        if transaction.recover(reconcile=None if boot else transaction.reconcile_runtime):
+            if boot:
+                subprocess.run(['systemctl', 'daemon-reload'], check=True, timeout=20)
+            print('Previous storage configuration restored; no data files or services were started. Review the interrupted operation.')
+
+
 def main(*, boot=False):
     if os.geteuid() != 0:
         raise RuntimeError('Storage recovery requires OS root')
@@ -36,22 +58,7 @@ def main(*, boot=False):
                 if name in os.environ and os.environ[name]!=value:
                     raise RuntimeError('Recovery paths differ from the installed services')
                 os.environ[name]=value
-    state_parent = transaction.state_path().parent
-    state_parent.mkdir(parents=True, exist_ok=True, mode=0o700)
-    # The same lock protects application operations and their surviving child
-    # processes. Never recover over an active writer or installer.
-    with (state_parent / 'operation.lock').open('a+b') as lock:
-        try:
-            fcntl.flock(lock.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except BlockingIOError:
-            raise SystemExit("Another NAS operation is active; storage recovery deferred") from None
-        record = transaction.read()
-        if not record or record['phase'] != 'prepared':
-            return
-        if transaction.recover(reconcile=None if boot else transaction.reconcile_runtime):
-            if boot:
-                subprocess.run(['systemctl', 'daemon-reload'], check=True, timeout=20)
-            print('Previous storage configuration restored; no data files or services were started. Review the interrupted operation.')
+    recover_storage(transaction.state_path().parent, boot=boot)
 
 
 if __name__ == '__main__':

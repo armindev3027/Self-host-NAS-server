@@ -1,4 +1,5 @@
 import hashlib
+import importlib.util
 import json
 import os
 import subprocess
@@ -13,6 +14,27 @@ from app.config import HubConfig, load_config, recover_storage_config, save_conf
 from app.operations import Operation, operation_history
 from app.services import storage_transaction as transaction
 from .conftest import CSRF_HEADERS
+
+
+@pytest.mark.skipif(os.name != "posix", reason="Linux systemd recovery")
+@pytest.mark.parametrize("boot,phase,allowed", [(True, "committed", True), (True, "prepared", False), (False, "committed", False)])
+def test_storage_boot_check_releases_only_settled_contended_state(tmp_path, monkeypatch, boot, phase, allowed):
+    import fcntl
+
+    script = Path(__file__).resolve().parents[2] / "scripts/storage_recovery.py"
+    monkeypatch.setitem(sys.modules, "storage_transaction", transaction)
+    spec = importlib.util.spec_from_file_location("storage_recovery_check", script)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    monkeypatch.setattr(transaction, "read", lambda: {"phase": phase})
+    with (tmp_path / "operation.lock").open("a+b") as setup_lock, patch.object(transaction, "recover") as write:
+        fcntl.flock(setup_lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        if allowed:
+            module.recover_storage(tmp_path, boot=boot)
+        else:
+            with pytest.raises(SystemExit, match="storage recovery deferred"):
+                module.recover_storage(tmp_path, boot=boot)
+    write.assert_not_called()
 
 
 def fixture_files(cfg_env):
