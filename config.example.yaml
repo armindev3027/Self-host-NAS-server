@@ -34,7 +34,7 @@ modules:
     port: 2283
     upload_subpath: "immich/upload"
     ml_enabled: true
-    memory_limit_mb: 0    # 0 = unrestricted; set automatically on low-RAM setups
+    memory_limit_mb: 0    # 0 = leave the Immich container memory limit unset
     managed_by_hub: false
     postgres_container: "immich-postgres"
     server_container: "immich-server"

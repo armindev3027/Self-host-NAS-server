@@ -106,7 +106,7 @@ def test_stack_manifests_and_mount_guards(tmp_path: Path, cfg_env: Path) -> None
         manifests = write_stack_manifests(cfg, hw={"tier": "minimal", "recommended_immich_mem_mb": 1536})
     im_txt = manifests["immich"].read_text(encoding="utf-8")
     assert "immich-machine-learning:" not in im_txt
-    assert "mem_limit:" in im_txt
+    assert "mem_limit: 2048m" in im_txt
     assert (manifests["immich"].parent / ".env").is_file()
 
     fb_cfg = render_filebrowser_config_yaml(cfg)
@@ -118,6 +118,13 @@ def test_stack_manifests_and_mount_guards(tmp_path: Path, cfg_env: Path) -> None
     sys_dir = Path(cfg_env).parent / "systemd"
     assert (sys_dir / "docker.service.d" / "mounts.conf").is_file()
     assert (sys_dir / "nas-mirror.service.d" / "mounts.conf").is_file()
+
+
+def test_default_immich_profile_does_not_impose_an_automatic_hard_limit():
+    cfg = HubConfig()
+    cfg.modules.immich.ml_enabled = False
+    rendered = render_immich_compose(cfg, {"tier": "balanced", "recommended_immich_mem_mb": 2048})
+    assert "mem_limit:" not in rendered
 
 
 def test_health_monitor_alerts_and_archive_restore_security(tmp_path: Path, client: TestClient) -> None:

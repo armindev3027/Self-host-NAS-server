@@ -136,27 +136,22 @@ def get_hardware_profile() -> dict[str, Any]:
     docker_ready = docker_deployment_ready()
     listeners = _check_listening_ports([80, 445, 2283, 8082, 8090])
 
-    if ram_gb < 3.0:
+    # Linux reports usable RAM after its reservation, slightly below the
+    # installed 4/8 GiB figures. Keep the vendor default container limits.
+    immich_recommended = ram_gb >= 3.75
+    ml_recommended = ram_gb >= 7.5
+    if not immich_recommended:
         tier = "minimal"
-        immich_recommended = False
-        ml_recommended = False
-        rec_mem_mb = 1536
-        summary_en = f"Minimal RAM ({mem['ram_total_h']}) detected: FileBrowser + Samba run effortlessly; disable local Immich ML or add 2–4 GB swap if enabling Immich."
-        summary_fa = f"رم محدود ({mem['ram_total_h']}) شناسایی شد: مدیریت فایل و اشتراک شبکه بسیار روان اجرا می‌شوند؛ برای Immich پیشنهاد می‌شود پردازش هوش مصنوعی (ML) خاموش بماند یا ۲ تا ۴ گیگابایت Swap فعال شود."
-    elif ram_gb < 7.0:
+        summary_en = f"Detected {mem['ram_total_h']} of usable RAM. FileBrowser and Samba are suggested for this host."
+        summary_fa = f"{mem['ram_total_h']} رم قابل استفاده شناسایی شد. برای این میزبان FileBrowser و Samba پیشنهاد می‌شوند."
+    elif not ml_recommended:
         tier = "balanced"
-        immich_recommended = True
-        ml_recommended = True
-        rec_mem_mb = 2048
-        summary_en = f"Balanced host ({mem['ram_total_h']} RAM, {cpu_cores} cores): Full stack supported with tuned container memory limits and 1 ML worker."
-        summary_fa = f"سخت‌افزار متعادل ({mem['ram_total_h']} رم، {cpu_cores} هسته): تمام سرویس‌ها با محدودیت بهینه رم کانتینرها و ۱ هسته ML به‌خوبی اجرا می‌شوند."
+        summary_en = f"Detected {mem['ram_total_h']} of usable RAM. Start Immich with local machine learning disabled."
+        summary_fa = f"{mem['ram_total_h']} رم قابل استفاده شناسایی شد. برای شروع Immich، پردازش هوش مصنوعی محلی خاموش بماند."
     else:
         tier = "full"
-        immich_recommended = True
-        ml_recommended = True
-        rec_mem_mb = 0
-        summary_en = f"High-capacity host ({mem['ram_total_h']} RAM, {cpu_cores} cores): Full stack ready with unrestricted performance."
-        summary_fa = f"سخت‌افزار قدرتمند ({mem['ram_total_h']} رم، {cpu_cores} هسته): تمام سرویس‌ها بدون محدودیت منابع قابل اجرا هستند."
+        summary_en = f"Detected {mem['ram_total_h']} of usable RAM. This host meets the recommendation for Immich with local machine learning."
+        summary_fa = f"{mem['ram_total_h']} رم قابل استفاده شناسایی شد. این میزبان رم پیشنهادی برای Immich همراه پردازش هوش مصنوعی محلی را دارد."
 
     advisories: list[dict[str, str]] = []
     if ram_gb < 6.0 and mem["swap_total"] < 512 * 1024 * 1024:
@@ -165,8 +160,8 @@ def get_hardware_profile() -> dict[str, Any]:
             "severity": "warn",
             "title_en": "No swap configured on low/medium-RAM host",
             "title_fa": "حافظه Swap روی سرور فعال نیست",
-            "detail_en": "Creating a 2 GB swap file prevents out-of-memory kills during Immich photo indexing.",
-            "detail_fa": "ساخت یک فایل Swap دو گیگابایتی جلوی کرش ناگهانی کانتینرها هنگام پردازش عکس‌ها را می‌گیرد.",
+            "detail_en": "Swap can provide extra headroom under host memory pressure.",
+            "detail_fa": "Swap در زمان کمبود حافظهٔ میزبان فضای موقت بیشتری فراهم می‌کند.",
             "command_hint": "sudo fallocate -l 2G /swapfile && sudo chmod 600 /swapfile && sudo mkswap /swapfile && sudo swapon /swapfile",
         })
     if not docker_ready:
@@ -212,7 +207,7 @@ def get_hardware_profile() -> dict[str, Any]:
         "listening_ports": listeners,
         "immich_recommended": immich_recommended,
         "ml_recommended": ml_recommended,
-        "recommended_immich_mem_mb": rec_mem_mb,
+        "recommended_immich_mem_mb": 0,
         "summary_en": summary_en,
         "summary_fa": summary_fa,
         "advisories": advisories,

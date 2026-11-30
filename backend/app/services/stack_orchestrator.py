@@ -249,7 +249,7 @@ def render_filebrowser_compose(cfg: HubConfig) -> str:
 def render_immich_compose(cfg: HubConfig, hw: dict[str, Any]) -> str:
     live = cfg.storage.live_path.rstrip("/\\")
     im = cfg.modules.immich
-    mem_mb = im.memory_limit_mb or hw.get("recommended_immich_mem_mb", 0)
+    mem_mb = im.memory_limit_mb
     workers = "1" if hw.get("tier") in ("minimal", "balanced") else "2"
 
     lines = [
@@ -274,7 +274,8 @@ def render_immich_compose(cfg: HubConfig, hw: dict[str, Any]) -> str:
     if im.ml_enabled:
         lines.append("      IMMICH_MACHINE_LEARNING_URL: http://immich-machine-learning:3003")
     if mem_mb:
-        lines.append(f"    mem_limit: {max(768, int(mem_mb * 0.55))}m")
+        server_mem_mb = max(768, int(mem_mb * 0.55)) if im.ml_enabled else mem_mb
+        lines.append(f"    mem_limit: {server_mem_mb}m")
     lines.extend([
         "    depends_on:",
         "      - redis",
