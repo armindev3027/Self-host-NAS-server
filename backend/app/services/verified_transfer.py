@@ -106,7 +106,7 @@ def _idle(source: Path, destination: Path, *, allow_stopped_containers: bool = F
         raise TransferError("Stop Samba before copying previous data, so network clients cannot change the files", "transfer_samba_active")
 
 
-def build_transfer_plan(cfg: HubConfig, source_raw: str, parent_raw: str, name: str, *, allow_stopped_containers: bool = False) -> dict:
+def build_transfer_plan(cfg: HubConfig, source_raw: str, parent_raw: str, name: str, *, allow_stopped_containers: bool = False, guard_parent: bool = False) -> dict:
     if not name or name in (".", "..") or len(name) > 64 or any(c in name for c in '/\\\r\n\x00:'):
         raise TransferError("Choose a simple new folder name without path separators")
     if not Path(source_raw).is_absolute() or not Path(parent_raw).is_absolute():
@@ -139,7 +139,7 @@ def build_transfer_plan(cfg: HubConfig, source_raw: str, parent_raw: str, name: 
     os_fallback = cfg.storage.single_disk_mode and Path(cfg.storage.live_path).resolve() == Path("/srv/selfhost-nas").resolve() and parent.is_relative_to(Path("/srv/selfhost-nas").resolve())
     if not storage_pool_available(str(parent)) and not (os_fallback and storage_pool_available(cfg.storage.live_path, single_disk=True)):
         raise TransferError("The destination data filesystem is unavailable or unsupported", "transfer_storage_unavailable")
-    _idle(source, destination, allow_stopped_containers=allow_stopped_containers)
+    _idle(source, parent if guard_parent else destination, allow_stopped_containers=allow_stopped_containers)
     entries = inventory(source)
     size = sum(e["signature"][3] for e in entries if not e["directory"])
     os_allowance = cfg.storage.system_reserve_gb * GIB if parent.stat().st_dev == Path(parent.anchor).stat().st_dev else 0

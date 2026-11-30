@@ -98,6 +98,24 @@ def test_low_space_and_overlapping_paths_are_rejected_before_writes(sample, monk
         transfer.build_transfer_plan(sample.cfg, str(sample.source), str(sample.source), "Inside")
 
 
+def test_parent_scope_rejects_recovery_beside_an_active_mount_before_creating_output(sample, monkeypatch):
+    protected = sample.parent / "active-app"
+    protected.mkdir()
+    container = {"Mounts": [{"Source": str(protected)}], "State": {"Running": True}}
+
+    def commands(argv, **kwargs):
+        if argv[0] == "systemctl":
+            return CmdResult(3, "inactive", "")
+        return CmdResult(0, json.dumps([container]) if argv[1] == "inspect" else "testcontainer", "")
+
+    monkeypatch.setattr(transfer, "run_cmd", commands)
+    assert plan_for(sample)["destination"] == str(sample.parent / "Imported")
+    with pytest.raises(transfer.TransferError, match="existing container"):
+        transfer.build_transfer_plan(sample.cfg, str(sample.source), str(sample.parent), "Recovered",
+                                     allow_stopped_containers=True, guard_parent=True)
+    assert not (sample.parent / "Recovered").exists()
+
+
 def test_corrupted_destination_fails_and_retains_both_copies(sample, monkeypatch):
     plan = plan_for(sample)
     original_hash = transfer._hash_file

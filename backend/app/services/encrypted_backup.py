@@ -353,7 +353,9 @@ def _inspect_snapshot(cfg,bundle,locator,password,*,deep):
 
 def preview_encrypted_restore(cfg, source, parent, name, password):
     inspected=inspect_encrypted(cfg,source,password,deep=False)
-    plan=build_transfer_plan(cfg,source,parent,name,allow_stopped_containers=True)
+    # Encrypted recovery watches the whole chosen parent while Restic writes.
+    # Report active mounts under that parent in the preview before any writes.
+    plan=build_transfer_plan(cfg,source,parent,name,allow_stopped_containers=True,guard_parent=True)
     require_capacity(cfg,parent,inspected['bytes']+64*1024**2)
     fingerprint={'locator':inspected['locator'],'destination':plan['destination'],'source_fs':inspected['identity'],
                  'target_fs':plan['_target_fs'],'config':cfg.model_dump(mode='json')}
