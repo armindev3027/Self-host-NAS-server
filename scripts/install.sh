@@ -250,7 +250,10 @@ echo "[2/7] Ensuring Docker Engine & Compose plugin..."
 if ! command -v docker >/dev/null 2>&1; then
   DEBIAN_FRONTEND=noninteractive apt_get install -y -qq docker.io || fail "Install a supported local Docker Engine and retry."
 fi
-systemctl enable --now docker
+systemctl enable docker
+if ! systemctl is-active --quiet docker; then
+  systemctl start docker
+fi
 if ! python3 "$CHECK_SCRIPT" --compose; then
   DEBIAN_FRONTEND=noninteractive apt_get install -y -qq docker-compose-plugin ||
     DEBIAN_FRONTEND=noninteractive apt_get install -y -qq docker-compose-v2 ||
