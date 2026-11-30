@@ -41,7 +41,7 @@ def _probe(*argv):
 
 
 def _version(output):
-    match = re.fullmatch(r"v?(\d+)\.(\d+)(?:\.(\d+))?(?:[-+][\w.+-]+)?", output or "")
+    match = re.fullmatch(r"v?(\d+)\.(\d+)(?:\.(\d+))?(?:[-+][\w.+~:-]+)?", output or "")
     if not match:
         return None
     return tuple(int(part or "0") for part in match.groups())
@@ -252,7 +252,7 @@ def collect_checks():
           scope="configured" if compose_needed else "feature", version=compose)
     host_node, node = host_build()
     check("web_build", "Web build", "ready" if host_node else "optional",
-          "Compatible local Node.js and npm were found." if host_node else "The installer can build with its Node 22 container.",
+          "Compatible local Node.js and npm were found." if host_node else "The installer can build with pinned Node 22 artifacts.",
           scope="feature", version=node)
 
     for port in (80, 8090, 443) if features.get("caddy_https") is True else (80, 8090):

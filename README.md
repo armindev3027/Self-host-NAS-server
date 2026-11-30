@@ -30,7 +30,7 @@ Windows / macOS   ─▶ Port 445        Samba LAN Shares
 
 ## Quick Start (Ubuntu 24.04+ / Debian 12+)
 
-One command installs the base packages and Docker Engine, builds the Web UI using compatible local Node 20.19+/22.12+ or a temporary Node 22 container, and starts the Hub. The installer also attempts to provision the optional Samba, Avahi and Compose packages from the host's repositories.
+One command installs the base packages and Docker Engine, builds the web UI, and starts the Hub. A compatible local Node 20.19+/22.12+ is used when available. Otherwise the installer uses a pinned Node image, with a checksum-verified Node.js download as a fallback. The installer also attempts to provision the optional Samba, Avahi and Compose packages from the host's repositories.
 
 ```bash
 git clone https://github.com/armindev3027/Self-host-NAS-server.git
@@ -58,7 +58,7 @@ The public HTTP gateway runs as a dedicated unprivileged account and sends valid
 
 External backup defaults to standard Restic encryption, confirms that the recovery passphrase has been saved, and in v1.0 provides **Staged Recovery** (restoring and verifying files, configs, and DB snapshots into a fresh folder; automated one-click live host/passdb activation is planned for a future release). Same-disk partitions do not qualify as independent backup storage. The scheduled mirror stops verified managed writers, verifies file contents and tracks complete generations; a failed or interrupted run is never presented as a completed generation. See [encrypted recovery](docs/ENCRYPTED_BACKUP.md), [scheduled backups](docs/SCHEDULED_BACKUP.md) and [independent FileBrowser accounts](docs/FILEBROWSER_PROFILE.md).
 
-The management proxy runs as a separate non-root systemd service so the dashboard remains reachable when data-disk guards stop Docker. Installation extracts a pinned Caddy binary from the official image; the proxy has no Docker runtime dependency. New Immich deployments use a fixed v3.4.2 profile with the current `/data` media layout. Older or unverified Immich installations are kept intact and require a separate verified version migration before deployment/update. See [observed tests and remaining gates](docs/VALIDATION.md).
+The management proxy runs as a separate non-root systemd service so the dashboard remains reachable when data-disk guards stop Docker. The installer takes Caddy from a pinned image or verifies the official release archive checksum. The proxy has no Docker runtime dependency. New Immich deployments use a fixed v3.4.2 profile with the current `/data` media layout. Older or unverified Immich installations are kept intact and require a separate verified version migration before deployment/update. See [observed tests and remaining gates](docs/VALIDATION.md).
 
 Upgrades use durable release IDs and an independent boot recovery service for interrupted directory swaps. Run the installer from a separate source checkout. `sudo bash ./scripts/install.sh --recover` provides explicit OS-root installer recovery/review; it does not resume data services or mark interrupted work successful. See [activation recovery and its boundaries](docs/INSTALL_RECOVERY.md).
 
