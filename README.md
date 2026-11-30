@@ -32,6 +32,13 @@ Windows / macOS   ─▶ Port 445        Samba LAN Shares
 
 One command installs the base packages and Docker Engine, builds the web UI, and starts the Hub. A compatible local Node 20.19+/22.12+ is used when available. Otherwise the installer uses a pinned Node image, with a checksum-verified Node.js download as a fallback. The installer also attempts to provision the optional Samba, Avahi and Compose packages from the host's repositories.
 
+On a minimal image, install Git first if `git --version` is unavailable.
+
+```bash
+sudo apt-get update
+sudo apt-get install -y git
+```
+
 ```bash
 git clone https://github.com/armindev3027/Self-host-NAS-server.git
 cd Self-host-NAS-server

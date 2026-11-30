@@ -42,6 +42,12 @@ def test_low_staging_space_and_unsupported_arch_are_reported(checker, monkeypatc
     assert not checks["staging_space"]["ok"] and not checks["architecture"]["ok"]
 
 
+def test_compose_accepts_the_ubuntu_packaged_version_suffix(checker, monkeypatch):
+    version = "2.40.3+ds1-0ubuntu1~24.04.1"
+    monkeypatch.setattr(checker, "_probe", lambda *args: version)
+    assert checker.compose_version() == version
+
+
 def test_platform_check_never_invokes_package_or_service_mutations(checker, monkeypatch):
     commands = []
     monkeypatch.setattr(checker.shutil, "which", lambda _: "/usr/bin/docker")
