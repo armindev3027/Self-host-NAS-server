@@ -391,6 +391,26 @@ def _set_deploy_status(phase: str, message: str, error: str | None = None) -> No
             _DEPLOY_STATE["error"] = error
 
 
+def _wait_for_app_health(container: str, timeout: float = 180) -> None:
+    deadline = time.monotonic() + timeout
+    observed = "unavailable"
+    while time.monotonic() < deadline:
+        state = run_cmd(
+            ["docker", "inspect", "--format",
+             "{{.State.Status}} {{if .State.Health}}{{.State.Health.Status}}{{else}}no-healthcheck{{end}}",
+             "--", container],
+            timeout=5,
+        )
+        if state.returncode == 0:
+            observed = state.stdout.strip()
+            if observed == "running healthy":
+                return
+            if observed == "running no-healthcheck":
+                break
+        time.sleep(min(2, max(0, deadline - time.monotonic())))
+    raise RuntimeError(f"Health was not confirmed for {container} ({observed}). Check the container logs in Services.")
+
+
 def _reconcile_worker(cfg: HubConfig, force_hub_manage: bool) -> None:
     results: dict[str, str] = {}
     try:
@@ -437,6 +457,9 @@ def _reconcile_worker(cfg: HubConfig, force_hub_manage: bool) -> None:
                 )
                 if up.returncode != 0:
                     raise RuntimeError(up.stderr.strip() or f"Failed to deploy {key}")
+                _set_deploy_status(key, f"Waiting for {key} to become healthy")
+                container = cfg.modules.immich.server_container if key == "immich" else cfg.modules.filebrowser.container
+                _wait_for_app_health(container)
                 getattr(cfg.modules, key).managed_by_hub = True
                 results[key] = "deployed"
 

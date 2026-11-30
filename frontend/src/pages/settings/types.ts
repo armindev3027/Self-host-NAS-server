@@ -1,7 +1,7 @@
 import type { AccentColor, Lang, ThemeMode } from "../../api/types";
 
 export interface SettingsPayload {
-  app: { name: string; language: Lang; theme: ThemeMode; accent?: AccentColor };
+  app: { name: string; language: Lang; theme: ThemeMode; accent?: AccentColor; trusted_networks?: string[] };
   storage: {
     backup_path?: string;
     disk_warn_pct?: number;

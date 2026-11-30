@@ -98,3 +98,23 @@ def test_sigterm_exit_143_is_treated_as_clean_stop_and_resumed():
         with quiet.quiet_writers(cfg,['/live/CloudData'],'/backup'):
             assert not row['State']['Running'] and not state['samba']
         assert row['State']['Running'] and state['samba']
+
+
+def test_only_confirmed_pauses_are_published_during_the_operation(tmp_path, monkeypatch):
+    from app.operations import operation_history, serialized
+
+    monkeypatch.setenv("SELFHOST_NAS_STATE_DIR", str(tmp_path))
+
+    @serialized("backup")
+    def run(cfg, row, initially_running):
+        with quiet.quiet_writers(cfg, ["/live/CloudData"], "/backup"):
+            current = operation_history()["current"]
+            if initially_running:
+                assert current["result"] == {"paused_writers": {cfg.modules.filebrowser.container: row["Id"]}}
+            else:
+                assert current["result"] is None
+
+    for running in (True, False):
+        with fixture_writer(running=running) as (cfg, row, _):
+            run(cfg, row, running)
+            assert operation_history()["current"] is None

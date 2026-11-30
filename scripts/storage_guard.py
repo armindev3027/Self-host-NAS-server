@@ -8,7 +8,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "backend"))
 from app.config import load_config
 from app.operations import CoordinationUnavailable, operation_history
 from app.services.capacity_guard import require_capacity
-from app.services.protected_storage import filesystem_location, storage_pool_available
+from app.services.protected_storage import filesystem_location, storage_pool_available, unregistered_pool_roles
 from app.services.storage_transaction import require_settled, StorageRecoveryError
 
 
@@ -16,6 +16,9 @@ def check_storage(cfg, role):
     require_settled()
     if operation_history()["needs_review"]:
         raise ValueError("An interrupted operation requires owner review; data writers remain stopped while management stays available")
+    pending = unregistered_pool_roles(cfg)
+    if pending:
+        raise ValueError(f"Confirm the original disks in Storage before starting data services: {', '.join(pending)}")
     if not cfg.app.wizard_completed and not any((cfg.storage.live_filesystem_uuid,cfg.storage.pc_data_filesystem_uuid,cfg.storage.backup_filesystem_uuid)):
         return  # Initial setup and the control plane must remain reachable.
     roles = ["live"]

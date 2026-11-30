@@ -58,7 +58,14 @@ def validate_storage_selection(live: str, pc: str = "", backup: str = "", *, sin
         if not exact_mount and not storage_pool_available(raw, single_disk=subpool, allow_create=True):
             raise ValueError(f"Storage pool is not mounted: {raw}")
     if mirror:
-        if not backup or not check_backup_isolation(live, backup)["isolated"]:
+        # A validated proposal can create a new directory inside an existing
+        # pool. Resolve its confirmed mount before testing physical separation.
+        live_source = live
+        if not Path(live).exists():
+            location = filesystem_location(live)
+            if location:
+                live_source = location["mount"]
+        if not backup or not check_backup_isolation(live_source, backup)["isolated"]:
             raise ValueError("Mirror backup requires a mounted pool on a separate physical disk")
 
 

@@ -112,6 +112,14 @@ def _check_listening_ports(ports: list[int]) -> dict[int, str]:
     return found
 
 
+def docker_deployment_ready() -> bool:
+    if run_cmd(["docker", "info"], timeout=4).returncode != 0:
+        return False
+    compose = run_cmd(["docker", "compose", "version", "--short"], timeout=4)
+    version = re.match(r"v?(\d+)\.", compose.stdout.strip())
+    return bool(compose.returncode == 0 and version and int(version[1]) >= 2)
+
+
 def get_hardware_profile() -> dict[str, Any]:
     """Inspect host CPU, RAM, swap, rootfs space, Docker presence, and port readiness."""
     mem = read_mem_and_swap()
@@ -125,8 +133,7 @@ def get_hardware_profile() -> dict[str, Any]:
     except OSError:
         pass
 
-    docker_ok = run_cmd(["docker", "info"], timeout=4).returncode == 0
-    compose_ok = run_cmd(["docker", "compose", "version"], timeout=4).returncode == 0
+    docker_ready = docker_deployment_ready()
     listeners = _check_listening_ports([80, 445, 2283, 8082, 8090])
 
     if ram_gb < 3.0:
@@ -162,14 +169,14 @@ def get_hardware_profile() -> dict[str, Any]:
             "detail_fa": "ساخت یک فایل Swap دو گیگابایتی جلوی کرش ناگهانی کانتینرها هنگام پردازش عکس‌ها را می‌گیرد.",
             "command_hint": "sudo fallocate -l 2G /swapfile && sudo chmod 600 /swapfile && sudo mkswap /swapfile && sudo swapon /swapfile",
         })
-    if not docker_ok or not compose_ok:
+    if not docker_ready:
         advisories.append({
             "code": "docker_missing",
             "severity": "error",
             "title_en": "Docker or Compose plugin not active",
             "title_fa": "سرویس Docker یا افزونه Compose فعال نیست",
-            "detail_en": "Immich, FileBrowser, and Caddy require Docker Engine and docker compose v2.",
-            "detail_fa": "سرویس‌های Immich، FileBrowser و Caddy به Docker فعال نیاز دارند.",
+            "detail_en": "Deploying Immich and FileBrowser requires Docker Engine and Compose v2 or newer.",
+            "detail_fa": "راه‌اندازی Immich و FileBrowser به Docker و افزونهٔ Compose نسخهٔ ۲ یا جدیدتر نیاز دارد.",
             "command_hint": "sudo systemctl enable --now docker",
         })
     native_proxy_active = (
@@ -201,7 +208,7 @@ def get_hardware_profile() -> dict[str, Any]:
         **read_power_and_thermal(),
         "root_free": root_free,
         "root_free_h": fmt_bytes(root_free),
-        "docker_ready": docker_ok and compose_ok,
+        "docker_ready": docker_ready,
         "listening_ports": listeners,
         "immich_recommended": immich_recommended,
         "ml_recommended": ml_recommended,

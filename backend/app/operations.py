@@ -133,9 +133,9 @@ def _row(row) -> dict[str, Any]:
 
 
 class Operation:
-    def __init__(self, kind: str, *, inherited_fd: int | None = None):
+    def __init__(self, kind: str, *, inherited_fd: int | None = None, operation_id: str | None = None):
         self.lock = _HostLock(inherited_fd)
-        self.id = uuid.uuid4().hex
+        self.id = operation_id or uuid.uuid4().hex
         self.kind = kind
         self.deferred = False
         self.pending_failure: str | None = None
@@ -162,6 +162,16 @@ class Operation:
             if not self.closed:
                 with _database() as db:
                     db.execute("UPDATE operations SET phase=?, updated_at=? WHERE id=? AND status='running'", (phase, time.time(), self.id))
+
+    def record_paused_writers(self, writers: dict[str, str]):
+        """Publish confirmed container identities while this backup owns the lock."""
+        with self._finish_lock:
+            if not self.closed:
+                with _database() as db:
+                    db.execute(
+                        "UPDATE operations SET result=? WHERE id=? AND status='running'",
+                        (json.dumps({"paused_writers": writers}), self.id),
+                    )
 
     def finish(self, error: str | None = None, result: Any = None):
         with self._finish_lock:
@@ -337,18 +347,25 @@ def acknowledge_interruption(operation_id: str, username: str):
         held.close()
 
 
-def register_external_operation(kind: str, inherited_fd: int) -> str:
-    operation = Operation(kind, inherited_fd=inherited_fd)
+def register_external_operation(kind: str, inherited_fd: int, operation_id: str | None = None) -> str:
+    if operation_id is not None and uuid.UUID(hex=operation_id).hex != operation_id:
+        raise ValueError("Invalid external operation ID")
+    operation = Operation(kind, inherited_fd=inherited_fd, operation_id=operation_id)
     operation.lock.close()  # The installer parent retains the same locked description.
     return operation.id
 
 
-def finish_external_operation(operation_id: str, inherited_fd: int, error: str | None = None):
+def finish_external_operation(operation_id: str, inherited_fd: int, error: str | None = None, rollback: str | None = None):
     held = _HostLock(inherited_fd)
     try:
         with _database() as db:
             now = time.time()
-            updated = db.execute("UPDATE operations SET status=?,phase=?,error=?,updated_at=?,finished_at=? WHERE id=? AND status='running'", ("failed" if error else "succeeded", "failed" if error else "done", error, now, now, operation_id))
+            uncertain = rollback == "unconfirmed"
+            status = "interrupted" if uncertain else "failed" if error else "succeeded"
+            result = json.dumps({"rollback": rollback}) if rollback else None
+            updated = db.execute("""UPDATE operations SET status=?,phase=?,error=?,updated_at=?,finished_at=?,
+                result=?,needs_review=? WHERE id=? AND status='running'""",
+                (status, "done" if status == "succeeded" else status, error, now, now, result, int(uncertain), operation_id))
             if updated.rowcount != 1:
                 raise ValueError("External operation is not active")
     finally:
@@ -362,12 +379,14 @@ if __name__ == "__main__":
     start = commands.add_parser("external-start")
     start.add_argument("--kind", choices=["upgrade"], required=True)
     start.add_argument("--fd", type=int, required=True)
+    start.add_argument("--id")
     finish = commands.add_parser("external-finish")
     finish.add_argument("--id", required=True)
     finish.add_argument("--fd", type=int, required=True)
     finish.add_argument("--error")
+    finish.add_argument("--rollback", choices=["not_started", "restored", "unconfirmed"])
     arguments = parser.parse_args()
     if arguments.command == "external-start":
-        print(register_external_operation(arguments.kind, arguments.fd))
+        print(register_external_operation(arguments.kind, arguments.fd, arguments.id))
     else:
-        finish_external_operation(arguments.id, arguments.fd, arguments.error)
+        finish_external_operation(arguments.id, arguments.fd, arguments.error, arguments.rollback)

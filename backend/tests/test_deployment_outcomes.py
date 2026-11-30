@@ -2,9 +2,25 @@
 
 from unittest.mock import patch
 
+import pytest
+
 from app.config import HubConfig
 from app.services import stack_orchestrator as stacks
 from app.services.runner import CmdResult
+
+
+def test_initial_deployment_waits_until_the_container_is_healthy(monkeypatch):
+    responses = iter(["running starting", "running healthy"])
+    monkeypatch.setattr(stacks.time, "sleep", lambda _: None)
+    with patch.object(stacks, "run_cmd", side_effect=lambda *a, **kw: CmdResult(0, next(responses), "")) as run:
+        stacks._wait_for_app_health("immich-server")
+    assert run.call_count == 2
+
+
+def test_initial_deployment_cannot_report_a_container_without_health_as_ready():
+    with patch.object(stacks, "run_cmd", return_value=CmdResult(0, "running no-healthcheck", "")):
+        with pytest.raises(RuntimeError, match="Health was not confirmed"):
+            stacks._wait_for_app_health("filebrowser")
 
 
 def test_reconcile_rejects_unavailable_storage_before_writes():

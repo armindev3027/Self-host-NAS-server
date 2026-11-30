@@ -10,6 +10,7 @@ from .disk_service import get_mount_usage
 from .immich_service import list_immich_users
 from .runner import run_cmd
 from .samba_manager import get_smb_conf_path, list_samba_users, parse_smb_conf, share_available
+from .stack_generator import https_hostname
 
 
 def _path_under(path_str: str, root: str) -> bool:
@@ -187,12 +188,13 @@ def get_shares_overview(cfg: HubConfig, request_host: str = "") -> dict[str, Any
 
     fb = cfg.modules.filebrowser
     scheme = "https" if cfg.modules.caddy_https else "http"
+    web_host = https_hostname() if cfg.modules.caddy_https else ip
     webdav_url = None
     web_files_url = None
     if fb.enabled:
         prefix = fb.base_path.rstrip("/")
-        web_files_url = f"{scheme}://{ip}{prefix}/" if prefix else f"http://{ip}:{fb.backend_port}/"
-        webdav_url = f"{scheme}://{ip}{prefix}/dav/{fb.webdav_source}/" if prefix else f"http://{ip}:{fb.backend_port}/dav/{fb.webdav_source}/"
+        web_files_url = f"{scheme}://{web_host}{prefix}/" if prefix else f"http://{ip}:{fb.backend_port}/"
+        webdav_url = f"{scheme}://{web_host}{prefix}/dav/{fb.webdav_source}/" if prefix else f"http://{ip}:{fb.backend_port}/dav/{fb.webdav_source}/"
 
     immich_users = list_immich_users(cfg) if cfg.modules.immich.enabled else []
 

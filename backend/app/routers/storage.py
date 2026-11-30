@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import hashlib
+import json
 from typing import Literal
 import os
 from pathlib import Path
@@ -10,8 +12,8 @@ from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import FileResponse, JSONResponse
 from pydantic import BaseModel, Field
 
-from ..config import find_admin, load_config, save_config, save_storage_config
-from ..services.protected_storage import filesystem_location, protect_existing_path
+from ..config import HubConfig, find_admin, load_config, save_config, save_storage_config
+from ..services.protected_storage import filesystem_location, protect_existing_path, storage_pool_available, unregistered_pool_roles, verify_pool_identities
 from ..services.storage_planner import backup_folder, build_storage_plan, validate_backup_folder
 from ..deps import require_auth, require_csrf, require_owner
 from ..operations import read_operation, serialized, start_background, state_dir
@@ -59,6 +61,38 @@ class AssignRoleRequest(BaseModel):
     mount_path: str = ""
     role: Literal["live", "pc", "backup", "clear_pc", "clear_backup"]
     migrate_existing: bool = False
+
+
+class ConfirmIdentitiesRequest(BaseModel):
+    version: str = Field(min_length=64, max_length=64)
+
+
+def _identity_review(cfg: HubConfig) -> dict:
+    disks = []
+    for role in unregistered_pool_roles(cfg):
+        path = getattr(cfg.storage, f"{role}_path")
+        single_disk = role == "live" and cfg.storage.single_disk_mode
+        identity = filesystem_location(path) if storage_pool_available(path, single_disk=single_disk) else None
+        disks.append({"role": role, "path": path, "identity": identity})
+    ready = bool(disks) and all(disk["identity"] for disk in disks)
+    version = hashlib.sha256(json.dumps(disks, sort_keys=True).encode()).hexdigest() if ready else None
+    return {"disks": disks, "version": version}
+
+
+@router.post("/confirm-identities", dependencies=[Depends(require_csrf), Depends(require_owner)])
+@serialized("storage")
+def confirm_storage_identities(body: ConfirmIdentitiesRequest) -> dict:
+    cfg = load_config()
+    review = _identity_review(cfg)
+    if review["version"] != body.version:
+        raise HTTPException(status_code=409, detail="The mounted disks changed or are unavailable. Review Storage again before confirming.")
+    for disk in review["disks"]:
+        role, identity = disk["role"], disk["identity"]
+        setattr(cfg.storage, f"{role}_filesystem_uuid", identity["uuid"])
+        setattr(cfg.storage, f"{role}_filesystem_path", identity["path"])
+    verify_pool_identities(cfg)
+    save_storage_config(cfg, {})
+    return {"ok": True}
 
 
 class UnmountPartitionRequest(BaseModel):
@@ -246,6 +280,7 @@ def get_storage_overview(refresh: bool = False) -> dict:
             "single_disk_mode": cfg.storage.single_disk_mode,
         },
         "live_pool_data": check_existing_pool_data(cfg.storage.live_path),
+        "identity_review": _identity_review(cfg),
     }
 
 
@@ -297,6 +332,11 @@ def assign_storage_role(body: AssignRoleRequest) -> dict:
     cfg = load_config()
     relocation = None
     mp = body.mount_path.strip()
+    role = "pc_data" if body.role == "pc" else body.role
+    if role in ("live", "pc_data", "backup") and mp and mp == getattr(cfg.storage, f"{role}_path"):
+        if role in unregistered_pool_roles(cfg):
+            raise HTTPException(status_code=409, detail="Review and confirm the original disks before reassigning this path.")
+        verify_pool_identities(cfg)
     if body.role in ("live", "pc", "backup"):
         live = mp if body.role == "live" else cfg.storage.live_path
         pc = mp if body.role == "pc" else cfg.storage.pc_data_path
@@ -312,6 +352,7 @@ def assign_storage_role(body: AssignRoleRequest) -> dict:
         if old_live and old_live != mp and not body.migrate_existing and check_existing_pool_data(old_live)["has_data"]:
             raise HTTPException(status_code=409, detail="Existing live pool contains data; use the guarded migration workflow before changing its role")
         if body.migrate_existing and old_live and old_live != mp:
+            verify_pool_identities(cfg)
             try:
                 relocation = plan_relocation(cfg, old_live, mp)
             except ValueError as exc:

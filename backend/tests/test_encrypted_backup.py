@@ -236,7 +236,7 @@ def test_encrypted_api_preview_never_exposes_lan_credentials(client,monkeypatch)
     from .test_samba_identity import snapshot
     secret=snapshot()
     client.post('/api/auth/setup',headers=CSRF_HEADERS,json={'username':'owner','password':'long test passphrase'})
-    monkeypatch.setattr(encrypted,'preview_encrypted',lambda *a:{'encrypted':True,'lan_accounts_included':1,'_samba_snapshot':secret,'entries':[secret]})
+    monkeypatch.setattr(encrypted,'preview_encrypted',lambda *a,**kw:{'encrypted':True,'lan_accounts_included':1,'_samba_snapshot':secret,'entries':[secret]})
     response=client.post('/api/backups/external/preview',headers=CSRF_HEADERS,json={'parent':'/synthetic-backup','encrypted':True})
     assert response.status_code==200
     assert response.json()=={'encrypted':True,'lan_accounts_included':1}

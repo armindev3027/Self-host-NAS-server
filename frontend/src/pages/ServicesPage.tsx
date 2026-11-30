@@ -4,6 +4,8 @@ import { apiFetch } from "../api/client";
 import type { ContainerInfo, DeployStatus, SystemUnit } from "../api/types";
 import { ConfirmModal } from "../components/ConfirmModal";
 import { DialogModal } from "../components/DialogModal";
+import { HostReadiness } from "../components/HostReadiness";
+import { HubUpgrade } from "../components/HubUpgrade";
 import { ProDisclosure } from "../components/ProDisclosure";
 import { PageSkeleton } from "../components/Skeleton";
 import { SquircleIcon } from "../components/SquircleIcon";
@@ -297,6 +299,8 @@ export function ServicesPage({ onNotify, owner = false }: { onNotify: (msg: stri
         </p>
       )}
       {deploy?.error && <div className="alert-item alert-error">{deploy.error}</div>}
+      {owner && <HostReadiness />}
+      {owner && <HubUpgrade />}
 
       {proxyPresent && !proxyRunning && (
         <section className="alert-item alert-warn">

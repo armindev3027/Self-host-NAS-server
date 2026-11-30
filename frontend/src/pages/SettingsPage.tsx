@@ -164,6 +164,7 @@ export function SettingsPage({
           mirror_enabled: cfg.modules.mirror_backup.enabled,
           mirror_include_pc_data: cfg.modules.mirror_backup.include_pc_data,
           caddy_https: cfg.modules.caddy_https ?? false,
+          trusted_networks: cfg.app.trusted_networks?.flatMap(line => line.split(",")).map(entry => entry.trim()).filter(Boolean),
           disk_warn_pct: Number(cfg.storage.disk_warn_pct ?? 85),
           temp_warn_c: Number(cfg.storage.temp_warn_c ?? 52),
           notifications: {

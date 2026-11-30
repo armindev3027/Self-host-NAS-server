@@ -39,15 +39,16 @@ def publish_configuration(cfg, previous, *, samba=None):
     before=path.read_bytes() if path.is_file() else None
     after=proxy.render_caddyfile(cfg).encode()
     old_render=proxy.render_caddyfile(previous).encode()
-    proxy_changed=before is None or after!=old_render
+    legacy = proxy.legacy_caddyfiles(previous)
+    try:
+        before_tokens = _tokens(before.decode()) if before is not None else None
+    except (ValueError, UnicodeError):
+        before_tokens = None
+    legacy_matches = before_tokens in [_tokens(item) for item in legacy]
+    proxy_changed=before is None or after!=old_render or legacy_matches
     if proxy_changed:
-        if before is not None:
-            try:
-                known=_tokens(before.decode()) in (_tokens(old_render.decode()),_tokens(after.decode()))
-            except (ValueError,UnicodeError):
-                known=False
-            if not known:
-                raise ConfigConflictError('Custom proxy configuration was detected. Review it before changing proxy settings; it was not overwritten')
+        if before is not None and not (legacy_matches or before_tokens in (_tokens(old_render.decode()), _tokens(after.decode()))):
+            raise ConfigConflictError('Custom proxy configuration was detected. Review it before changing proxy settings; it was not overwritten')
         files[path]=(before,after,0o600)
     if samba is not None:
         smb_before,smb_after=samba

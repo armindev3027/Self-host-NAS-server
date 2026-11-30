@@ -88,9 +88,9 @@ def _restic(repository, password, args, check, *, consume=None, extra_fds=()):
     return result.stdout
 
 
-def preview_encrypted(cfg: HubConfig, parent: str, name: str):
+def preview_encrypted(cfg: HubConfig, parent: str, name: str, *, files_only: bool = False):
     _, version = tool()
-    plan = plain.preview_external(cfg, parent, name)
+    plan = plain.preview_external(cfg, parent, name, files_only=files_only)
     require_disjoint_paths(*plain.selected_sources(cfg).values(), state_dir())
     snapshot=samba_identity.capture(cfg)
     identity_version=samba_identity.fingerprint(snapshot) if snapshot is not None else 'none'
@@ -136,9 +136,9 @@ def _new_folder(parent, name, identity):
         os.close(fd)
 
 
-def create_encrypted(cfg: HubConfig, parent: str, name: str, version: str, password: str):
+def create_encrypted(cfg: HubConfig, parent: str, name: str, version: str, password: str, *, files_only: bool = False):
     password_value(password)
-    plan = preview_encrypted(cfg, parent, name)
+    plan = preview_encrypted(cfg, parent, name, files_only=files_only)
     if version != plan['version']:
         raise TransferError('Backup conditions changed; inspect the proposal again')
     bundle = Path(plan['destination'])
@@ -252,7 +252,8 @@ def create_encrypted(cfg: HubConfig, parent: str, name: str, version: str, passw
         os.fsync(bundle_fd); sync_directory(bundle.parent)
         completed = True
         return {'verified':True,'encrypted':True,'destination':str(bundle),'snapshot':snapshot,
-                'files':len(files),'source_deleted':False,'password_stored':False}
+                'files':len(files),'source_deleted':False,'password_stored':False,
+                'backup_coverage':plan['backup_coverage']}
     except Exception as error:
         # Never put a supplied passphrase or subprocess environment in the
         # public operation journal; the repository/candidate is retained.
@@ -302,6 +303,9 @@ def _inspect_snapshot(cfg,bundle,locator,password,*,deep):
     if not isinstance(metadata,dict) or metadata.get('format')!=1 or metadata.get('bundle_id')!=locator['bundle_id'] or not isinstance(metadata.get('files'),dict) or not isinstance(metadata.get('directories'),list):
         raise TransferError('Authenticated backup metadata does not match the selected bundle')
     expected = dict(metadata['files'])
+    database_included = bool(metadata.get('database'))
+    if database_included and str(PurePosixPath(locator['metadata_path']).parent/'postgres.sql.gz') not in expected:
+        raise TransferError('The backup is missing its declared database dump')
     samba=metadata.get('samba')
     if samba is not None:
         if not isinstance(samba,dict) or not isinstance(samba.get('file'),str) or samba['file'] not in expected or type(samba.get('accounts')) is not int or not 0<=samba['accounts']<=samba_identity.MAX_ACCOUNTS:
@@ -343,6 +347,7 @@ def _inspect_snapshot(cfg,bundle,locator,password,*,deep):
     if deep:
         _restic(bundle/'repository',password,['check','--read-data'],check)
     return {'bundle':bundle,'locator':locator,'metadata':metadata,'files':expected,'identity':identity,
+            'backup_coverage':plain.backup_coverage(metadata.get('sources'), database_included),
             'bytes':sum(item['size'] for item in expected.values())}
 
 
@@ -354,7 +359,7 @@ def preview_encrypted_restore(cfg, source, parent, name, password):
                  'target_fs':plan['_target_fs'],'config':cfg.model_dump(mode='json')}
     plan['version']=hashlib.sha256(json.dumps(fingerprint,sort_keys=True).encode()).hexdigest()
     plan.update(encrypted=True,staged_only=True,bytes=inspected['bytes'],required_bytes=inspected['bytes']+64*1024**2,
-                files=len(inspected['files']),_inspected=inspected)
+                files=len(inspected['files']),backup_coverage=inspected['backup_coverage'],_inspected=inspected)
     return plan
 
 
@@ -406,6 +411,6 @@ def restore_encrypted(cfg,source,parent,name,version,password):
         plain._write_private(Path(f'/proc/self/fd/{fd}')/samba_identity.RECEIPT,json.dumps(receipt,sort_keys=True).encode())
         os.fsync(fd);check()
         return {'verified':True,'encrypted':True,'staged_only':True,'live_configuration_changed':False,
-                'destination':str(destination),'source_deleted':False}
+                'destination':str(destination),'source_deleted':False,'backup_coverage':inspected['backup_coverage']}
     finally:
         os.close(fd)

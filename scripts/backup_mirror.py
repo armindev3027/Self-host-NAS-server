@@ -32,7 +32,7 @@ from app.services.database_snapshot import create_postgres_dump
 from app.services.capacity_guard import require_capacity
 from app.services.monitored_command import run_monitored
 from app.services.backup_quiescence import quiet_writers
-from app.services.external_backup import has_immich_data, selected_sources, _database_identity
+from app.services.external_backup import has_immich_data, _database_identity
 from app.services.notification_center import add_notification
 from app.services.notifications import send_alert_notification
 from app.services.atomic_file import replace_bytes
@@ -97,7 +97,7 @@ def prune_old_files(directory: Path, pattern: str, keep: int, *, current: Path) 
         old.unlink(missing_ok=True)
 
 
-def dump_postgres(container: str, db_dir: Path, latest_copy: Path | None, log_file: Path, *, run_id: str) -> Path:
+def dump_postgres(container: str, db_dir: Path, log_file: Path, *, run_id: str) -> Path:
     running = run_process(
         ["docker", "ps", "--format", "{{.Names}}"],
         capture_output=True, text=True, check=False,
@@ -109,12 +109,6 @@ def dump_postgres(container: str, db_dir: Path, latest_copy: Path | None, log_fi
     db_dir.mkdir(parents=True, exist_ok=True)
     target = db_dir / f"immich-postgres-{stamp}-{run_id}.sql.gz"
     create_postgres_dump(container, target)
-    if latest_copy:
-        latest_copy.parent.mkdir(parents=True, exist_ok=True)
-        cfg = HubConfig.model_validate(load_config())
-        require_capacity(cfg, latest_copy.parent, target.stat().st_size + 1024**2)
-        replace_bytes(latest_copy, target.read_bytes(), 0o600)
-
     os.chmod(target, 0o600)
     log(f"PostgreSQL dump verified -> {target.name}", log_file)
     return target
@@ -148,12 +142,12 @@ def _source_tree_digest(root: Path, excludes: list[str]) -> dict[str, tuple[int,
     return snapshot
 
 
-def rsync_mirror(src: str, dst: str, backup_dir: str, excludes: list[str], log_file: Path) -> None:
+def estimate_mirror_space(src: str, dst: str, backup_dir: str, excludes: list[str]):
     if not os.path.isdir(src):
         raise RuntimeError(f"Required backup source is missing: {src}")
     require_disjoint_paths(src, dst, backup_dir)
     before = _source_tree_digest(Path(src), excludes)
-    preview = ["rsync", "-a", "--dry-run", "--stats"]
+    preview = ["rsync", "-a", "--checksum", "--dry-run", "--stats"]
     for pattern in excludes:
         preview.extend(["--exclude", pattern])
     # Dry run does not create its destination. Parent existence is confirmed by
@@ -170,14 +164,22 @@ def rsync_mirror(src: str, dst: str, backup_dir: str, excludes: list[str], log_f
     if checked.returncode != 0 or not match:
         raise RuntimeError("Could not estimate required mirror space; no copy was started")
     transferred = int(match.group(1).replace(",", ""))
-    backup_write_check(HubConfig.model_validate(load_config()), Path(dst), transferred + max(64 * 1024**2, transferred // 20))
+    return before, transferred + max(64 * 1024**2, transferred // 20)
+
+
+def rsync_mirror(src: str, dst: str, backup_dir: str, excludes: list[str], log_file: Path, *, plan=None) -> None:
+    before, required = plan if plan is not None else estimate_mirror_space(src, dst, backup_dir, excludes)
+    require_disjoint_paths(src, dst, backup_dir)
+    if _source_tree_digest(Path(src), excludes) != before:
+        raise RuntimeError("Source changed after the space estimate; no copy was started")
+    cfg = HubConfig.model_validate(load_config())
+    backup_write_check(cfg, Path(dst), required)
     Path(dst).mkdir(parents=True, exist_ok=True)
     Path(backup_dir).mkdir(parents=True, exist_ok=True)
     cmd = ["rsync", "-a", "--checksum", "--fsync", "--delete", "--backup", f"--backup-dir={backup_dir}"]
     for pattern in excludes:
         cmd.extend(["--exclude", pattern])
     cmd.extend([src.rstrip("/") + "/", dst.rstrip("/") + "/"])
-    cfg = HubConfig.model_validate(load_config())
     copied = run_monitored(cmd, lambda: backup_write_check(cfg, Path(dst)), timeout=12 * 3600)
     if copied.returncode:
         raise RuntimeError(copied.stderr.strip() or "Mirror copy failed")
@@ -339,77 +341,79 @@ def main() -> int:
             require_disjoint_paths(live_path, bk_root)
             del_root = bk_root / "_Deleted_Archive"
             verify_pool_identities(hub_cfg)
-            generation=mirror_status.begin(bk_root)
-            snapshots={}
+            datasets = []
+            immich_required = has_immich_data(hub_cfg)
+            immich = hub_cfg.modules.immich
+            upload_src = Path(live_path) / immich.upload_subpath
+            if immich_required:
+                datasets.append(("Immich", upload_src, bk_root / "Immich_Mirror_Backup", del_root / "Immich" / archive_tag, ["backups/immich-postgres-latest.sql.gz"]))
 
-            with quiet_writers(hub_cfg, selected_sources(hub_cfg).values(), bk_root):
-                immich_mod = cfg.get("modules", {}).get("immich", {})
-                if has_immich_data(hub_cfg):
+            filebrowser_enabled = hub_cfg.modules.filebrowser.enabled
+            for name, required, excludes in (
+                ("CloudData", filebrowser_enabled or hub_cfg.modules.samba.enabled, []),
+                ("appdata", filebrowser_enabled, ["*/tmp/*"]),
+            ):
+                source = Path(live_path) / name
+                if required or source.exists():
+                    datasets.append((name, source, bk_root / "CloudData_Mirror" / name, del_root / "CloudData" / archive_tag / name, excludes))
+
+            pc_path = hub_cfg.storage.pc_data_path
+            if hub_cfg.modules.mirror_backup.include_pc_data:
+                if not pc_path or not check_mount(pc_path):
+                    raise RuntimeError("PC backup is enabled but its source pool is not mounted")
+                datasets.append(("PC_Data", Path(pc_path), bk_root / "PC_Data_Mirror", del_root / "PC_Data" / archive_tag, ["lost+found"]))
+
+            watch_slugs: set[str] = set()
+            for watch in hub_cfg.storage.custom_watch_dirs:
+                if not watch.backup_to_mirror:
+                    continue
+                name = re.sub(r"[^A-Za-z0-9_-]", "_", watch.name or "custom")[:32] or "custom"
+                if name.casefold() in watch_slugs:
+                    raise RuntimeError("Watched backup folder identifiers collide; rename them before retrying")
+                watch_slugs.add(name.casefold())
+                if not watch.path or not os.path.isdir(watch.path):
+                    raise RuntimeError(f"Required watched backup source is missing: {name}")
+                require_disjoint_paths(watch.path, bk_root)
+                datasets.append((f"watch_{name}", Path(watch.path), bk_root / "Custom_Watch_Mirror" / name, del_root / "CloudData" / archive_tag / f"_watch_{name}", ["lost+found"]))
+
+            if not datasets:
+                raise RuntimeError("No enabled data sources are configured for backup")
+            snapshots = {}
+            with quiet_writers(hub_cfg, (source for _, source, _, _, _ in datasets), bk_root):
+                if immich_required:
                     _database_identity(hub_cfg)
+                progress("estimating_mirror_space")
+                plans = [
+                    estimate_mirror_space(str(source), str(destination), str(archive), excludes)
+                    for _, source, destination, archive, excludes in datasets
+                ]
+                backup_write_check(hub_cfg, bk_root, sum(required for _, required in plans))
+                generation = mirror_status.begin(bk_root)
+                if immich_required:
                     progress("database_snapshot")
-                    upload_src = Path(live_path) / immich_mod.get("upload_subpath", "immich/upload")
-                    snapshots['Immich_DB']=dump_postgres(
-                        immich_mod.get("postgres_container", "immich-postgres"),
-                        bk_root / "Immich_DB",
-                        upload_src / "backups" / "immich-postgres-latest.sql.gz",
-                        log_file,
-                        run_id=generation['run_id'],
-                    )
-                    log("Mirroring Immich library...", log_file)
-                    progress("copying_immich")
-                    rsync_mirror(str(upload_src), str(bk_root / "Immich_Mirror_Backup"), str(del_root / "Immich" / archive_tag), ["backups/immich-postgres-latest.sql.gz"], log_file)
-
-                filebrowser_enabled = cfg.get("modules", {}).get("filebrowser", {}).get("enabled", True)
-                samba_enabled = cfg.get("modules", {}).get("samba", {}).get("enabled", True)
-                for name, required, excludes in (
-                    ("CloudData", filebrowser_enabled or samba_enabled, []),
-                    ("appdata", filebrowser_enabled, ["*/tmp/*"]),
-                ):
-                    source, destination = Path(live_path) / name, bk_root / "CloudData_Mirror" / name
-                    if required or source.exists():
-                        progress(f"copying_{name}")
-                        log(f"Mirroring {name}...", log_file)
-                        rsync_mirror(str(source), str(destination), str(del_root / "CloudData" / archive_tag / name), excludes, log_file)
-
-                pc_path = storage.get("pc_data_path", "")
-                if mirror.get("include_pc_data", False):
-                    if not pc_path or not check_mount(pc_path):
-                        raise RuntimeError("PC backup is enabled but its source pool is not mounted")
-                    log("Mirroring PC-Data...", log_file)
-                    rsync_mirror(
-                        pc_path,
-                        str(bk_root / "PC_Data_Mirror"),
-                        str(del_root / "PC_Data" / archive_tag),
-                        ["lost+found"],
-                        log_file,
+                    snapshots["Immich_DB"] = dump_postgres(
+                        immich.postgres_container, bk_root / "Immich_DB", log_file, run_id=generation["run_id"]
                     )
 
-                watch_slugs: set[str] = set()
-                for w in storage.get("custom_watch_dirs") or []:
-                    if not w.get("backup_to_mirror"):
-                        continue
-                    w_path = str(w.get("path") or "").strip()
-                    w_name = re.sub(r"[^A-Za-z0-9_-]", "_", str(w.get("name") or "custom"))[:32] or "custom"
-                    if w_name.casefold() in watch_slugs:
-                        raise RuntimeError("Watched backup folder identifiers collide; rename them before retrying")
-                    watch_slugs.add(w_name.casefold())
-                    if not w_path or not os.path.isdir(w_path):
-                        raise RuntimeError(f"Required watched backup source is missing: {w_name}")
-                    require_disjoint_paths(w_path, bk_root)
-                    if w_path:
-                        log(f"Mirroring custom watch dir '{w_name}'...", log_file)
-                        rsync_mirror(
-                            w_path,
-                            str(bk_root / "Custom_Watch_Mirror" / w_name),
-                            str(del_root / "CloudData" / archive_tag / f"_watch_{w_name}"),
-                            ["lost+found"],
-                            log_file,
-                        )
+                for (name, source, destination, archive, excludes), plan in zip(datasets, plans, strict=True):
+                    progress(f"copying_{name.lower()}")
+                    log(f"Mirroring {name}...", log_file)
+                    rsync_mirror(str(source), str(destination), str(archive), excludes, log_file, plan=plan)
+
+                if immich_required:
+                    latest = upload_src / "backups" / "immich-postgres-latest.sql.gz"
+                    db = snapshots["Immich_DB"]
+                    if latest.parent.resolve() != latest.parent.absolute():
+                        raise RuntimeError("Review the redirected Immich backup folder before publishing the latest dump")
+                    assert_writable(hub_cfg, latest)
+                    backup_write_check(hub_cfg, latest, db.stat().st_size + 1024**2)
+                    latest.parent.mkdir(parents=True, exist_ok=True)
+                    replace_bytes(latest, db.read_bytes(), 0o600)
 
                 progress("config_snapshot")
                 snapshots['System_Configs']=archive_configs(bk_root / "System_Configs", log_file, run_id=generation['run_id'])
             verify_pool_identities(hub_cfg)
-            mirror_status.complete(bk_root,generation,has_immich_data(hub_cfg),snapshots)
+            mirror_status.complete(bk_root,generation,immich_required,snapshots)
             # Retention runs only after the new generation and writer resumption
             # are confirmed. Failed copies must not prune prior snapshots.
             for folder,current in snapshots.items():
@@ -417,7 +421,8 @@ def main() -> int:
                 prune_old_files(bk_root/folder,pattern,keep,current=current)
             prune_deleted_archive(del_root, int(mirror.get("retention_days", 30)))
             log("=== Scheduled NAS Backup Run Completed Successfully ===", log_file)
-            send_success_alert(cfg, f"Immich DB + CloudData + Configs synced ({date_tag})")
+            coverage = [name for name, *_ in datasets] + list(snapshots)
+            send_success_alert(cfg, f"{', '.join(coverage)} synced ({date_tag})")
             return 0
         except Exception as exc:
             err_msg = f"ERROR: {exc}"

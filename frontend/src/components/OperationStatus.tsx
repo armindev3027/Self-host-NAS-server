@@ -33,6 +33,7 @@ const names: Record<string, [string, string]> = {
   capacity_guard: ["محافظ کمبود فضای دیسک", "Storage headroom protection"],
   setup: ["راه‌اندازی", "Setup"],
   deployment: ["راه‌اندازی یا به‌روزرسانی سرویس‌ها", "Service deployment or update"],
+  upgrade: ["ارتقای برنامهٔ NAS", "NAS Hub upgrade"],
   backup: ["بکاپ", "Backup"],
   backup_request: ["درخواست اجرای بکاپ", "Backup request"],
   verification: ["بررسی صحت بکاپ", "Backup verification"],

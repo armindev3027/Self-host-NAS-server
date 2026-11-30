@@ -7,6 +7,7 @@ from contextlib import contextmanager
 import json
 from pathlib import Path
 
+from ..operations import CoordinationUnavailable, current_operation
 from .runner import run_cmd
 from .protected_storage import validate_managed_scopes, verify_pool_identities
 
@@ -79,6 +80,7 @@ def quiet_writers(cfg, sources, destination):
         raise RuntimeError('Cannot establish Samba state; backup refused')
     paused = []
     samba_paused = False
+    operation = current_operation()
     try:
         if samba_running:
             samba_paused = True
@@ -94,6 +96,8 @@ def quiet_writers(cfg, sources, destination):
                 current = json.loads(_command(['docker', 'inspect', row['Id']]))[0]
                 if _identity(current) != _identity(row) or not _clean_stop(current):
                     raise RuntimeError('A writer did not stop cleanly; backup refused')
+        if paused and operation:
+            operation.record_paused_writers({row["Name"].removeprefix("/"): row["Id"] for row in paused})
         yield
         known = {row['Id']: _identity(row) for row in writers}
         for row in _containers():
@@ -104,11 +108,17 @@ def quiet_writers(cfg, sources, destination):
         if state.returncode not in (3, 4) or state.stdout.strip() not in ('inactive', 'failed', 'unknown'):
             raise RuntimeError('Samba access changed during backup; completion cannot be confirmed')
     finally:
+        errors = []
+        if paused and operation:
+            # An unavailable journal must not prevent recovery of healthy writers.
+            try:
+                operation.record_paused_writers({})
+            except CoordinationUnavailable:
+                errors.append("Backup writer status could not be cleared; review the operation journal")
         # Missing/replaced storage must never be activated as an OS-directory
         # fallback. A failed resume prevents a successful backup announcement.
         validate_managed_scopes(cfg)
         verify_pool_identities(cfg)
-        errors = []
         for row in reversed(paused):
             try:
                 current = json.loads(_command(['docker', 'inspect', row['Id']]))[0]

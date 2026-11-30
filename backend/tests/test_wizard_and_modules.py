@@ -39,6 +39,52 @@ def test_reset_wizard_cannot_bypass_migration_for_known_library(client):
     assert load_config().storage.live_filesystem_uuid=='known-library-uuid'
 
 
+@pytest.mark.parametrize("completed,expected", [(True, "already saved"), (False, "Compose is unavailable")])
+def test_first_run_cannot_replay_setup_or_start_with_missing_compose(client, completed, expected):
+    from app.config import load_config, save_config
+
+    assert client.post("/api/auth/setup", headers=CSRF_HEADERS,
+                       json={"username": "owner", "password": "a valid fixture passphrase"}).status_code == 200
+    cfg = load_config()
+    cfg.app.wizard_completed = completed
+    save_config(cfg)
+    with patch("app.routers.wizard.docker_deployment_ready", return_value=False), \
+            patch("app.routers.wizard.prepare_storage_skeleton") as prepare:
+        response = client.post("/api/wizard/apply", headers=CSRF_HEADERS, json={
+            "live_path": "/srv/selfhost-nas", "first_run_only": True, "enable_immich": True,
+        })
+    assert response.status_code == 409
+    assert expected in response.json()["detail"]
+    prepare.assert_not_called()
+    assert load_config().app.wizard_completed is completed
+
+
+@pytest.mark.parametrize("independent", [True, False])
+def test_mirror_checks_the_confirmed_parent_disk_for_a_new_live_folder(tmp_path, monkeypatch, independent):
+    from app.services import storage_preflight
+
+    live_pool = tmp_path / "live"
+    live_pool.mkdir()
+    live = live_pool / "new-folder"
+    backup = tmp_path / "backup"
+    backup.mkdir()
+    monkeypatch.setattr(storage_preflight, "storage_pool_available", lambda *a, **kw: True)
+    monkeypatch.setattr(storage_preflight, "filesystem_location", lambda path: {"mount": str(live_pool)})
+    monkeypatch.setattr(storage_preflight, "run_cmd", lambda *a, **kw: CmdResult(1, "", ""))
+
+    def isolation(source, target):
+        assert (source, target) == (str(live_pool), str(backup))
+        return {"isolated": independent}
+
+    monkeypatch.setattr(storage_preflight, "check_backup_isolation", isolation)
+    if independent:
+        storage_preflight.validate_storage_selection(str(live), backup=str(backup), mirror=True)
+    else:
+        with pytest.raises(ValueError, match="separate physical disk"):
+            storage_preflight.validate_storage_selection(str(live), backup=str(backup), mirror=True)
+    assert not live.exists()
+
+
 def test_caddyfile_omits_files_when_filebrowser_disabled() -> None:
     cfg = HubConfig()
     cfg.modules.filebrowser.enabled = False
@@ -54,14 +100,29 @@ def test_caddyfile_omits_files_when_filebrowser_disabled() -> None:
     assert "127.0.0.1:8082" in rendered_with_fb
 
 
+def test_caddy_https_uses_named_certificate_and_checks_source_before_routing(monkeypatch):
+    monkeypatch.setattr("app.services.stack_generator.socket.gethostname", lambda: "nas-test")
+    cfg = HubConfig(app={"trusted_networks": ["192.168.15.0/24"]})
+    cfg.modules.caddy_https = True
+    rendered = render_caddyfile(cfg)
+    assert "https://nas-test.local, https://localhost {" in rendered
+    assert rendered.index("tls internal") < rendered.index("route {")
+    assert "@outside not remote_ip 127.0.0.0/8 ::1 192.168.15.0/24" in rendered
+    assert rendered.index("respond @outside") < rendered.index("handle /api/*")
+    assert "redir https://nas-test.local{uri} 308" in rendered
+
+
 def test_wizard_immich_only_mode_and_settings(client: TestClient, cfg_env: Path, tmp_path: Path) -> None:
     client.post("/api/auth/setup", json={"username": "admin", "password": "secret123456789"}, headers=CSRF_HEADERS)
     live_dir = tmp_path / "live"
     live_dir.mkdir()
+    identity = {"uuid": "fixture-live", "path": "/", "mount": str(live_dir), "fstype": "ext4"}
 
     with (
         patch("app.services.stack_generator.run_cmd", return_value=CmdResult(0, "", "")),
         patch("app.services.storage_preflight.run_cmd", return_value=CmdResult(0, "", "")),
+        patch("app.routers.wizard.filesystem_location", return_value=identity),
+        patch("app.services.protected_storage.filesystem_location", return_value=identity),
     ):
         res = client.post(
             "/api/wizard/apply",

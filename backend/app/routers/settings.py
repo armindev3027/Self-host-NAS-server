@@ -4,19 +4,22 @@ from __future__ import annotations
 
 import os
 import re
+from ipaddress import ip_address, ip_network
 from typing import Literal
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, Field
 
-from ..config import RESERVED_HOST_PORTS, CustomApp, CustomWatchDir, NotificationsConfig, SambaShareDef, find_admin, load_config, save_config
+from ..config import RESERVED_HOST_PORTS, AppMeta, CustomApp, CustomWatchDir, NotificationsConfig, SambaShareDef, find_admin, load_config, save_config
 from ..deps import require_auth, require_csrf, require_owner
 from ..operations import serialized
-from ..services.protected_storage import validate_managed_scopes
+from ..services.protected_storage import validate_managed_scopes, verify_pool_identities
 from ..services.notification_center import add_notification
 from ..services.notifications import send_alert_notification
 from ..services.config_publication import publish_configuration
 from ..services.stack_orchestrator import trigger_reconcile_stacks
+from ..services.stack_generator import https_hostname
+from .auth import _client_ip
 
 router = APIRouter(prefix="/api/settings", tags=["settings"], dependencies=[Depends(require_auth)])
 
@@ -43,6 +46,7 @@ class SettingsUpdateRequest(BaseModel):
     mirror_enabled: bool
     mirror_include_pc_data: bool = False
     caddy_https: bool = False
+    trusted_networks: list[str] | None = Field(default=None, max_length=32)
     disk_warn_pct: int = Field(default=85, ge=50, le=98)
     temp_warn_c: int = Field(default=52, ge=40, le=75)
     notifications: NotificationsConfig | None = None
@@ -64,7 +68,7 @@ def get_settings(user: str = Depends(require_auth)) -> dict:
 
 @router.put("/config", dependencies=[Depends(require_csrf), Depends(require_owner)])
 @serialized("settings")
-def update_settings(body: SettingsUpdateRequest) -> dict:
+def update_settings(body: SettingsUpdateRequest, request: Request) -> dict:
     cfg = load_config()
     previous=cfg.model_copy(deep=True)
     clean_app_name = _UNSAFE_CTRL_RE.sub(" ", body.app_name).strip()
@@ -74,6 +78,20 @@ def update_settings(body: SettingsUpdateRequest) -> dict:
         raise HTTPException(status_code=400, detail="Ports 22, 80, 443, 445, 5432, 6379, and 8090 are reserved by host services")
     if body.immich_port == body.filebrowser_port:
         raise HTTPException(status_code=400, detail="Immich port and FileBrowser port must differ")
+    if body.caddy_https:
+        try:
+            https_hostname()
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+    if body.trusted_networks is not None and body.trusted_networks != cfg.app.trusted_networks:
+        try:
+            networks = AppMeta.normalize_trusted_networks(body.trusted_networks)
+            client = ip_address(_client_ip(request))
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail="Use valid CIDR networks and connect directly through the management proxy") from exc
+        if not client.is_loopback and not any(client in ip_network(network) for network in networks):
+            raise HTTPException(status_code=400, detail="The proposed networks do not include this connection. Reconnect from a network you intend to allow before applying changes.")
+        cfg.app.trusted_networks = networks
 
     clean_watches: list[CustomWatchDir] = []
     watch_slugs: set[str] = set()
@@ -188,6 +206,7 @@ def test_notification() -> dict:
 @serialized("settings")
 def reset_wizard() -> dict:
     cfg = load_config()
+    verify_pool_identities(cfg)
     cfg.app.wizard_completed = False
     save_config(cfg)
     return {"ok": True}

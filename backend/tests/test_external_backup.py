@@ -65,7 +65,7 @@ def test_external_verification_refuses_changed_or_incomplete_bundles(backup, cha
 
 def test_failed_database_dump_never_publishes_complete_manifest(backup, monkeypatch):
     plan = external.preview_external(backup.cfg, str(backup.parent), "NAS-Backup")
-    def with_db(*args):
+    def with_db(*args, **kwargs):
         import copy
         value = copy.deepcopy(plan)
         value["_database"] = {"container": "test-db"}
@@ -86,7 +86,7 @@ def test_external_start_requires_plaintext_acknowledgement(client, backup, monke
     response = client.post("/api/backups/external/start", headers=CSRF_HEADERS, json={"parent": str(backup.parent), "name": "NAS-Backup", "version": "test", "confirmed": True})
     assert response.status_code == 400
     assert not (backup.parent / "NAS-Backup").exists()
-    def unavailable(*args):
+    def unavailable(*args, **kwargs):
         raise transfer.TransferError("Disk cannot be confirmed", "external_independent_disk_required")
     monkeypatch.setattr("app.routers.backups.preview_external", unavailable)
     preview = client.post("/api/backups/external/preview", headers=CSRF_HEADERS, json={"parent": str(backup.parent)})
@@ -126,3 +126,21 @@ def test_photo_database_mount_must_match_the_selected_library(tmp_path,monkeypat
     monkeypatch.setattr(external,'run_cmd',lambda *a,**kw: CmdResult(0,json.dumps([row]),''))
     with pytest.raises(transfer.TransferError,match='storage mount'):
         external._database_identity(cfg)
+
+
+def test_retained_immich_library_requires_an_explicit_files_only_choice(backup, monkeypatch):
+    cfg = backup.cfg
+    cfg.storage.live_path = str(backup.source.parent)
+    upload = backup.source.parent / cfg.modules.immich.upload_subpath
+    upload.mkdir(parents=True)
+    (upload / "photo.bin").write_bytes(b"synthetic photo")
+    from app.services.runner import CmdResult
+    monkeypatch.setattr(external, "selected_sources", lambda _: {"Immich": upload})
+    monkeypatch.setattr(external, "run_cmd", lambda *args, **kwargs: CmdResult(1, "", "missing database"))
+    with pytest.raises(transfer.TransferError, match="files-only"):
+        external.preview_external(cfg, str(backup.parent), "NAS-Backup")
+    partial = external.preview_external(cfg, str(backup.parent), "NAS-Backup", files_only=True)
+    assert partial["backup_coverage"] == "immich_files_only"
+    outcome = external.create_external(cfg, str(backup.parent), "NAS-Backup", partial["version"], files_only=True)
+    assert outcome["verified"] and outcome["backup_coverage"] == "immich_files_only"
+    assert not outcome["database_included"]

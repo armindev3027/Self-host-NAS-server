@@ -13,6 +13,7 @@ from .hardware_profiler import read_power_and_thermal
 from .runner import run_cmd
 from .capacity_guard import configured_capacity
 from .storage_transaction import public_status
+from .protected_storage import unregistered_pool_roles
 
 
 def _last_backup_failed(cfg: HubConfig) -> tuple[bool, str]:
@@ -34,21 +35,18 @@ def _last_backup_failed(cfg: HubConfig) -> tuple[bool, str]:
     return False, ""
 
 
-def _backup_quiescing_writers(cfg: HubConfig) -> set[str]:
-    """Return writer container names legitimately paused by an active backup lock."""
+def _backup_quiescing_writers() -> dict[str, str]:
+    """Return identities confirmed paused by the scheduled backup itself."""
     try:
         state = operation_history(limit=1)
     except Exception:
-        return set()
+        return {}
     current = state.get("current") or {}
-    if not (state.get("busy") and current.get("status") == "running" and current.get("kind") in ("backup", "external_backup")):
-        return set()
-    writers: set[str] = set()
-    if cfg.modules.filebrowser.enabled:
-        writers.add(cfg.modules.filebrowser.container)
-    if cfg.modules.immich.enabled:
-        writers.add(cfg.modules.immich.server_container)
-    return writers
+    if not (state.get("busy") and current.get("status") == "running" and current.get("kind") == "backup"):
+        return {}
+    result = current.get("result")
+    writers = result.get("paused_writers") if isinstance(result, dict) else None
+    return writers if isinstance(writers, dict) else {}
 
 
 def collect_system_alerts(
@@ -59,6 +57,14 @@ def collect_system_alerts(
 ) -> list[dict[str, Any]]:
     """Evaluate active host health and emit prioritized actionable alerts."""
     alerts: list[dict[str, Any]] = []
+    if unregistered_pool_roles(cfg):
+        alerts.append({
+            "code": "storage_identity_review_required", "severity": "error", "page": "storage",
+            "title_en": "Confirm the original disks",
+            "title_fa": "تأیید دیسک‌های اصلی لازم است",
+            "detail_en": "Review the displayed disk identities in Storage before starting services or writing data.",
+            "detail_fa": "پیش از راه‌اندازی سرویس‌ها یا نوشتن داده، شناسه‌های نمایش‌داده‌شده را در صفحهٔ ذخیره‌سازی بررسی و تأیید کنید.",
+        })
     if public_status()['needs_recovery']:
         alerts.append({'code': 'storage_configuration_recovery', 'severity': 'error', 'page': 'storage',
                        'title_en': 'Storage configuration recovery required', 'title_fa': 'تنظیمات فضای ذخیره‌سازی نیاز به بازیابی دارد',
@@ -193,10 +199,16 @@ def collect_system_alerts(
                 "detail_en": f"State: {proxy_state}",
                 "detail_fa": f"وضعیت فعلی: {proxy_state}",
             })
-    quiesced_writers = _backup_quiescing_writers(cfg)
+    quiesced_writers = _backup_quiescing_writers()
     for cname in expected:
         c = c_map.get(cname)
-        if cname in quiesced_writers and c and c.get("state") == "exited":
+        recorded_id = quiesced_writers.get(cname)
+        observed_id = c.get("id", "") if c else ""
+        paused_here = (
+            isinstance(recorded_id, str) and isinstance(observed_id, str)
+            and len(observed_id) >= 12 and recorded_id.startswith(observed_id)
+        )
+        if paused_here and c and c.get("state") == "exited":
             status_txt = str(c.get("status") or "")
             if status_txt.startswith(("Exited (0)", "Exited (143)")):
                 continue

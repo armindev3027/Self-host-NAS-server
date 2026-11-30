@@ -1,9 +1,8 @@
 import { Cpu, HardDrive, Layers, Rocket, ShieldCheck, Sparkles } from "lucide-react";
 import { useEffect, useState } from "react";
-import { apiFetch } from "../api/client";
+import { ApiError, apiFetch } from "../api/client";
 import type {
   CandidateMount,
-  DeployStatus,
   DiskTopology,
   DiskVolume,
   HardwareProfile,
@@ -13,6 +12,7 @@ import type {
   StorageRecommendation,
 } from "../api/types";
 import { DriveTopology } from "../components/DriveTopology";
+import { ConfirmModal } from "../components/ConfirmModal";
 import { MountModal } from "../components/MountModal";
 import { PreflightAlerts } from "../components/PreflightAlerts";
 import { PrepareRawDiskModal } from "../components/PrepareRawDiskModal";
@@ -43,7 +43,10 @@ interface WizardStatePayload {
   storage_recommendation?: StorageRecommendation;
 }
 
-export function WizardPage({ onCompleted, owner = false }: { onCompleted: () => void; owner?: boolean }) {
+export function WizardPage({ onCompleted, owner = false }: {
+  onCompleted: (queued?: boolean, message?: string) => Promise<boolean>;
+  owner?: boolean;
+}) {
   const { lang, t } = useI18n();
   const { theme } = useThemeMode();
   const [step, setStep] = useState(1);
@@ -70,13 +73,19 @@ export function WizardPage({ onCompleted, owner = false }: { onCompleted: () => 
   const [syncAdminLan, setSyncAdminLan] = useState(false);
   const [adminLanPass, setAdminLanPass] = useState("");
   const [busy, setBusy] = useState(false);
-  const [deployMsg, setDeployMsg] = useState("");
   const [err, setErr] = useState("");
   const [preview, setPreview] = useState<StoragePlan | null>(null);
+  const [confirm, setConfirm] = useState(false);
+  const [uncertain, setUncertain] = useState(false);
+  const composeBlocked = hw?.docker_ready === false;
+  const canApply = owner && !busy && !uncertain && preview?.selected?.eligible && preview.selected.path === livePath;
+  const composeMessage = lang === "fa"
+    ? "برای نصب Immich و FileBrowser، ‏Docker و Compose باید آماده باشند. می‌توانید این دو را بعداً فعال کنید."
+    : "Immich and FileBrowser require ready Docker and Compose. You can enable these apps after setup.";
 
   const loadWizardState = () => {
     setErr("");
-    apiFetch<WizardStatePayload>("/api/wizard/state")
+    apiFetch<WizardStatePayload>("/api/wizard/state", { signal: AbortSignal.timeout(30000) })
       .then((data) => {
         setErr("");
         setMounts(data.candidate_mounts);
@@ -103,13 +112,13 @@ export function WizardPage({ onCompleted, owner = false }: { onCompleted: () => 
         setPcPath(data.config.storage.pc_data_path);
         setBackupPath(initBk);
 
-        setImmichOn(firstRun && data.hardware ? data.hardware.immich_recommended : data.config.modules.immich.enabled);
+        setImmichOn(firstRun && data.hardware ? data.hardware.docker_ready && data.hardware.immich_recommended : data.config.modules.immich.enabled);
         setImmichMlOn(
           firstRun && data.hardware
             ? data.hardware.ml_recommended
             : data.config.modules.immich.ml_enabled ?? true,
         );
-        setFbOn(data.config.modules.filebrowser.enabled);
+        setFbOn(firstRun && data.hardware?.docker_ready === false ? false : data.config.modules.filebrowser.enabled);
         setSambaOn(data.config.modules.samba.enabled);
         setMirrorOn(firstRun ? Boolean(initBk) : data.config.modules.mirror_backup.enabled);
         setIncludePc(data.config.modules.mirror_backup.include_pc_data);
@@ -143,11 +152,12 @@ export function WizardPage({ onCompleted, owner = false }: { onCompleted: () => 
     }
     setBusy(true);
     setErr("");
-    setDeployMsg("");
     try {
       const res = await apiFetch<{ ok: boolean; deploy_queued?: boolean; deploy_message?: string }>("/api/wizard/apply", {
         method: "POST",
+        signal: AbortSignal.timeout(90000),
         body: JSON.stringify({
+          first_run_only: true,
           plan_version: preview.version,
           app_name: appName,
           language: lang,
@@ -166,27 +176,31 @@ export function WizardPage({ onCompleted, owner = false }: { onCompleted: () => 
           include_pc_data_in_backup: includePc,
           schedule_mode: schedMode,
           single_time: singleTime,
-          deploy_stacks: true,
+          deploy_stacks: immichOn || fbOn,
           sync_admin_to_lan: syncAdminLan && adminLanPass.length >= 12,
           admin_lan_password: adminLanPass,
         }),
       });
-      if (res.deploy_queued) {
-        setDeployMsg(res.deploy_message || t.wizard.deployingStacks);
-        for (let i = 0; i < 6; i++) {
-          await new Promise((r) => window.setTimeout(r, 1200));
-          const st = await apiFetch<DeployStatus>("/api/services/deploy-status").catch(() => null);
-          if (!st) throw new Error(lang === "fa" ? "وضعیت راه‌اندازی قابل دریافت نیست؛ گزارش عملیات را بررسی کنید." : "Deployment status is unavailable; check the operation history.");
-          if (st.error) throw new Error(st.error);
-          if (!st.running) break;
-          setDeployMsg(st.message || t.wizard.deployingStacks);
-        }
-      } else if (res.deploy_message) {
-        setDeployMsg(res.deploy_message);
-      }
-      onCompleted();
+      if (!(await onCompleted(res.deploy_queued, res.deploy_message))) setUncertain(true);
     } catch (e) {
       setErr(e instanceof Error ? e.message : "Failed to save wizard configuration");
+      if (!(e instanceof ApiError) || e.status === 0 || e.status === 409 || e.status >= 500) {
+        setUncertain(true);
+      }
+    } finally {
+      setConfirm(false);
+      setBusy(false);
+    }
+  };
+
+  const checkSetupStatus = async () => {
+    setBusy(true);
+    try {
+      if (await onCompleted()) return;
+      const history = await apiFetch<{ busy: boolean }>("/api/operations", { signal: AbortSignal.timeout(10000) });
+      if (!history.busy) setUncertain(false);
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : String(e));
     } finally {
       setBusy(false);
     }
@@ -254,7 +268,7 @@ export function WizardPage({ onCompleted, owner = false }: { onCompleted: () => 
               </div>
 
               {livePath && (
-                <button type="button" className="btn btn-primary" disabled={busy} onClick={applySetup}>
+                <button type="button" className="btn btn-primary" disabled={!canApply} onClick={() => setConfirm(true)}>
                   <Rocket size={15} aria-hidden="true" />
                   <span>{busy ? t.common.loading : t.wizard.quickLaunchBtn}</span>
                 </button>
@@ -278,6 +292,7 @@ export function WizardPage({ onCompleted, owner = false }: { onCompleted: () => 
                 </span>
               </div>
             )}
+            {composeBlocked && <p className="field-hint">{composeMessage}</p>}
 
             <div className="field">
               <label htmlFor="wiz-name">{t.settings.appName}</label>
@@ -364,8 +379,8 @@ export function WizardPage({ onCompleted, owner = false }: { onCompleted: () => 
           <div style={{ display: "flex", flexDirection: "column", gap: "0.85rem" }}>
             <div className="card-grid">
               {[
-                { id: "m-im", icon: HardDrive, checked: immichOn, set: setImmichOn, title: t.wizard.immichTitle, desc: t.wizard.immichDesc, kind: "immich" as const },
-                { id: "m-fb", icon: Layers, checked: fbOn, set: setFbOn, title: t.wizard.fbTitle, desc: t.wizard.fbDesc, kind: "files" as const },
+                { id: "m-im", icon: HardDrive, checked: immichOn, set: setImmichOn, title: t.wizard.immichTitle, desc: composeBlocked ? composeMessage : t.wizard.immichDesc, kind: "immich" as const, disabled: composeBlocked },
+                { id: "m-fb", icon: Layers, checked: fbOn, set: setFbOn, title: t.wizard.fbTitle, desc: composeBlocked ? composeMessage : t.wizard.fbDesc, kind: "files" as const, disabled: composeBlocked },
                 { id: "m-smb", icon: HardDrive, checked: sambaOn, set: setSambaOn, title: t.wizard.sambaTitle, desc: t.wizard.sambaDesc, kind: "samba" as const },
                 { id: "m-bk", icon: ShieldCheck, checked: mirrorOn && Boolean(backupPath), set: setMirrorOn, title: t.wizard.mirrorTitle, desc: backupPath ? t.wizard.mirrorDesc : (lang === "fa" ? "در حالت تک‌دیسک نیاز نیست (با اتصال هارد دوم فعال می‌شود)." : "Not needed in Single-Disk mode (plug in a 2nd drive later to enable)."), kind: "backup" as const, disabled: !backupPath },
               ].map((item) => (
@@ -464,8 +479,16 @@ export function WizardPage({ onCompleted, owner = false }: { onCompleted: () => 
           </div>
         )}
 
-        {deployMsg && <div className="badge badge-info">{deployMsg}</div>}
-        {err && <div className="badge badge-danger">{err}</div>}
+        {err && <div role="alert" className="badge badge-danger">{err}</div>}
+        {err && !hw && <button type="button" className="btn btn-sm" onClick={loadWizardState}>
+          {lang === "fa" ? "بارگیری دوباره گزینه‌های راه‌اندازی" : "Reload setup options"}
+        </button>}
+        {uncertain && <div>
+          <p role="status">{lang === "fa" ? "نتیجهٔ راه‌اندازی را پیش از ارسال دوباره بررسی کنید." : "Check the setup outcome before submitting again."}</p>
+          <button type="button" className="btn btn-sm" disabled={busy} onClick={() => void checkSetupStatus()}>
+            {lang === "fa" ? "بررسی وضعیت راه‌اندازی" : "Check setup status"}
+          </button>
+        </div>}
 
         <div className="card-header">
           {step > 1 ? (
@@ -474,12 +497,25 @@ export function WizardPage({ onCompleted, owner = false }: { onCompleted: () => 
           {step < 3 ? (
             <button type="button" className="btn btn-primary" onClick={() => setStep((s) => s + 1)}>{t.wizard.next}</button>
           ) : (
-            <button type="button" className="btn btn-primary" disabled={!owner || busy || !preview?.selected?.eligible || preview.selected.path !== livePath} onClick={applySetup}>
+            <button type="button" className="btn btn-primary" disabled={!canApply} onClick={() => setConfirm(true)}>
               {busy ? t.common.loading : t.wizard.finish}
             </button>
           )}
         </div>
       </div>
+
+      <ConfirmModal
+        open={confirm}
+        title={lang === "fa" ? "تأیید راه‌اندازی اولیه" : "Confirm first setup"}
+        message={lang === "fa" ? "فضای ذخیره‌سازی و سرویس‌های انتخاب‌شده اعمال می‌شوند." : "The selected storage and services will be applied."}
+        bullets={[livePath, [immichOn && "Immich", fbOn && "FileBrowser", sambaOn && "Samba", mirrorOn && backupPath && (lang === "fa" ? "بکاپ آینه‌ای" : "Mirror backup")].filter(Boolean).join(", "),
+          lang === "fa" ? "پس از تأیید، ذخیرهٔ تنظیمات و راه‌اندازی سرویس‌ها در سرور ادامه دارد." : "After confirmation, the server saves the settings and starts the selected services."].filter(Boolean)}
+        danger={false}
+        confirmLabel={t.wizard.finish}
+        busy={busy}
+        onConfirm={() => void applySetup()}
+        onCancel={() => { if (!busy) setConfirm(false); }}
+      />
 
       <MountModal
         volume={mountTarget}

@@ -6,6 +6,8 @@ app:
   language: "en"          # "en" | "fa"
   theme: "system"         # "system" | "dark" | "light"
   wizard_completed: false
+  # Management and proxied FileBrowser clients. Select local/VPN CIDRs in Settings.
+  trusted_networks: ["10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "100.64.0.0/10", "fc00::/7", "fe80::/10"]
 
 auth:
   username: "admin"

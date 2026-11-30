@@ -10,6 +10,7 @@ export function DialogModal({
   footer,
   onClose,
   closeLabel,
+  busy = false,
   children,
 }: {
   open: boolean;
@@ -20,6 +21,7 @@ export function DialogModal({
   footer?: ReactNode;
   onClose: () => void;
   closeLabel: string;
+  busy?: boolean;
   children: ReactNode;
 }) {
   const ref = useRef<HTMLDialogElement>(null);
@@ -47,7 +49,7 @@ export function DialogModal({
       downOutside = isOutside(e);
     };
     const onUp = (e: PointerEvent) => {
-      if (downOutside && isOutside(e)) el.close();
+      if (!busy && downOutside && isOutside(e)) el.close();
     };
     el.addEventListener("pointerdown", onDown);
     el.addEventListener("pointerup", onUp);
@@ -55,18 +57,20 @@ export function DialogModal({
       el.removeEventListener("pointerdown", onDown);
       el.removeEventListener("pointerup", onUp);
     };
-  }, []);
+  }, [busy]);
 
   return (
     <dialog
       ref={ref}
       className={`hub-dialog hub-dialog-${size}`}
       aria-labelledby={titleId}
+      aria-busy={busy}
+      onCancel={(event) => { if (busy) event.preventDefault(); }}
       onClose={() => {
         if (ref.current) ref.current.returnValue = "";
-        onClose();
+        if (!busy) onClose();
       }}
-      {...({ closedby: "any" } as Record<string, string>)}
+      {...({ closedby: busy ? "none" : "any" } as Record<string, string>)}
     >
       <div className="dialog-head">
         <div className="dialog-head-title-wrap">
@@ -76,7 +80,7 @@ export function DialogModal({
             {subtitle && <div className="dialog-sub">{subtitle}</div>}
           </div>
         </div>
-        <button type="button" className="btn btn-sm dialog-close-btn" onClick={onClose} aria-label={closeLabel}>
+        <button type="button" className="btn btn-sm dialog-close-btn" disabled={busy} onClick={onClose} aria-label={closeLabel}>
           <X size={15} aria-hidden="true" />
         </button>
       </div>

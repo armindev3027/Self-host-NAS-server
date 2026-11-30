@@ -37,6 +37,10 @@ interface StoragePayload {
     has_immich: boolean;
     live_path: string;
   };
+  identity_review?: {
+    version: string | null;
+    disks: { role: string; path: string; identity: { uuid: string; mount: string; fstype: string } | null }[];
+  };
 }
 
 export function StoragePage({ onNotify, owner = false }: { onNotify?: (msg: string) => void; owner?: boolean }) {
@@ -51,6 +55,7 @@ export function StoragePage({ onNotify, owner = false }: { onNotify?: (msg: stri
   const [pendingRole, setPendingRole] = useState<{ mp: string; role: "live" | "pc" | "backup" } | null>(null);
   const [pendingPcBackupConfirm, setPendingPcBackupConfirm] = useState<{ mp: string; role: "pc" | "backup" } | null>(null);
   const [busyRole, setBusyRole] = useState(false);
+  const [identityConfirmation, setIdentityConfirmation] = useState<string | null>(null);
   const smartCapId = useId();
   const lvmCapId = useId();
 
@@ -67,7 +72,7 @@ export function StoragePage({ onNotify, owner = false }: { onNotify?: (msg: stri
     load(false);
   }, []);
 
-  const anyModalOpen = Boolean(mountTarget || rawTarget || ejectTarget || pendingRole || pendingPcBackupConfirm);
+  const anyModalOpen = Boolean(mountTarget || rawTarget || ejectTarget || pendingRole || pendingPcBackupConfirm || identityConfirmation);
   useEffect(() => {
     if (anyModalOpen) return;
     const id = window.setInterval(() => {
@@ -111,6 +116,24 @@ export function StoragePage({ onNotify, owner = false }: { onNotify?: (msg: stri
       onNotify?.(ex instanceof Error ? ex.message : "Failed to eject partition");
     } finally {
       setEjectBusy(false);
+    }
+  };
+
+  const confirmIdentities = async () => {
+    if (!identityConfirmation) return;
+    setBusyRole(true);
+    try {
+      await apiFetch("/api/storage/confirm-identities", {
+        method: "POST",
+        body: JSON.stringify({ version: identityConfirmation }),
+      });
+      onNotify?.(lang === "fa" ? "شناسهٔ دیسک‌ها ثبت شد. وضعیت سرویس‌ها را بررسی کنید." : "Disk identities saved. Review service status.");
+    } catch (error) {
+      onNotify?.(error instanceof Error ? error.message : String(error));
+    } finally {
+      setIdentityConfirmation(null);
+      setBusyRole(false);
+      load(true);
     }
   };
 
@@ -165,6 +188,22 @@ export function StoragePage({ onNotify, owner = false }: { onNotify?: (msg: stri
       {loadError && <div role="alert" className="alert-item alert-warn">{loadError}</div>}
 
       {/* Reassuring plain-language overview banner for non-technical users */}
+      {Boolean(data.identity_review?.disks.length) && (
+        <section className="card" aria-labelledby="storage-identity-title">
+          <h2 id="storage-identity-title">{lang === "fa" ? "تأیید دیسک‌های قبلی" : "Confirm existing disks"}</h2>
+          <p>{lang === "fa" ? "شناسهٔ دیسک‌های زیر در نصب قبلی ثبت نشده است. پیش از ادامه، هر شناسه را با دیسک اصلی تطبیق دهید." : "These disk identities were not saved by the previous installation. Match each identity to its original disk before continuing."}</p>
+          <ul>{data.identity_review?.disks.map(disk => (
+            <li key={disk.role}><span className="mono ltr">{disk.path}</span>{" · "}{disk.identity ? <span className="mono ltr">{disk.identity.fstype} UUID {disk.identity.uuid}</span> : (lang === "fa" ? "دیسک در دسترس نیست" : "Disk unavailable")}</li>
+          ))}</ul>
+          {owner && <button type="button" className="btn btn-primary" disabled={!data.identity_review?.version || busyRole} onClick={() => setIdentityConfirmation(data.identity_review?.version ?? null)}>{lang === "fa" ? "بررسی و تأیید دیسک‌ها" : "Review and confirm disks"}</button>}
+          <ConfirmModal open={Boolean(identityConfirmation)} requireSecondStep busy={busyRole}
+            title={lang === "fa" ? "تأیید دیسک‌های اصلی" : "Confirm the original disks"}
+            message={lang === "fa" ? "تأیید کنید شناسه‌های نمایش‌داده‌شده متعلق به دیسک‌های اصلی این نصب هستند." : "Confirm that the displayed identities belong to this installation’s original disks."}
+            bullets={data.identity_review?.disks.map(disk => [disk.path, disk.identity?.uuid].filter(Boolean).join(" · "))}
+            confirmLabel={lang === "fa" ? "ثبت شناسه‌ها" : "Save identities"}
+            onConfirm={() => void confirmIdentities()} onCancel={() => { if (!busyRole) setIdentityConfirmation(null); }} />
+        </section>
+      )}
       {owner && <StoragePlanPreview path={data.assigned_roles?.live_path || ""} owner={owner} />}
       <VerifiedTransfer owner={owner} />
       <section className={allDrivesHealthy ? "alert-item alert-ok" : "alert-item alert-warn"}>

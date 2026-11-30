@@ -15,7 +15,7 @@ from ..deps import require_auth, require_csrf, require_owner
 from ..operations import serialized
 from ..services.disk_service import list_candidate_mounts
 from ..services.docker_service import list_containers
-from ..services.hardware_profiler import get_hardware_profile, recommend_storage_roles
+from ..services.hardware_profiler import docker_deployment_ready, get_hardware_profile, recommend_storage_roles
 from ..services.samba_manager import create_samba_user, parse_smb_conf, USERNAME_RE, RESERVED_USERS
 from ..services.samba_manager import get_smb_conf_path, render_smb_conf
 from ..services.config_publication import publish_configuration
@@ -25,7 +25,7 @@ from ..services.backup_service import update_schedule
 from ..services.stack_orchestrator import inspect_stack_ownership, prepare_storage_skeleton, trigger_reconcile_stacks
 from ..services.storage_preflight import analyze_storage_preflight, check_existing_pool_data, validate_storage_selection
 from ..services.storage_planner import backup_folder, build_storage_plan, validate_backup_folder
-from ..services.protected_storage import filesystem_location
+from ..services.protected_storage import filesystem_location, verify_pool_identities
 from ..services.samba_runtime import resume_samba as resume_samba_runtime
 
 router = APIRouter(prefix="/api/wizard", tags=["wizard"], dependencies=[Depends(require_auth)])
@@ -38,6 +38,7 @@ class ValidateStorageRequest(BaseModel):
 
 
 class WizardApplyRequest(BaseModel):
+    first_run_only: bool = False
     plan_version: str = Field(default="", max_length=64)
     app_name: str = Field(default="Self-Host NAS", min_length=1, max_length=48)
     language: Literal["en", "fa"] = "en"
@@ -159,6 +160,11 @@ def validate_storage(body: ValidateStorageRequest) -> dict:
 @serialized("setup")
 def apply_wizard(body: WizardApplyRequest, current_user: str = Depends(require_auth)) -> dict:
     cfg = load_config()
+    if body.first_run_only:
+        if cfg.app.wizard_completed:
+            raise HTTPException(status_code=409, detail="Setup was already saved. Check the dashboard before making changes.")
+        if body.deploy_stacks and (body.enable_immich or body.enable_filebrowser) and not docker_deployment_ready():
+            raise HTTPException(status_code=409, detail="Docker Compose is unavailable. Review the dependencies or continue setup without Immich and FileBrowser.")
     if body.sync_admin_to_lan:
         if not body.enable_samba or not USERNAME_RE.fullmatch(current_user) or current_user in RESERVED_USERS:
             raise HTTPException(status_code=400,detail='Automatic LAN setup requires an enabled Samba module and a supported non-reserved account name. Set up a separate LAN account from Shares instead')
@@ -181,6 +187,7 @@ def apply_wizard(body: WizardApplyRequest, current_user: str = Depends(require_a
         raise HTTPException(status_code=400, detail="Backup time must be HH:MM (00:00–23:59)")
     if (cfg.app.wizard_completed or cfg.storage.live_filesystem_uuid) and body.live_path.strip() != cfg.storage.live_path and check_existing_pool_data(cfg.storage.live_path)["has_data"]:
         raise HTTPException(status_code=409, detail="Existing live pool contains data; change pools through guarded storage migration")
+    verify_pool_identities(cfg)
     try:
         validate_storage_selection(body.live_path.strip(), body.pc_data_path.strip(), body.backup_path.strip(), single_disk=body.single_disk_mode or body.live_path.startswith("/srv/"), mirror=body.enable_mirror_backup)
     except ValueError as exc:

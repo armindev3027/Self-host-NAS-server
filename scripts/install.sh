@@ -20,9 +20,9 @@ if [ "${1:-}" = "--check" ] || [ "${1:-}" = "--diagnose" ]; then
   command -v python3 >/dev/null 2>&1 || fail "Install Python 3 first to run read-only diagnostics."
   CHECK_SCRIPT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/install_check.py"
   if [ "$1" = "--diagnose" ]; then
-    exec python3 "$CHECK_SCRIPT" --json
+    exec python3 -B "$CHECK_SCRIPT" --json
   fi
-  exec python3 "$CHECK_SCRIPT"
+  exec python3 -B "$CHECK_SCRIPT"
 fi
 
 if [ "$(uname -s)" != "Linux" ] || [ ! -f /etc/os-release ]; then
@@ -47,9 +47,9 @@ if [ "$(id -u)" -ne 0 ]; then
 fi
 
 REPO_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+CHECK_SCRIPT="${REPO_DIR}/scripts/install_check.py"
 if command -v python3 >/dev/null 2>&1; then
-  python3 "${REPO_DIR}/scripts/install_ports.py" || fail "Control listener ownership could not be confirmed. No package or service changes were started."
-  python3 "${REPO_DIR}/scripts/install_check.py" || fail "Read-only installation checks failed. Resolve the reported conflicts before retrying."
+  python3 -B "$CHECK_SCRIPT" || fail "Read-only installation checks failed. No package or service changes were started."
 fi
 APP_DIR="/opt/selfhost-nas"
 CFG_DIR="/etc/selfhost-nas"
@@ -78,6 +78,15 @@ install -d -m 0700 "${STATE_DIR}"
 exec 8>"${STATE_DIR}/operation.lock"
 flock -n 8 || fail "A NAS operation is running. Wait for it to finish before installing or upgrading."
 [ ! -L "${APP_DIR}" ] || fail "Application directory must not be a symlink."
+UPGRADE_JOB_ARGS=()
+if [ -n "${SELFHOST_NAS_UPGRADE_JOB:-}${SELFHOST_NAS_UPGRADE_FROM:-}" ]; then
+  [[ "${SELFHOST_NAS_UPGRADE_JOB:-}" =~ ^[a-f0-9]{32}$ ]] || fail "Invalid dashboard upgrade job."
+  [[ "${SELFHOST_NAS_UPGRADE_FROM:-}" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || fail "Invalid installed version for dashboard upgrade."
+  [ -f "${APP_DIR}/VERSION" ] && [ "$(cat "${APP_DIR}/VERSION")" = "$SELFHOST_NAS_UPGRADE_FROM" ] ||
+    fail "The installed version changed. Check for updates again."
+  python3 -B "$CHECK_SCRIPT" --upgrade-ready || fail "The host is no longer ready for a dashboard upgrade."
+  UPGRADE_JOB_ARGS=(--id "$SELFHOST_NAS_UPGRADE_JOB")
+fi
 AVAILABLE_KB=$(df -Pk /opt | awk 'NR==2 {print $4}')
 [ "${AVAILABLE_KB}" -ge 2097152 ] || fail "At least 2 GiB free on /opt is required for staging and rollback."
 STAGING=""
@@ -85,8 +94,11 @@ PREVIOUS=""
 SWAPPED=0
 UNITS_SNAPSHOT=""
 TIMER_WAS_ACTIVE=""
+TIMER_STOP_REQUESTED=0
 INSTALL_OPERATION_ID=""
 PROXY_EXTRACT_ID=""
+PROXY_EXTRACT_FILE=""
+BOUNDED_PID=""
 PROXY_SNAPSHOT=""
 GUARD_FILES=()
 HAD_PREVIOUS=0
@@ -100,57 +112,128 @@ operation_journal() {
 }
 check_runtime_health() {
   curl --fail --silent --show-error --retry 10 --retry-delay 1 --retry-connrefused --retry-all-errors --max-time 5 http://127.0.0.1:8090/api/health >/dev/null &&
-  curl --fail --silent --show-error --retry 10 --retry-delay 1 --retry-connrefused --retry-all-errors --max-time 5 http://127.0.0.1/api/health >/dev/null &&
   systemctl is-active --quiet selfhost-nas.service &&
   { if [ -f /etc/systemd/system/selfhost-nas-proxy.service ]; then
       systemctl is-active --quiet selfhost-nas-proxy.service
     else
       [ "$(docker inspect --format '{{.State.Running}}' selfhost-nas-caddy)" = true ]
-    fi; }
+    fi; } &&
+  check_proxy_health "${1:-any}"
+}
+check_proxy_health() {
+  local response ca=/var/lib/selfhost-nas-proxy/data/caddy/pki/authorities/local/root.crt
+  for _ in {1..12}; do
+    if [ "$1" != "https" ]; then
+      response=$(curl -fs --noproxy '*' --max-time 3 http://127.0.0.1/api/health) || true
+      if [ "$response" = '{"status":"ok"}' ]; then return 0; fi
+    fi
+    if [ -r "$ca" ]; then
+      response=$(curl -fs --noproxy '*' --max-time 3 --cacert "$ca" --resolve localhost:443:127.0.0.1 https://localhost/api/health) || true
+      if [ "$response" = '{"status":"ok"}' ]; then return 0; fi
+    fi
+    sleep 1
+  done
+  echo "Local proxy health could not be confirmed over HTTP or trusted local HTTPS." >&2
+  return 1
 }
 rollback() {
   rc=$?
+  trap '' INT TERM HUP
+  if [ -n "$BOUNDED_PID" ]; then
+    kill -TERM "$BOUNDED_PID" 2>/dev/null || true
+    wait "$BOUNDED_PID" || true
+  fi
+  if [ -z "$PROXY_EXTRACT_ID" ] && [ -n "$PROXY_EXTRACT_FILE" ] && [ -s "$PROXY_EXTRACT_FILE" ]; then
+    read -r PROXY_EXTRACT_ID < "$PROXY_EXTRACT_FILE" || true
+    [[ "$PROXY_EXTRACT_ID" =~ ^[a-f0-9]{64}$ ]] || PROXY_EXTRACT_ID=""
+  fi
   [ -z "$PROXY_EXTRACT_ID" ] || docker rm "$PROXY_EXTRACT_ID" >/dev/null 2>&1 || true
   if [ "$rc" -ne 0 ]; then
-    echo "Installation failed. Runtime configuration and NAS data have not been removed." >&2
+    rollback_result=not_started
+    case "$rc" in
+      129|130|143) echo "Installation interrupted. Verifying recovery; NAS data has not been removed." >&2 ;;
+      124) echo "An installation step reached its time limit. Check network and package availability before retrying." >&2 ;;
+      *) echo "Installation failed. Runtime configuration and NAS data have not been removed." >&2 ;;
+    esac
     if [ "$SWAPPED" -eq 1 ]; then
+      recovery_ok=1
       systemctl stop selfhost-nas-proxy.service || true
       systemctl stop selfhost-nas.service || true
       systemctl stop selfhost-nas-core.service || true
-      activation recover || echo "Durable activation recovery requires review; no release directories were discarded." >&2
+      if ! activation recover; then
+        recovery_ok=0
+        echo "Durable activation recovery requires review; no release directories were discarded." >&2
+      fi
       if [ -n "$PROXY_SNAPSHOT" ] && [ -f "$PROXY_SNAPSHOT" ]; then
-        python3 "${REPO_DIR}/scripts/proxy_migration.py" rollback "$PROXY_SNAPSHOT" || echo "Proxy rollback needs manual review; the legacy container and TLS volumes were retained." >&2
+        if ! python3 "${REPO_DIR}/scripts/proxy_migration.py" rollback "$PROXY_SNAPSHOT"; then
+          recovery_ok=0
+          echo "Proxy rollback needs manual review; the legacy container and TLS volumes were retained." >&2
+        fi
       fi
       if [ "$HAD_PREVIOUS" -eq 1 ] && [ -f "${UNITS_SNAPSHOT}/selfhost-nas-proxy.service" ]; then
         systemctl restart selfhost-nas-proxy.service || true
       fi
-      if [ "$HAD_PREVIOUS" -eq 1 ] && check_runtime_health; then
+      if [ "$HAD_PREVIOUS" -eq 1 ] && [ "$recovery_ok" -eq 1 ] && check_runtime_health; then
+        rollback_result=restored
         echo "Restored the previous application release; backend and proxy health verified." >&2
       else
+        rollback_result=unconfirmed
         echo "Automatic recovery could not confirm a healthy previous release. Review the retained files and service logs." >&2
       fi
-      [ "$TIMER_WAS_ACTIVE" != "active" ] || systemctl start nas-mirror.timer || true
+    fi
+    if [ "$TIMER_STOP_REQUESTED" -eq 1 ] && [ "$TIMER_WAS_ACTIVE" = "active" ]; then
+      systemctl start nas-mirror.timer || echo "The previous backup schedule could not be restarted." >&2
     fi
     [ -z "$STAGING" ] || echo "Staged files retained for diagnosis: $STAGING" >&2
     if [ -n "$INSTALL_OPERATION_ID" ]; then
-      operation_journal external-finish --id "$INSTALL_OPERATION_ID" --error "Installation exited with status ${rc}; check the rollback report."
+      operation_journal external-finish --id "$INSTALL_OPERATION_ID" --rollback "$rollback_result" --error "Installation exited with status ${rc}; check the rollback report."
     fi
   fi
 }
 trap rollback EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+trap 'exit 129' HUP
+
+apt_get() {
+  apt-get "$@" -o Acquire::Retries=1 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30
+}
+
+# Bash can handle a terminal interruption immediately while waiting on a child
+# job. Stop the timeout supervisor first so it can clean its process group.
+run_bounded() {
+  local status=0
+  timeout --kill-after=20s "$@" &
+  BOUNDED_PID=$!
+  wait "$BOUNDED_PID" || status=$?
+  BOUNDED_PID=""
+  return "$status"
+}
 
 # Journal as early as the standard-library-only CLI can run, before package or
 # service changes. Hosts without Python still need the OS bootstrap first.
 if command -v python3 >/dev/null 2>&1 && python3 -c 'import sys; assert sys.version_info >= (3, 11)' 2>/dev/null; then
   activation recover
-  INSTALL_OPERATION_ID=$(operation_journal external-start --kind upgrade)
+  INSTALL_OPERATION_ID=$(operation_journal external-start --kind upgrade "${UPGRADE_JOB_ARGS[@]}")
 fi
 
-echo "[1/7] Installing core OS packages (Python, Samba, SMART, LVM, Parted, Avahi, NTFS/exFAT)..."
-apt-get update -qq
-DEBIAN_FRONTEND=noninteractive apt-get install -y -qq \
-  python3 python3-venv python3-pip python3-samba rsync restic smartmontools lvm2 samba samba-common-bin parted e2fsprogs btrfs-progs ntfs-3g exfatprogs avahi-daemon curl git
-DEBIAN_FRONTEND=noninteractive apt-get install -y -qq wsdd >/dev/null 2>&1 || true
+echo "[1/7] Installing core system packages and checking optional features..."
+apt_get update -qq
+if ! command -v python3 >/dev/null 2>&1; then
+  DEBIAN_FRONTEND=noninteractive apt_get install -y -qq python3
+  python3 -B "$CHECK_SCRIPT" || fail "Resolve the reported host conflicts before continuing installation."
+fi
+BASE_PACKAGES=$(python3 "$CHECK_SCRIPT" --packages base)
+read -r -a packages <<< "$BASE_PACKAGES"
+DEBIAN_FRONTEND=noninteractive apt_get install -y -qq "${packages[@]}"
+for profile in samba encrypted_backup discovery smart lvm disk_tools; do
+  FEATURE_PACKAGES=$(python3 "$CHECK_SCRIPT" --packages "$profile")
+  read -r -a packages <<< "$FEATURE_PACKAGES"
+  if ! DEBIAN_FRONTEND=noninteractive apt_get install -y -qq "${packages[@]}"; then
+    echo "Optional profile '${profile}' could not be installed. See the readiness report in Services." >&2
+  fi
+done
+DEBIAN_FRONTEND=noninteractive apt_get install -y -qq wsdd >/dev/null 2>&1 || true
 
 # Prevent laptop NAS hosts from sleeping when lid is closed
 mkdir -p /etc/systemd/logind.conf.d
@@ -165,16 +248,17 @@ systemctl reload-or-restart systemd-logind >/dev/null 2>&1 || true
 
 echo "[2/7] Ensuring Docker Engine & Compose plugin..."
 if ! command -v docker >/dev/null 2>&1; then
-  DEBIAN_FRONTEND=noninteractive apt-get install -y -qq docker.io docker-compose-plugin || curl -fsSL https://get.docker.com | sh
+  DEBIAN_FRONTEND=noninteractive apt_get install -y -qq docker.io || fail "Install a supported local Docker Engine and retry."
 fi
 systemctl enable --now docker
-if ! docker compose version >/dev/null 2>&1; then
-  DEBIAN_FRONTEND=noninteractive apt-get install -y -qq docker-compose-plugin || true
+if ! python3 "$CHECK_SCRIPT" --compose; then
+  DEBIAN_FRONTEND=noninteractive apt_get install -y -qq docker-compose-plugin ||
+    DEBIAN_FRONTEND=noninteractive apt_get install -y -qq docker-compose-v2 ||
+    echo "Optional Docker Compose plugin is unavailable. Immich and FileBrowser deployment requires Compose." >&2
 fi
-docker compose version >/dev/null 2>&1 || fail "Docker Compose v2 is unavailable. Install the Compose plugin, then rerun this installer."
 docker info >/dev/null 2>&1 || fail "Docker daemon is unavailable."
 python3 -c 'import sys; assert sys.version_info >= (3, 11), "Python 3.11+ is required"'
-[ -n "$INSTALL_OPERATION_ID" ] || INSTALL_OPERATION_ID=$(operation_journal external-start --kind upgrade)
+[ -n "$INSTALL_OPERATION_ID" ] || INSTALL_OPERATION_ID=$(operation_journal external-start --kind upgrade "${UPGRADE_JOB_ARGS[@]}")
 
 echo "[3/7] Preparing LAN discovery and Samba group..."
 getent group sambashare >/dev/null 2>&1 || groupadd --system sambashare
@@ -193,17 +277,17 @@ chmod 0755 "${STAGING}/scripts/install.sh" "${STAGING}/scripts/backup_mirror.py"
 
 echo "[5/7] Setting up Python virtual environment..."
 python3 -m venv "${STAGING}/.venv"
-"${STAGING}/.venv/bin/python" -m pip install --quiet -r "${STAGING}/backend/requirements.lock"
+"${STAGING}/.venv/bin/python" -m pip install --quiet --timeout 20 --retries 2 -r "${STAGING}/backend/requirements.lock"
 # This environment contains public runtime code only. The HTTP gateway must
 # be able to execute/import it without access to private NAS configuration.
 chmod -R a+rX "${STAGING}/.venv"
 
 echo "[6/7] Building Web UI if needed & preserving existing configs..."
-if command -v node >/dev/null 2>&1 && node -e 'const [m,n]=process.versions.node.split(".").map(Number); process.exit((m===20&&n>=19)||(m===22&&n>=12)||m>22?0:1)'; then
-  (cd "${STAGING}/frontend" && sh "${STAGING}/scripts/build_frontend.sh")
+if python3 "$CHECK_SCRIPT" --host-build; then
+  run_bounded 10m sh -c 'cd "$1/frontend" && exec sh "$1/scripts/build_frontend.sh"' sh "$STAGING"
 elif command -v docker >/dev/null 2>&1; then
   echo "Compatible Node.js not found on host; building UI bundle via a temporary Node 22 container..."
-  docker run --rm -v "${STAGING}:/workspace" -w /workspace/frontend node:22-alpine sh /workspace/scripts/build_frontend.sh
+  run_bounded 10m docker run --rm -v "${STAGING}:/workspace" -w /workspace/frontend node:22-alpine sh /workspace/scripts/build_frontend.sh
 fi
 [ -s "${STAGING}/frontend/dist/index.html" ] || fail "Frontend build did not produce index.html."
 # Host npm inherits the private installer umask. Static assets are public code
@@ -212,7 +296,12 @@ chmod -R a+rX "${STAGING}/frontend/dist"
 # Extract the official image's standalone binary without starting a second
 # listener. The management proxy then runs independently of Docker/data mounts.
 install -d -m 0755 "${STAGING}/bin"
-PROXY_EXTRACT_ID=$(docker create --network none --label selfhost-nas.role=proxy-extract caddy:2.11.9-alpine@sha256:003a97808e781aa9f7e75cc2f43d34d461099031faf5e20faefb9f61126836f0)
+PROXY_EXTRACT_FILE="${STAGING}/.proxy-extract-id"
+run_bounded 8m docker create --network none --label selfhost-nas.role=proxy-extract caddy:2.11.9-alpine@sha256:003a97808e781aa9f7e75cc2f43d34d461099031faf5e20faefb9f61126836f0 > "$PROXY_EXTRACT_FILE"
+read -r PROXY_EXTRACT_ID < "$PROXY_EXTRACT_FILE"
+[[ "$PROXY_EXTRACT_ID" =~ ^[a-f0-9]{64}$ ]] || fail "Docker did not return a valid proxy container ID."
+rm -f "$PROXY_EXTRACT_FILE"
+PROXY_EXTRACT_FILE=""
 docker cp "${PROXY_EXTRACT_ID}:/usr/bin/caddy" "${STAGING}/bin/caddy"
 chmod 0755 "${STAGING}/bin/caddy"
 "${STAGING}/bin/caddy" version
@@ -239,7 +328,16 @@ EOF
 fi
 
 if [ ! -f "${CFG_DIR}/Caddyfile" ]; then
-  cp "${STAGING}/deploy/Caddyfile.template" "${CFG_DIR}/Caddyfile"
+  (cd "${STAGING}/backend" && SELFHOST_NAS_CONFIG="${CFG_DIR}/config.yaml" ../.venv/bin/python - "${CFG_DIR}/Caddyfile" <<'PY'
+from pathlib import Path
+import sys
+from app.config import load_config
+from app.services.atomic_file import replace_bytes
+from app.services.stack_generator import render_caddyfile
+
+replace_bytes(Path(sys.argv[1]), render_caddyfile(load_config()).encode(), 0o600)
+PY
+  )
 fi
 
 SELFHOST_NAS_CONFIG="${CFG_DIR}/config.yaml" "${STAGING}/.venv/bin/python" -c 'import sys; sys.path.insert(0, sys.argv[1]); from app.config import load_config; load_config()' "${STAGING}/backend"
@@ -252,7 +350,22 @@ for unit in selfhost-nas.service selfhost-nas-core.service selfhost-nas-proxy.se
   [ ! -f "/etc/systemd/system/${unit}" ] || cp "/etc/systemd/system/${unit}" "${UNITS_SNAPSHOT}/${unit}"
 done
 PROXY_SNAPSHOT="${UNITS_SNAPSHOT}/proxy-state.json"
-python3 "${REPO_DIR}/scripts/proxy_migration.py" snapshot "$PROXY_SNAPSHOT"
+CADDY_POLICY="${UNITS_SNAPSHOT}/proxy-policy.json"
+(cd "${STAGING}/backend" && SELFHOST_NAS_CONFIG="${CFG_DIR}/config.yaml" ../.venv/bin/python - <<'PY'
+import json
+from app.config import load_config
+from app.services.stack_generator import legacy_caddyfiles, render_caddyfile
+
+config = load_config()
+print(json.dumps({
+    "legacy": legacy_caddyfiles(config),
+    "candidate": render_caddyfile(config),
+    "health_mode": "https" if config.modules.caddy_https else "any",
+}))
+PY
+) > "$CADDY_POLICY"
+PROXY_HEALTH_MODE=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["health_mode"])' "$CADDY_POLICY")
+python3 "${REPO_DIR}/scripts/proxy_migration.py" snapshot "$PROXY_SNAPSHOT" --policy "$CADDY_POLICY"
 NEW_UNITS=$(mktemp -d /opt/selfhost-nas-new-units.XXXXXX)
 for unit in selfhost-nas.service selfhost-nas-core.service selfhost-nas-proxy.service nas-mirror.service nas-mirror.timer; do
   cp "${STAGING}/deploy/systemd/${unit}" "${NEW_UNITS}/${unit}"
@@ -276,6 +389,7 @@ RECOVERY_TOOL=/usr/local/lib/selfhost-nas/install_recovery.py
 systemctl daemon-reload
 systemctl enable selfhost-nas-install-recovery.service selfhost-nas-storage-recovery.service
 TIMER_WAS_ACTIVE=$(systemctl is-active nas-mirror.timer || true)
+TIMER_STOP_REQUESTED=1
 systemctl stop nas-mirror.timer || true
 if systemctl is-active --quiet nas-mirror.service; then
   [ "$TIMER_WAS_ACTIVE" != "active" ] || systemctl start nas-mirror.timer
@@ -284,13 +398,13 @@ fi
 PREVIOUS="${APP_DIR}.previous.$(date +%Y%m%d%H%M%S).$$"
 [ ! -d "$APP_DIR" ] || HAD_PREVIOUS=1
 activation prepare --staging "$STAGING" --previous "$PREVIOUS" --new-units "$NEW_UNITS" --old-units "$UNITS_SNAPSHOT" --proxy-state "$PROXY_SNAPSHOT" --operation-id "$INSTALL_OPERATION_ID" --proxy-helper "${REPO_DIR}/scripts/proxy_migration.py"
+SWAPPED=1
 systemctl stop selfhost-nas.service || true
 systemctl stop selfhost-nas-core.service || true
-SWAPPED=1
 activation activate
 STAGING=""
 
-echo "[7/7] Installing systemd units, firewall ports & starting Caddy proxy..."
+echo "[7/7] Installing systemd units & starting the Caddy proxy..."
 if ! grep -q '^selfhost-nas-proxy:' /etc/passwd; then
   systemctl stop selfhost-nas-proxy.service || true
   ensure_proxy_account
@@ -312,15 +426,11 @@ systemctl restart selfhost-nas.service
 systemctl enable selfhost-nas-proxy.service
 systemctl restart selfhost-nas-proxy.service
 
-if command -v ufw >/dev/null 2>&1 && ufw status | grep -q "Status: active"; then
-  ufw allow 80/tcp comment "Self-Host NAS Hub" || true
-  ufw allow 445/tcp comment "Samba LAN" || true
-  ufw allow 2283/tcp comment "Immich Photos" || true
-  ufw allow 5353/udp comment "Avahi mDNS" || true
-fi
-
-check_runtime_health
+check_runtime_health "$PROXY_HEALTH_MODE"
 [ "$TIMER_WAS_ACTIVE" != "active" ] || systemctl start nas-mirror.timer
+# Close the health-checked activation and journal together before handling
+# another terminal signal. Neither step runs network or build work.
+trap '' INT TERM HUP
 activation commit
 SWAPPED=0
 operation_journal external-finish --id "$INSTALL_OPERATION_ID"
@@ -328,8 +438,12 @@ INSTALL_OPERATION_ID=""
 [ "$HAD_PREVIOUS" -eq 0 ] || echo "Previous release retained for rollback: $PREVIOUS"
 
 LAN_IP=$(hostname -I | awk '{print $1}')
-echo "Done! Open http://${LAN_IP}/ or http://$(hostname).local/ to run the Setup Wizard."
+HUB_URL="http://${LAN_IP:-$(hostname -s).local}/"
+if [ "$PROXY_HEALTH_MODE" = "https" ]; then
+  HUB_URL="https://$(hostname -s).local/"
+fi
+echo "Done! Open ${HUB_URL} to run the Setup Wizard."
 if [ -n "$SETUP_TOKEN" ]; then
-  echo "First-owner setup link (keep private): http://${LAN_IP}/#setup=${SETUP_TOKEN}"
+  echo "First-owner setup link (keep private): ${HUB_URL}#setup=${SETUP_TOKEN}"
   echo "Only this installation code can create the first owner. Keep the link private until setup is complete."
 fi

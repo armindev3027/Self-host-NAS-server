@@ -30,7 +30,7 @@ Windows / macOS   ─▶ Port 445        Samba LAN Shares
 
 ## Quick Start (Ubuntu 24.04+ / Debian 12+)
 
-One command installs system packages, Docker Engine/Compose (if absent), builds the Web UI (using compatible local Node 20.19+/22.12+ or a temporary `node:22-alpine` build container), configures Avahi/Samba, and starts the Hub:
+One command installs the base packages and Docker Engine, builds the Web UI using compatible local Node 20.19+/22.12+ or a temporary Node 22 container, and starts the Hub. The installer also attempts to provision the optional Samba, Avahi and Compose packages from the host's repositories.
 
 ```bash
 git clone https://github.com/armindev3027/Self-host-NAS-server.git
@@ -38,11 +38,19 @@ cd Self-host-NAS-server
 sudo ./scripts/install.sh
 ```
 
-Run `./scripts/install.sh --check` first for a read-only platform check. VM-verified support in v1.0 covers **Ubuntu 24.04 LTS and Debian 12 (x86-64)** on a booted systemd host; bare-metal physical hardware matrices, other distributions, ARM64 boards, and arbitrary non-standard host services are not yet verified. Python 3.11+ is required, and an ordinary application container is not an installation target.
+Run `sudo ./scripts/install.sh --check` first for a read-only platform check, including ownership of existing management listeners. VM-verified support in v1.0 covers **Ubuntu 24.04 LTS and Debian 12 (x86-64)** on a booted systemd host; bare-metal physical hardware matrices, other distributions, ARM64 boards, and arbitrary non-standard host services are not yet verified. Python 3.11+ is required, and an ordinary application container is not an installation target.
 
-`./scripts/install.sh --diagnose` provides machine-readable readiness diagnostics without installing packages or modifying storage. The installer uses the tested Linux dependency versions in `backend/requirements.lock`; updates to that lock need release validation.
+`sudo ./scripts/install.sh --diagnose` returns the same read-only host checks as **Services → Installation and upgrade readiness** in the owner dashboard. `ready` means the base checks passed, `can_install` allows missing base packages that the installer can provision, and `upgrade_ready` also checks installed settings and configured storage. Release compatibility and download availability are checked separately when preparing an update. The report lists the configured Caddy and direct access paths and leaves network policy to the administrator.
+
+Samba, Restic, discovery and disk tools are optional profiles. Docker Engine is needed to prepare the release. Compose is needed for Hub-managed Immich and FileBrowser deployment. If a Compose plugin package is unavailable from the host's configured repositories, install a compatible plugin before enabling those deployments. [Docker Compose plugin installation](https://docs.docker.com/compose/install/linux/)
+
+The installer uses the tested Linux dependency versions in `backend/requirements.lock`. Run release validation after updating the lock.
 
 Then open `http://<server-ip>/` (or `http://<hostname>.local/`) in your browser to create your admin account and complete the Setup Wizard. New admin passwords require at least 12 characters and at most 72 UTF-8 bytes; existing credentials continue to work.
+
+Use the private pairing link shown at the end of install, review the suggested disk and apps, then confirm setup. Closing the confirmation leaves the proposed setup unapplied. After confirmation, the server saves the configuration and reports application deployment on **Services**. If the browser misses the result, use **Check setup status** before sending the request again. A host without Compose can complete basic setup and add Immich and FileBrowser after Compose becomes available.
+
+For a command-line install interrupted with Ctrl+C, wait for the installer to report its recovery result before retrying. Use the recovery instructions below if the server loses power or the installer is forcibly killed while switching versions. The installer stages the application separately and retains recovery files and operation history for inspection.
 
 Upgrades build a staged release before stopping the Hub, preserve `/etc/selfhost-nas/config.yaml` and `.env`, and retain the previous application directory. Failed startup checks attempt to restore the previous application and systemd units. OS package changes are not rolled back. Do not upgrade while a mirror backup is running. See [reliability and release checks](docs/RELIABILITY.md) before using an upgrade with irreplaceable data.
 
@@ -53,6 +61,12 @@ External backup defaults to standard Restic encryption, confirms that the recove
 The management proxy runs as a separate non-root systemd service so the dashboard remains reachable when data-disk guards stop Docker. Installation extracts a pinned Caddy binary from the official image; the proxy has no Docker runtime dependency. New Immich deployments use a fixed v3.4.2 profile with the current `/data` media layout. Older or unverified Immich installations are kept intact and require a separate verified version migration before deployment/update. See [observed tests and remaining gates](docs/VALIDATION.md).
 
 Upgrades use durable release IDs and an independent boot recovery service for interrupted directory swaps. Run the installer from a separate source checkout. `sudo bash ./scripts/install.sh --recover` provides explicit OS-root installer recovery/review; it does not resume data services or mark interrupted work successful. See [activation recovery and its boundaries](docs/INSTALL_RECOVERY.md).
+
+The owner dashboard has a **Services → NAS Hub upgrade** card for signed GitHub releases. It shows the installed version, compatible version and any preflight blockers before asking for confirmation. The host verifies the signature and archive checksum before it runs the installer. The card resumes checking status after a dashboard restart and shows whether rollback was confirmed. The first upgrade to this capability uses the command-line installer. An OS administrator must configure the trusted release public key before dashboard upgrades are available. See [dashboard upgrade setup and release packaging](docs/DASHBOARD_UPGRADE.md).
+
+After upgrading an older installation, use **Storage → Confirm existing disks** if disk identities are missing. Match the UUIDs to your original disks before confirming. This records the identities without formatting, moving data, or starting services.
+
+For external Immich backup, complete coverage requires the verified PostgreSQL dump. An owner can explicitly choose **Files only** to retain media without the database. The backup and recovery screens show which coverage was verified.
 
 ## Project Layout
 
@@ -99,6 +113,8 @@ npm run build
 ## Security Notes
 
 - **Network Scope (LAN-First & Optional VPN):** Self-Host NAS Hub is built for trusted home and local area networks (LAN-first) and must not be exposed directly to the public internet. If you want remote access outside your home, layer your own VPN (such as WireGuard, Tailscale, Headscale, or a router VPN) in front of the host rather than port-forwarding Hub or application ports publicly.
+- The generated Caddy policy limits the dashboard and proxied FileBrowser to trusted source networks. Owners can set the CIDRs in **Settings → Modules**. Existing custom proxy policies remain administrator-managed. The installer adds no firewall exceptions. Keep direct Samba and Docker-published Immich ports behind LAN/VPN restrictions, and review any old host firewall exceptions when upgrading. Docker-published ports require filtering at the Docker or network boundary.
+- Local HTTPS redirects to `https://<hostname>.local/`. Verify that the name resolves before enabling it. After activation, retrieve the public CA certificate from `/var/lib/selfhost-nas-proxy/data/caddy/pki/authorities/local/root.crt` through a trusted host connection and install it on each client before signing in over HTTPS.
 - Keep runtime secrets and host-specific configuration in `/etc/selfhost-nas/.env` and `/etc/selfhost-nas/config.yaml` (never commit them to git).
 - The control plane binds exclusively to `127.0.0.1:8090` behind Caddy and protects mutating endpoints with CSRF header enforcement + signed session cookies.
 - Raw disk initialization (`PrepareRawDiskModal`) is strictly locked to unpartitioned, non-OS, unmounted disks and requires manual device-name confirmation + explicit wipe consent; partitioned drives with data can be safely mounted without formatting.

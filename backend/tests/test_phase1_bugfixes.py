@@ -612,14 +612,17 @@ def test_health_monitor_suppresses_only_clean_quiesced_writers_during_active_bac
     cfg.modules.immich.enabled = True
 
     containers_clean_paused = [
-        {"name": "filebrowser", "state": "exited", "status": "Exited (0) 4 minutes ago", "healthy": False},
-        {"name": "immich-server", "state": "exited", "status": "Exited (143) 4 minutes ago", "healthy": False},
+        {"name": "filebrowser", "id": "a" * 12, "state": "exited", "status": "Exited (0) 4 minutes ago", "healthy": False},
+        {"name": "immich-server", "id": "b" * 12, "state": "exited", "status": "Exited (143) 4 minutes ago", "healthy": False},
         {"name": "immich-postgres", "state": "running", "status": "Up 2 hours (healthy)", "healthy": True},
     ]
 
     with (
         patch("app.services.health_monitor.run_cmd", return_value=CmdResult(0, "active\n", "")),
-        patch("app.services.health_monitor.operation_history", return_value={"busy": True, "current": {"kind": "backup", "status": "running"}}),
+        patch("app.services.health_monitor.operation_history", return_value={"busy": True, "current": {
+            "kind": "backup", "status": "running",
+            "result": {"paused_writers": {"filebrowser": "a" * 64, "immich-server": "b" * 64}},
+        }}) as history,
     ):
         alerts = health_monitor.collect_system_alerts(cfg, mounts=[], smart=[], containers=containers_clean_paused)
         assert not any(a["code"].startswith("container_down_") for a in alerts)
@@ -632,12 +635,16 @@ def test_health_monitor_suppresses_only_clean_quiesced_writers_during_active_bac
         assert {a["code"] for a in alerts_pg if a["code"].startswith("container_down_")} == {"container_down_immich-postgres"}
 
         containers_crashed = [
-            {"name": "filebrowser", "state": "exited", "status": "Exited (137) 1 minute ago", "healthy": False},
+            {"name": "filebrowser", "id": "a" * 12, "state": "exited", "status": "Exited (137) 1 minute ago", "healthy": False},
             containers_clean_paused[1],
             containers_clean_paused[2],
         ]
         alerts_crash = health_monitor.collect_system_alerts(cfg, mounts=[], smart=[], containers=containers_crashed)
         assert {a["code"] for a in alerts_crash if a["code"].startswith("container_down_")} == {"container_down_filebrowser"}
+
+        history.return_value["current"]["result"] = {"paused_writers": {"immich-server": "b" * 64}}
+        alerts_before_stop = health_monitor.collect_system_alerts(cfg, mounts=[], smart=[], containers=containers_clean_paused)
+        assert {a["code"] for a in alerts_before_stop if a["code"].startswith("container_down_")} == {"container_down_filebrowser"}
 
     with (
         patch("app.services.health_monitor.run_cmd", return_value=CmdResult(0, "active\n", "")),

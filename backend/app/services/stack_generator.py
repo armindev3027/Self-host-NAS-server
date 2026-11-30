@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 import re
+import socket
 from pathlib import Path
 
 from ..config import HubConfig, get_config_path
@@ -12,6 +13,7 @@ from .runner import run_cmd
 
 _PATH_SEG_RE = re.compile(r"^/[A-Za-z0-9_/-]+$")
 _LOCAL_URL_RE = re.compile(r"^http://(?:127\.0\.0\.1|localhost):\d{1,5}(?:/[A-Za-z0-9_./-]*)?$")
+_HOST_LABEL_RE = re.compile(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?")
 
 def get_caddyfile_path() -> Path:
     return Path(os.environ.get("SELFHOST_NAS_CADDYFILE", "/etc/selfhost-nas/Caddyfile"))
@@ -21,12 +23,24 @@ def get_systemd_dir() -> Path:
     return Path(os.environ.get("SELFHOST_NAS_SYSTEMD_DIR", "/etc/systemd/system"))
 
 
-def render_caddyfile(cfg: HubConfig) -> str:
+def https_hostname() -> str:
+    name = socket.gethostname().partition(".")[0].lower()
+    if not _HOST_LABEL_RE.fullmatch(name):
+        raise ValueError("Use a valid system hostname before enabling local HTTPS.")
+    return f"{name}.local"
+
+
+def render_caddyfile(cfg: HubConfig, *, legacy: bool = False) -> str:
     fb = cfg.modules.filebrowser
     site_addr = ":443" if cfg.modules.caddy_https else ":80"
-    blocks = ['{', '    admin unix//run/selfhost-nas-proxy/admin.sock', '}', '', f"{site_addr} {{"]
+    globals_ = ['{', '    admin unix//run/selfhost-nas-proxy/admin.sock']
+    if cfg.modules.caddy_https and not legacy:
+        globals_.extend(["    auto_https disable_redirects", "    skip_install_trust"])
+        site_addr = f"https://{https_hostname()}, https://localhost"
+    blocks = [*globals_, '}', '', f"{site_addr} {{"]
     if cfg.modules.caddy_https:
         blocks.append("    tls internal")
+    route_at = len(blocks)
     blocks.extend([
         "    encode gzip zstd",
         "",
@@ -83,7 +97,39 @@ def render_caddyfile(cfg: HubConfig) -> str:
         "}",
         "",
     ])
+    if not legacy:
+        networks = " ".join(("127.0.0.0/8", "::1", *cfg.app.trusted_networks))
+        restriction = [
+            f"        @outside not remote_ip {networks}",
+            '        respond @outside "Self-Host NAS is restricted to trusted networks" 403',
+        ]
+        blocks[route_at:-2] = [
+            "    route {",
+            *restriction,
+            *["    " + line if line else "" for line in blocks[route_at:-2]],
+            "    }",
+        ]
+        if cfg.modules.caddy_https:
+            blocks.extend([
+                "http:// {",
+                "    route {",
+                *restriction,
+                f"        redir https://{https_hostname()}{{uri}} 308",
+                "    }",
+                "}",
+                "",
+            ])
     return "\n".join(blocks)
+
+
+def legacy_caddyfiles(cfg: HubConfig) -> list[str]:
+    """Recognize stock proxy files even when the saved HTTPS flag differs."""
+    previous = cfg.model_copy(deep=True)
+    candidates = [render_caddyfile(HubConfig(), legacy=True)]
+    for enabled in (False, True):
+        previous.modules.caddy_https = enabled
+        candidates.append(render_caddyfile(previous, legacy=True))
+    return candidates
 
 
 def reload_caddy_content(txt: str):

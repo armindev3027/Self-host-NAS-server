@@ -10,6 +10,7 @@ import base64
 import json
 import os
 import re
+import shlex
 import socket
 import subprocess
 import tempfile
@@ -93,7 +94,7 @@ def validate_legacy(row):
     return {"id": row["Id"], "running": bool(row["State"]["Running"]), "policy": policy}
 
 
-def snapshot(path):
+def snapshot(path, policy=None):
     if UNIT.exists() and "Self-Host NAS management proxy" not in UNIT.read_text():
         raise ValueError("The native proxy service belongs to another installation")
     ids = run(["docker", "ps", "-aq", "--filter", "name=^/" + NAME + "$"]).stdout.split()
@@ -120,6 +121,11 @@ def snapshot(path):
     before = CADDYFILE.read_bytes()
     after = re.sub(r"(?m)^([ \t]*header_up[ \t]+Host[ \t]+)\{host\}([ \t]*\r?)$", r"\1{hostport}\2", before.decode()).encode()
     after = secure_admin(after.decode()).encode()
+    if policy:
+        proposed = json.loads(policy.read_text())
+        tokens = shlex.split(after.decode(), comments=True)
+        if any(tokens == shlex.split(previous, comments=True) for previous in proposed["legacy"]):
+            after = proposed["candidate"].encode()
     state.update(caddyfile_before=base64.b64encode(before).decode(), caddyfile_after=base64.b64encode(after).decode(), caddyfile_mode=CADDYFILE.stat().st_mode & 0o777)
     write_state(path, state)
 
@@ -194,7 +200,11 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("action", choices=("snapshot", "handoff", "rollback"))
     parser.add_argument("state", type=Path)
+    parser.add_argument("--policy", type=Path)
     args = parser.parse_args()
     if os.geteuid() != 0:
         raise SystemExit("Proxy migration requires the root installer")
-    globals()[args.action](args.state)
+    if args.action == "snapshot":
+        snapshot(args.state, args.policy)
+    else:
+        globals()[args.action](args.state)

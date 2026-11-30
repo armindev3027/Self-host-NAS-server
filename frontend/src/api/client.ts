@@ -54,10 +54,12 @@ export async function apiFetch<T>(path: string, init: RequestInit = {}): Promise
         if (data.code === "operation_coordination_unavailable") msg = "ثبت یا هماهنگی امن عملیات ناموفق بود. پیش از تلاش دوباره، وضعیت عملیات و فضای خالی و دسترسی دیسک سیستم را بررسی کنید.";
         if (data.code === "protected_data") msg = "برای حفظ اطلاعات محافظت‌شده، این تغییر متوقف شد. مسیر انتخابی و اتصال دیسک را بررسی کنید.";
         if (data.code === "storage_identity_changed") msg = "شناسه فضای ذخیره‌سازی با انتخاب قبلی مطابقت ندارد. اتصال هارد اصلی را بررسی کنید؛ نوشتن اطلاعات متوقف شد.";
+        if (data.code === "storage_identity_review_required") msg = "قبل از شروع سرویس‌ها یا نوشتن داده، شناسهٔ دیسک‌های اصلی را در صفحهٔ ذخیره‌سازی بازبینی و تأیید کنید.";
         if (data.code === "transfer_samba_active") msg = "پیش از کپی، سرویس اشتراک فایل Samba را از صفحه سرویس‌ها متوقف کنید تا کاربران شبکه فایل‌ها را تغییر ندهند.";
         if (data.code === "transfer_application_active") msg = "برنامه‌ای به این فایل‌ها دسترسی دارد یا خروج آن مطمئن نبوده است. سرویس عکس و فایل را از صفحه سرویس‌ها به‌درستی متوقف کنید؛ دیتابیس برای بکاپ روشن بماند.";
         if (data.code === "transfer_storage_unavailable") msg = "اتصال، شناسه یا فرمت فضای ذخیره‌سازی قابل تأیید نیست. دیسک را متصل کنید و برای مقصد، فضای لینوکسی سازگار انتخاب کنید.";
         if (data.code === "external_independent_disk_required") msg = "مقصد بکاپ باید روی هارد فیزیکی جدا از سیستم‌عامل و همه مبدأها باشد. پارتیشن دیگرِ همان هارد کافی نیست؛ جدابودن دیسک باید قابل تأیید باشد.";
+        if (data.code === "immich_database_unavailable") msg = "برای بکاپ کامل، دیتابیس Immich باید روشن و به کتابخانهٔ فعلی متصل باشد. اتصال را بررسی کنید یا به‌صراحت گزینهٔ فقط فایل‌ها را انتخاب کنید.";
         if (data.code === "transfer_destination_exists") msg = "این پوشه مقصد از قبل وجود دارد. نام تازه‌ای انتخاب کنید؛ اطلاعات قبلی بازنویسی نمی‌شوند.";
         if (data.code === "transfer_insufficient_space") msg = "فضای مقصد با درنظرگرفتن حاشیه ایمنی کافی نیست. هیچ فایلی کپی نشد.";
         if (data.code === "transfer_review_required") msg = "کپی به بررسی نیاز دارد. جزئیات: " + msg;

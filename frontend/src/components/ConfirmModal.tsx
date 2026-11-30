@@ -61,6 +61,7 @@ export function ConfirmModal({
           : undefined
       }
       onClose={onCancel}
+      busy={busy}
       closeLabel={t.common.close}
       footer={
         <>

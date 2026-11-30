@@ -53,7 +53,7 @@ function HubRoot() {
   };
 
   const refreshAuth = async () => {
-    const st = await apiFetch<AuthState>("/api/auth/state");
+    const st = await apiFetch<AuthState>("/api/auth/state", { signal: AbortSignal.timeout(12000) });
     setAuth(st);
     setConnectionError("");
     applyDefaultServerTheme(st.default_theme);
@@ -165,10 +165,14 @@ function HubRoot() {
     return (
       <><OperationStatus owner={auth.role === "owner"} /><WizardPage
         owner={auth.role === "owner"}
-        onCompleted={async () => {
-          await refreshAuth();
-          await loadOverview();
-          navigate("overview");
+        onCompleted={async (queued, message) => {
+          const state = await refreshAuth();
+          if (!state.wizard_completed) return false;
+          navigate(queued || message ? "services" : "overview");
+          if (queued) notify(lang === "fa" ? "تنظیمات ذخیره شد. پیشرفت نصب برنامه‌ها در صفحهٔ سرویس‌ها نمایش داده می‌شود." : "Settings saved. Follow application deployment on the Services page.");
+          else if (message) notify(message);
+          void loadOverview();
+          return true;
         }}
       /></>
     );

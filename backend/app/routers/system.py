@@ -29,6 +29,7 @@ from ..services.notification_center import add_notification, get_unread_count
 from ..services.runner import run_cmd
 from ..services.samba_manager import parse_smb_conf
 from ..services.samba_service import get_primary_lan_ip
+from ..services.stack_generator import https_hostname
 
 router = APIRouter(prefix="/api/system", tags=["system"], dependencies=[Depends(require_auth)])
 
@@ -224,13 +225,14 @@ def get_overview(request: Request) -> dict[str, Any]:
     alerts = collect_system_alerts(cfg, mounts, smart, containers)
 
     scheme = "https" if cfg.modules.caddy_https else "http"
+    web_host = https_hostname() if cfg.modules.caddy_https else ip
     apps: list[dict[str, Any]] = []
     if cfg.modules.filebrowser.enabled:
         prefix = cfg.modules.filebrowser.base_path.rstrip("/")
         apps.append({
             "id": "filebrowser",
             "name": "Files & WebDAV",
-            "url": f"{scheme}://{ip}{prefix}/" if prefix else f"http://{ip}:{cfg.modules.filebrowser.backend_port}/",
+            "url": f"{scheme}://{web_host}{prefix}/" if prefix else f"http://{ip}:{cfg.modules.filebrowser.backend_port}/",
             "description": "Web file manager",
             "healthy": any(c["name"] == cfg.modules.filebrowser.container and c["healthy"] for c in containers),
             "builtin": True,

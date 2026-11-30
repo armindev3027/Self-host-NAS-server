@@ -4,12 +4,13 @@ from __future__ import annotations
 
 import os
 import hashlib
+from ipaddress import ip_network
 import threading
 from pathlib import Path
 from typing import Literal
 
 import yaml
-from pydantic import BaseModel, Field, PrivateAttr
+from pydantic import BaseModel, Field, PrivateAttr, field_validator
 from .services import storage_transaction
 from .services.storage_transaction import reconcile_runtime as reconcile_storage_runtime
 from .services.atomic_file import replace_bytes
@@ -28,6 +29,18 @@ class AppMeta(BaseModel):
     theme: Literal["system", "dark", "light"] = "system"
     accent: Literal["blue", "red", "emerald", "violet", "amber", "rose"] = "blue"
     wizard_completed: bool = False
+    trusted_networks: list[str] = Field(
+        default_factory=lambda: ["10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "100.64.0.0/10", "fc00::/7", "fe80::/10"],
+        max_length=32,
+    )
+
+    @field_validator("trusted_networks")
+    @classmethod
+    def normalize_trusted_networks(cls, entries: list[str]) -> list[str]:
+        networks = [ip_network(entry) for entry in entries]
+        if any(network.prefixlen == 0 for network in networks):
+            raise ValueError("Use explicit LAN or VPN subnets instead of a default route")
+        return list(dict.fromkeys(map(str, networks)))
 
 
 class AdminUser(BaseModel):

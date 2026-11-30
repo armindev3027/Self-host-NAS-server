@@ -1,4 +1,5 @@
 import importlib.util
+import errno
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import MagicMock,patch
@@ -20,3 +21,15 @@ def test_only_the_installed_main_process_can_own_control_listener(tmp_path,liste
         else:
             with pytest.raises(ValueError,match='not owned exclusively'):
                 module.check_control_port()
+
+
+def test_ipv6_only_listener_is_not_reported_as_a_free_port():
+    path = Path(__file__).resolve().parents[2] / "scripts/install_ports.py"
+    spec = importlib.util.spec_from_file_location("install_ports_ipv6_test", path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    ipv4 = MagicMock()
+    ipv6 = MagicMock()
+    ipv6.__enter__.return_value.bind.side_effect = OSError(errno.EADDRINUSE, "occupied")
+    with patch.object(module.socket, "socket", side_effect=[ipv4, ipv6]):
+        assert module.port_free(443) is False

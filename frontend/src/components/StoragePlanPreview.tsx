@@ -28,7 +28,11 @@ export function StoragePlanPreview({ path, owner, onSelect, onPlan, enableImmich
   useEffect(() => {
     const controller = new AbortController();
     setPlan(null); onPlan?.(null); setError("");
-    apiFetch<StoragePlan>("/api/storage/plan", { method: "POST", signal: controller.signal, body: JSON.stringify({ selected_path: path, enable_immich: enableImmich, enable_filebrowser: enableFilebrowser, enable_samba: enableSamba }) })
+    apiFetch<StoragePlan>("/api/storage/plan", {
+      method: "POST",
+      signal: AbortSignal.any([controller.signal, AbortSignal.timeout(30000)]),
+      body: JSON.stringify({ selected_path: path, enable_immich: enableImmich, enable_filebrowser: enableFilebrowser, enable_samba: enableSamba }),
+    })
       .then(value => { if (!controller.signal.aborted) { setPlan(value); onPlan?.(value); } })
       .catch(e => { if (!controller.signal.aborted) setError(e instanceof Error ? e.message : "Proposal unavailable"); });
     return () => controller.abort();

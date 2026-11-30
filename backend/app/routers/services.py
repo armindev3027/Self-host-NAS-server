@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import os
+import json
+import sys
 from pathlib import Path
 
 from fastapi import APIRouter, Depends, HTTPException
@@ -11,6 +13,8 @@ from pydantic import BaseModel
 from ..config import load_config
 from ..deps import require_auth, require_csrf, require_owner
 from ..operations import serialized
+from ..services.runner import run_cmd
+from ..services import hub_upgrade
 from ..services.docker_service import (
     control_container,
     control_systemd_unit,
@@ -31,6 +35,12 @@ router = APIRouter(prefix="/api/services", tags=["services"], dependencies=[Depe
 
 class ReconcileRequest(BaseModel):
     force_hub_manage: bool = False
+
+
+class HubUpgradeRequest(BaseModel, extra="forbid"):
+    version: str
+    manifest_sha256: str
+    confirmed: bool = False
 
 
 def _service_units(cfg) -> list[str]:
@@ -58,6 +68,51 @@ def get_services() -> dict:
 @router.get("/deploy-status")
 def read_deploy_status() -> dict:
     return get_deploy_status()
+
+
+@router.get("/readiness", dependencies=[Depends(require_owner)])
+def get_host_readiness() -> dict:
+    script = Path(__file__).resolve().parents[3] / "scripts" / "install_check.py"
+    result = run_cmd([sys.executable, "-B", str(script), "--json"], timeout=60)
+    try:
+        report = json.loads(result.stdout)
+        if result.returncode not in (0, 1) or not isinstance(report, dict) or report.get("read_only") is not True:
+            raise ValueError()
+    except (ValueError, TypeError) as exc:
+        raise HTTPException(status_code=503, detail="Host readiness could not be checked. Try again or run install.sh --diagnose on the host.") from exc
+    return report
+
+
+@router.get("/hub-upgrade", dependencies=[Depends(require_owner)])
+def get_hub_upgrade_status() -> dict:
+    try:
+        return {"installed_version": hub_upgrade.installed_version(), "job": hub_upgrade.upgrade_status()}
+    except hub_upgrade.UpgradeError as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+
+
+@router.get("/hub-upgrade/plan", dependencies=[Depends(require_owner)])
+def get_hub_upgrade_plan() -> dict:
+    return hub_upgrade.upgrade_plan()
+
+
+@router.post("/hub-upgrade", status_code=202, dependencies=[Depends(require_owner), Depends(require_csrf)])
+def apply_hub_upgrade(body: HubUpgradeRequest) -> dict:
+    if not body.confirmed:
+        raise HTTPException(status_code=400, detail="Explicit confirmation is required for a Hub upgrade.")
+    try:
+        return hub_upgrade.start_upgrade(body.version, body.manifest_sha256)
+    except hub_upgrade.UpgradeError as exc:
+        raise HTTPException(status_code=503 if str(exc) == "launch_unconfirmed" else 409, detail=str(exc)) from exc
+
+
+@router.post("/hub-upgrade/{job}/cancel", status_code=202, dependencies=[Depends(require_owner), Depends(require_csrf)])
+def cancel_hub_upgrade(job: str) -> dict:
+    try:
+        return hub_upgrade.cancel_upgrade(job)
+    except hub_upgrade.UpgradeError as exc:
+        status = {"no_matching_upgrade": 404, "status_unavailable": 503}.get(str(exc), 409)
+        raise HTTPException(status_code=status, detail=str(exc)) from exc
 
 
 @router.post("/reconcile", dependencies=[Depends(require_csrf), Depends(require_owner)])

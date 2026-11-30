@@ -22,6 +22,7 @@ def test_boot_guard_rejects_unmounted_folder_and_changed_disk(tmp_path, monkeypa
     cfg.app.wizard_completed = True
     cfg.storage.live_path = str(tmp_path)
     cfg.storage.live_filesystem_uuid = "original"
+    cfg.storage.backup_path = ""
     monkeypatch.setattr(module, "storage_pool_available", lambda *a, **k: False)
     with pytest.raises(ValueError, match="unavailable"):
         module.check_storage(cfg, "live")
@@ -44,9 +45,48 @@ def test_resetting_wizard_does_not_bypass_an_existing_pool_identity(monkeypatch,
     module=guard_module()
     cfg=HubConfig(); cfg.app.wizard_completed=False
     cfg.storage.live_path=str(tmp_path); cfg.storage.live_filesystem_uuid='original'
+    cfg.storage.backup_path = ""
     monkeypatch.setattr(module,'storage_pool_available',lambda *a,**k:False)
     with pytest.raises(ValueError,match='unavailable'):
         module.check_storage(cfg,'live')
+
+
+def test_legacy_filesystem_cannot_start_until_the_original_disk_is_confirmed(monkeypatch, tmp_path):
+    module = guard_module()
+    cfg = HubConfig()
+    cfg.app.wizard_completed = True
+    cfg.storage.live_path = str(tmp_path)
+    cfg.storage.backup_path = ""
+    monkeypatch.setattr(module, "storage_pool_available", lambda *a, **k: True)
+    monkeypatch.setattr(module, "filesystem_location", lambda _: {"uuid": "replacement", "path": "/"})
+    with pytest.raises(ValueError, match="Confirm the original disks"):
+        module.check_storage(cfg, "live")
+
+
+def test_legacy_confirmation_requires_a_fresh_identity_review(client, monkeypatch, tmp_path):
+    from app.config import load_config, save_config
+    from app.routers import storage
+    from app.services import protected_storage
+    from .conftest import CSRF_HEADERS
+
+    client.post("/api/auth/setup", headers=CSRF_HEADERS, json={"username": "owner", "password": "long test passphrase"})
+    cfg = load_config()
+    cfg.app.wizard_completed = True
+    cfg.storage.live_path = str(tmp_path)
+    cfg.storage.backup_path = ""
+    save_config(cfg)
+    identity = {"uuid": "original", "path": "/", "mount": str(tmp_path), "fstype": "ext4"}
+    monkeypatch.setattr(storage, "storage_pool_available", lambda *a, **k: True)
+    monkeypatch.setattr(storage, "filesystem_location", lambda _: identity.copy())
+    monkeypatch.setattr(protected_storage, "filesystem_location", lambda _: identity.copy())
+    version = storage._identity_review(load_config())["version"]
+    identity["uuid"] = "replacement"
+    response = client.post("/api/storage/confirm-identities", headers=CSRF_HEADERS, json={"version": version})
+    assert response.status_code == 409
+    assert not load_config().storage.live_filesystem_uuid
+    identity["uuid"] = "original"
+    assert client.post("/api/storage/confirm-identities", headers=CSRF_HEADERS, json={"version": version}).status_code == 200
+    assert load_config().storage.live_filesystem_uuid == "original"
 
 
 @pytest.mark.parametrize('unit', ['docker.service', 'selfhost-nas-core.service', 'selfhost-nas-install-recovery.service', 'selfhost-nas-storage-recovery.service'])

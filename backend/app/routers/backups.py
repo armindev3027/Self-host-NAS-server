@@ -47,6 +47,7 @@ class ExternalRequest(BaseModel):
     password: SecretStr | None = Field(default=None, repr=False)
     password_confirm: SecretStr | None = Field(default=None, repr=False)
     confirmed_key_saved: bool = False
+    files_only: bool = False
 
 
 def _backup_password(body: ExternalRequest) -> str:
@@ -70,13 +71,13 @@ def external_preview(body: ExternalRequest, user: str = Depends(require_auth)) -
     try:
         if body.encrypted:
             plan = (encrypted_backup.preview_encrypted_restore(cfg, body.source, body.parent, body.name, _backup_password(body))
-                    if body.source else encrypted_backup.preview_encrypted(cfg,body.parent,body.name))
+                    if body.source else encrypted_backup.preview_encrypted(cfg,body.parent,body.name,files_only=body.files_only))
             return {key:value for key,value in plan.items() if not key.startswith('_') and key!='entries'}
         if body.source:
             verified = verify_external(Path(body.source))
             plan = build_transfer_plan(cfg, body.source, body.parent, body.name, allow_stopped_containers=True)
             return {**{k: v for k, v in plan.items() if not k.startswith("_") and k != "entries"}, **verified, "staged_only": True}
-        return {k: v for k, v in preview_external(cfg, body.parent, body.name).items() if not k.startswith("_")}
+        return {k: v for k, v in preview_external(cfg, body.parent, body.name, files_only=body.files_only).items() if not k.startswith("_")}
     except TransferError as exc:
         return JSONResponse(status_code=400, content={"code": exc.code, "detail": str(exc)})
     except (ValueError, OSError) as exc:
@@ -107,11 +108,11 @@ def external_start(body: ExternalRequest, user: str = Depends(require_auth)) -> 
                 if body.source:
                     result.update(encrypted_backup.restore_encrypted(cfg,body.source,body.parent,body.name,body.version,password))
                 else:
-                    result.update(encrypted_backup.create_encrypted(cfg,body.parent,body.name,body.version,password))
+                    result.update(encrypted_backup.create_encrypted(cfg,body.parent,body.name,body.version,password,files_only=body.files_only))
             elif body.source:
                 result.update(restore_external(cfg, body.source, body.parent, body.name, body.version))
             else:
-                result.update(create_external(cfg, body.parent, body.name, body.version))
+                result.update(create_external(cfg, body.parent, body.name, body.version, files_only=body.files_only))
         finally:
             password = ''
             body.password = body.password_confirm = None
@@ -130,7 +131,8 @@ def external_verify(body: ExternalRequest, user: str = Depends(require_auth)) ->
         if body.encrypted:
             inspected=encrypted_backup.inspect_encrypted(cfg,body.source,_backup_password(body))
             return {'verified':True,'encrypted':True,'files':len(inspected['files']),
-                    'database_included':bool(inspected['metadata'].get('database'))}
+                    'database_included':bool(inspected['metadata'].get('database')),
+                    'backup_coverage':inspected['backup_coverage']}
         return verify_external(Path(body.source))
     except (ValueError, OSError) as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc

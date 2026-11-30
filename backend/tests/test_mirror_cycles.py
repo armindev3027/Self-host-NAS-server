@@ -17,6 +17,7 @@ import pytest
 
 from app.config import HubConfig, save_config
 from app.services import backup_service, mirror_status
+from app.services.capacity_guard import CapacityError
 
 
 def module():
@@ -40,6 +41,21 @@ def test_retention_refuses_missing_current_snapshot_without_deleting_history(tmp
     with pytest.raises(RuntimeError,match='retention was not applied'):
         module().prune_old_files(tmp_path,'system-configs-*.tar.gz',1,current=tmp_path/'missing')
     assert previous.read_bytes()==b'keep'
+
+
+@pytest.mark.skipif(not shutil.which("rsync"), reason="Real rsync required")
+def test_space_estimate_counts_changed_bytes_with_the_same_size_and_time(tmp_path):
+    source, destination = tmp_path / "source", tmp_path / "destination"
+    source.mkdir()
+    destination.mkdir()
+    stamp = 1_700_000_000_000_000_000
+    for folder, content in ((source, b"new"), (destination, b"old")):
+        file = folder / "photo.bin"
+        file.write_bytes(content)
+        os.utime(file, ns=(stamp, stamp))
+    _, required = module().estimate_mirror_space(str(source), str(destination), str(tmp_path / "versions"), [])
+    assert required == 64 * 1024**2 + 3
+    assert (destination / "photo.bin").read_bytes() == b"old"
 
 
 @pytest.mark.skipif(not shutil.which('rsync') or not shutil.which('tar'),reason='Real Linux rsync/tar required')
@@ -66,11 +82,17 @@ def test_repeated_mirrors_reject_faults_preserve_versions_and_recover(tmp_path,c
     monkeypatch.setattr(mirror,'assert_writable',lambda *_:None)
     monkeypatch.setattr(mirror,'verify_pool_identities',lambda _:None)
     monkeypatch.setattr(mirror,'check_backup_isolation',lambda *_:{'isolated':True})
-    monkeypatch.setattr(mirror,'backup_write_check',lambda *_:None)
+    root = Path(cfg.modules.mirror_backup.backup_root)
+    fault = {"copy": False, "resume": False, "space": False}
+
+    def capacity_check(cfg, target, requested=0):
+        if fault["space"] and target == root and requested:
+            raise CapacityError("injected insufficient aggregate mirror space")
+
+    monkeypatch.setattr(mirror, "backup_write_check", capacity_check)
     monkeypatch.setattr(mirror,'send_success_alert',lambda *_:None)
     monkeypatch.setattr(mirror,'send_failure_alert',lambda *_:None)
     actual=mirror.run_monitored
-    fault={'copy':False,'resume':False}
     @contextlib.contextmanager
     def quiet(*_):
         yield
@@ -87,7 +109,6 @@ def test_repeated_mirrors_reject_faults_preserve_versions_and_recover(tmp_path,c
         return result
     monkeypatch.setattr(mirror,'run_monitored',monitored)
     rng=random.Random(seed)
-    root=Path(cfg.modules.mirror_backup.backup_root)
     all_payloads=[]
     for cycle in range(8):
         payload=rng.randbytes(64*1024+cycle)
@@ -95,6 +116,15 @@ def test_repeated_mirrors_reject_faults_preserve_versions_and_recover(tmp_path,c
         # Future-dated history previously displaced the new run at keep=1.
         for path in (root/'System_Configs').glob('*.tar.gz'):
             os.utime(path,(2_100_000_000,2_100_000_000))
+        if cycle == 1:
+            marker = (root / mirror_status.MARKER).read_bytes()
+            original = (root / "CloudData_Mirror/CloudData/photo.bin").read_bytes()
+            fault["space"] = True
+            with pytest.raises(CapacityError, match="aggregate mirror space"):
+                mirror.main()
+            assert (root / mirror_status.MARKER).read_bytes() == marker
+            assert (root / "CloudData_Mirror/CloudData/photo.bin").read_bytes() == original
+            fault["space"] = False
         if cycle in (2,5):
             fault['copy']=True
             previous=set((root/'System_Configs').glob('*.tar.gz'))

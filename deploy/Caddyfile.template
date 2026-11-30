@@ -1,38 +1,40 @@
+# Default management policy. The native installer renders the active config.
 {
     admin unix//run/selfhost-nas-proxy/admin.sock
 }
 
 :80 {
-    encode gzip zstd
+    route {
+        @outside not remote_ip 127.0.0.0/8 ::1 10.0.0.0/8 172.16.0.0/12 192.168.0.0/16 100.64.0.0/10 fc00::/7 fe80::/10
+        respond @outside "Self-Host NAS is restricted to trusted networks" 403
+        encode gzip zstd
 
-    # Hub Backend API (localhost-bound FastAPI)
-    handle /api/* {
-        reverse_proxy 127.0.0.1:8090 {
-            header_up Host {hostport}
-            header_up X-Real-IP {remote_host}
-            header_up X-Forwarded-For {remote_host}
-            header_up X-Forwarded-Proto {scheme}
+        handle /api/* {
+            reverse_proxy 127.0.0.1:8090 {
+                header_up Host {hostport}
+                header_up X-Real-IP {remote_host}
+                header_up X-Forwarded-For {remote_host}
+                header_up X-Forwarded-Proto {scheme}
+            }
         }
-    }
 
-    # Optional FileBrowser Quantum subpath (baseURL: /files)
-    handle /files* {
-        reverse_proxy 127.0.0.1:8082 {
-            header_up Host {hostport}
-            header_up X-Real-IP {remote_host}
-            header_up X-Forwarded-For {remote_host}
-            header_up X-Forwarded-Proto {scheme}
+        handle /files* {
+            reverse_proxy 127.0.0.1:8082 {
+                header_up Host {hostport}
+                header_up X-Real-IP {remote_host}
+                header_up X-Forwarded-For {remote_host}
+                header_up X-Forwarded-Proto {scheme}
+            }
         }
-    }
 
-    # Hub Frontend SPA (React + TypeScript + Vite)
-    handle {
-        root * /srv/hub
-        @assets path /assets/* /fonts/*
-        header @assets Cache-Control "public, max-age=31536000, immutable"
-        @spa not path /assets/* /fonts/*
-        header @spa Cache-Control "no-cache, must-revalidate"
-        try_files {path} /index.html
-        file_server
+        handle {
+            root * /srv/hub
+            @assets path /assets/* /fonts/*
+            header @assets Cache-Control "public, max-age=31536000, immutable"
+            @spa not path /assets/* /fonts/*
+            header @spa Cache-Control "no-cache, must-revalidate"
+            try_files {path} /index.html
+            file_server
+        }
     }
 }

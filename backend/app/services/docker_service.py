@@ -51,6 +51,7 @@ def list_containers(cfg: HubConfig) -> list[dict[str, Any]]:
         state = item.get("State", "unknown")
         containers.append({
             "name": name,
+            "id": item.get("ID", ""),
             "image": item.get("Image", ""),
             "state": state,
             "status": status_txt,

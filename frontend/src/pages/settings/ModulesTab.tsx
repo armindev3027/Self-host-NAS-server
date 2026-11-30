@@ -244,6 +244,16 @@ export function ModulesTab({
               />
               <span style={{ fontSize: "0.84rem" }}>{t.settings.caddyHttpsLabel}</span>
             </label>
+            <label className="field">
+              {lang === "fa" ? "شبکه‌های مجاز برای پنل و مرورگر فایل" : "Allowed dashboard and file browser networks"}
+              <textarea className="input mono" dir="ltr" rows={3}
+                value={cfg.app.trusted_networks?.join("\n") ?? ""}
+                onChange={event => {
+                  const trusted_networks = event.target.value.split("\n");
+                  setCfg({ ...cfg, app: { ...cfg.app, trusted_networks } });
+                }} />
+              <span className="field-hint">{lang === "fa" ? "هر محدوده را در یک خط وارد کنید، مانند ‎192.168.1.0/24‎. شبکهٔ اتصال فعلی باید در فهرست باشد." : "Enter a CIDR per line, such as 192.168.1.0/24. Include the network of your current connection."}</span>
+            </label>
             <div className="field">
               <label htmlFor="st-dwarn">{t.settings.diskWarnLabel}</label>
               <input

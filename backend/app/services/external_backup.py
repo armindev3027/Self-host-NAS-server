@@ -73,7 +73,7 @@ def _control_files() -> dict[str, Path]:
 
 
 def _database_identity(cfg: HubConfig) -> dict | None:
-    if not cfg.modules.immich.enabled and not _has_entries(Path(cfg.storage.live_path)/'immich/pgdata'):
+    if not has_immich_data(cfg):
         return None
     result = run_cmd(["docker", "inspect", cfg.modules.immich.postgres_container], timeout=10)
     try:
@@ -86,17 +86,25 @@ def _database_identity(cfg: HubConfig) -> dict | None:
             raise ValueError()
         return {"image_id": row["Image"], "image_name": row.get("Config", {}).get("Image", ""), "container": cfg.modules.immich.postgres_container}
     except (ValueError, KeyError, TypeError, IndexError) as exc:
-        raise TransferError("The photo database must be running and its storage mount must match the configured library. Stop the photo application, keep its verified database running, and review legacy layouts separately") from exc
+        raise TransferError("The photo database must be running and its storage mount must match the configured library for a full backup. Reconnect it or explicitly choose a files-only external backup.", "immich_database_unavailable") from exc
 
 
-def preview_external(cfg: HubConfig, parent: str, name: str) -> dict:
+def backup_coverage(sources, includes_database: bool) -> str:
+    if includes_database:
+        return "immich_full"
+    return "immich_files_only" if isinstance(sources, (dict, list)) and "Immich" in sources else "files"
+
+
+def preview_external(cfg: HubConfig, parent: str, name: str, *, files_only: bool = False) -> dict:
+    sources = selected_sources(cfg)
+    database = None if files_only else _database_identity(cfg)
     plans = {key: build_transfer_plan(cfg, str(source), parent, name, allow_stopped_containers=True)
-             for key, source in selected_sources(cfg).items()}
+             for key, source in sources.items()}
     physical = resolve_physical_disks(parent)
     host_disks = resolve_physical_disks(str(Path(Path(parent).anchor)))
     if not physical or not host_disks or physical & host_disks:
         raise TransferError("Select a confirmed disk physically separate from the operating-system disk", "external_independent_disk_required")
-    for source in selected_sources(cfg).values():
+    for source in sources.values():
         disks = resolve_physical_disks(str(source))
         if not disks or physical & disks:
             raise TransferError("Backup destination must be on a separate physical disk from every source", "external_independent_disk_required")
@@ -106,7 +114,6 @@ def preview_external(cfg: HubConfig, parent: str, name: str) -> dict:
         if path.is_symlink() or path.stat().st_size > 20 * 1024**2:
             raise TransferError("A configuration file needs manual review before backup")
         control_hashes[key] = _hash_file(path)
-    database = _database_identity(cfg)
     size = sum(plan["bytes"] for plan in plans.values())
     # SQL size cannot be inferred from the upload library. Reserve current DB
     # storage size plus a margin, then enforce actual free space during writing.
@@ -126,12 +133,12 @@ def preview_external(cfg: HubConfig, parent: str, name: str) -> dict:
     if required > free:
         raise TransferError("Insufficient space for all selected data and the database allowance", "transfer_insufficient_space")
     fingerprint = {"sources": {key: plan["version"] for key, plan in plans.items()}, "control": control_hashes,
-                   "database": database, "config": cfg.model_dump(mode="json")}
+                   "database": database, "files_only": files_only, "config": cfg.model_dump(mode="json")}
     version = hashlib.sha256(json.dumps(fingerprint, sort_keys=True).encode()).hexdigest()
     return {"version": version, "destination": str(Path(parent) / name), "bytes": size,
             "required_bytes": required, "free_bytes": free, "database_size_is_estimate": bool(database),
             "files": sum(plan["files"] for plan in plans.values()), "sources": list(plans),
-            "encrypted": False, "independent_disk": True, "_plans": plans,
+            "encrypted": False, "independent_disk": True, "backup_coverage": backup_coverage(sources, bool(database)), "_plans": plans,
             "_control_hashes": control_hashes, "_database": database, "_staging_bytes": extra}
 
 
@@ -144,9 +151,9 @@ def _write_private(path: Path, content: bytes) -> None:
         os.fsync(stream.fileno())
 
 
-def create_external(cfg: HubConfig, parent: str, name: str, version: str) -> dict:
+def create_external(cfg: HubConfig, parent: str, name: str, version: str, *, files_only: bool = False) -> dict:
     progress("inspecting_external_backup")
-    plan = preview_external(cfg, parent, name)
+    plan = preview_external(cfg, parent, name, files_only=files_only)
     if plan["version"] != version:
         raise TransferError("Backup conditions changed; inspect the proposal again")
     bundle = Path(plan["destination"])
@@ -204,7 +211,7 @@ def create_external(cfg: HubConfig, parent: str, name: str, version: str) -> dic
                 finally:
                     os.close(fd)
         verified = verify_external(bundle)
-        return {"verified": True, "destination": str(bundle), "files": verified["files"], "encrypted": False, "source_deleted": False}
+        return {**verified, "destination": str(bundle), "source_deleted": False}
     except Exception as exc:
         raise TransferError(f"External backup not confirmed; original files retained. Incomplete destination: {bundle}. {exc}") from exc
 
@@ -236,12 +243,16 @@ def verify_external(bundle: Path) -> dict:
             raise TransferError(f"Backup checksum mismatch: {relative}")
     if filesystem_location(bundle) != identity:
         raise TransferError("The backup disk disconnected during verification")
-    return {"verified": True, "files": len(manifest["files"]), "database_included": bool(manifest.get("database")), "encrypted": False}
+    database_included = bool(manifest.get("database"))
+    if database_included and "metadata/postgres.sql.gz" not in actual_files:
+        raise TransferError("The backup is missing its declared database dump")
+    return {"verified": True, "files": len(manifest["files"]), "database_included": database_included, "encrypted": False,
+            "backup_coverage": backup_coverage(manifest.get("sources"), database_included)}
 
 
 def restore_external(cfg: HubConfig, source: str, parent: str, name: str, version: str) -> dict:
     progress("verifying_external_backup")
     verify_external(Path(source))
     result = execute_transfer(cfg, source, parent, name, version, allow_stopped_containers=True)
-    verify_external(Path(result["destination"]))
-    return {**result, "staged_only": True, "live_configuration_changed": False}
+    verified = verify_external(Path(result["destination"]))
+    return {**result, **verified, "staged_only": True, "live_configuration_changed": False}
