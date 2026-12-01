@@ -231,6 +231,7 @@ def test_system_logs_and_auto_readme_and_single_disk_plan(client: TestClient, tm
 
 def test_storage_migrate_and_safe_unmount(client: TestClient, tmp_path: Path, same_host_mount_namespace) -> None:
     import os
+    from types import SimpleNamespace
     from app.config import save_config
 
     client.post("/api/auth/setup", json={"username": "admin", "password": "secret123456789"}, headers=CSRF_HEADERS)
@@ -259,6 +260,10 @@ def test_storage_migrate_and_safe_unmount(client: TestClient, tmp_path: Path, sa
         patch("app.services.storage_preflight.run_cmd", side_effect=_fake_preflight_cmd),
         patch("app.services.stack_generator.run_cmd", return_value=CmdResult(0, "", "")),
         patch("app.services.stack_orchestrator.run_cmd", return_value=CmdResult(0, "", "")),
+        patch(
+            "app.services.storage_preflight.shutil.disk_usage",
+            return_value=SimpleNamespace(total=120 * 1024**3, used=20 * 1024**3, free=100 * 1024**3),
+        ),
     ):
         r1 = client.post("/api/storage/assign-role", json={"mount_path": str(pool1), "role": "live"}, headers=CSRF_HEADERS)
         assert r1.status_code == 200
@@ -267,7 +272,7 @@ def test_storage_migrate_and_safe_unmount(client: TestClient, tmp_path: Path, sa
             json={"mount_path": str(pool2), "role": "live", "migrate_existing": True},
             headers=CSRF_HEADERS,
         )
-        assert r2.status_code == 200
+        assert r2.status_code == 200, r2.text
         assert load_config().storage.live_path == str(pool2)
         assert any(cmd[0] == "rsync" and f"{pool1 / 'CloudData'}/" in cmd for cmd in recorded_cmds)
         assert any(cmd[0] == "rsync" and "--checksum" in cmd and "--dry-run" in cmd for cmd in recorded_cmds)
