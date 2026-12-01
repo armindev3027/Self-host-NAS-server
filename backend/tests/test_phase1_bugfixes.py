@@ -10,6 +10,7 @@ import shutil
 import sqlite3
 import subprocess
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 
 import pytest
@@ -449,7 +450,7 @@ def test_telegram_bot_stale_replay_group_run_backup_and_busy_handling(cfg_env, m
 # 6. Storage Preflight, Backup Engine, Encrypted Staging, Stack Orchestrator
 # ---------------------------------------------------------------------------
 
-def test_storage_preflight_ntfs_whole_disk_blkid_and_unmount(cfg_env, tmp_path, monkeypatch):
+def test_storage_preflight_ntfs_whole_disk_blkid_and_unmount(cfg_env, tmp_path, monkeypatch, same_host_mount_namespace):
     # Reject NTFS exact mount
     ntfs_mp = tmp_path / "ntfs"
     ntfs_mp.mkdir()
@@ -560,6 +561,11 @@ def test_encrypted_backup_cleans_stage_on_failure_and_uses_staging_bytes(cfg_env
     monkeypatch.setattr(encrypted_backup.plain, "resolve_physical_disks", lambda p: {"sdb"} if Path(p).is_relative_to(bk) else {"sda"})
     monkeypatch.setattr(encrypted_backup.samba_identity, "capture", lambda _: None)
 
+    disk_usage = shutil.disk_usage
+    monkeypatch.setattr(
+        shutil, "disk_usage",
+        lambda path: SimpleNamespace(free=100 * 1024**3) if Path(path) == bk else disk_usage(path),
+    )
     plan = encrypted_backup.preview_encrypted(cfg, str(bk), "EncFail")
     seen_req = []
     orig_req = encrypted_backup.require_capacity
@@ -568,9 +574,12 @@ def test_encrypted_backup_cleans_stage_on_failure_and_uses_staging_bytes(cfg_env
             seen_req.append(req)
         return orig_req(c, p, req)
     monkeypatch.setattr(encrypted_backup, "require_capacity", spy_req)
-    monkeypatch.setattr(encrypted_backup, "_restic", lambda *a, **kw: (_ for _ in ()).throw(RuntimeError("boom")))
-    with pytest.raises(encrypted_backup.TransferError):
+    with (
+        patch.object(encrypted_backup, "_restic", side_effect=RuntimeError("boom")) as restic,
+        pytest.raises(encrypted_backup.TransferError),
+    ):
         encrypted_backup.create_encrypted(cfg, str(bk), "EncFail", plan["version"], "long passphrase 1234")
+    restic.assert_called_once()
     assert seen_req and seen_req[0] == plan["_staging_bytes"]
     staging_root = encrypted_backup.state_dir() / "encrypted-backup-staging"
     assert not list(staging_root.glob("metadata-*"))

@@ -52,4 +52,17 @@ def client(cfg_env: Path) -> TestClient:
     return TestClient(app)
 
 
+@pytest.fixture()
+def same_host_mount_namespace(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Keep simulated mount operations independent of access to the runner's PID 1."""
+    original_readlink = os.readlink
+
+    def readlink(path, **kwargs):
+        if path in ("/proc/self/ns/mnt", "/proc/1/ns/mnt"):
+            return "mnt:[test-host]"
+        return original_readlink(path, **kwargs)
+
+    monkeypatch.setattr(os, "readlink", readlink)
+
+
 CSRF_HEADERS = {"X-Requested-With": "SelfHostNAS"}

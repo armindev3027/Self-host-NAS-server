@@ -6,7 +6,7 @@ from app.services import storage_preflight as storage
 from app.services.runner import CmdResult
 
 
-def test_mount_probes_real_filesystem_when_udev_metadata_is_stale(tmp_path, cfg_env):
+def test_mount_probes_real_filesystem_when_udev_metadata_is_stale(tmp_path, cfg_env, same_host_mount_namespace):
     topology = {"volumes": [{"dev_path": "/dev/sdb1", "is_os": False, "is_swap": False, "is_lvm_pv": False, "mountpoint": None, "fstype": None, "uuid": None}]}
     commands = []
     def command(argv, **kwargs):

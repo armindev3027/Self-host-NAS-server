@@ -229,7 +229,7 @@ def test_system_logs_and_auto_readme_and_single_disk_plan(client: TestClient, tm
     assert rec_single["plan_mode"] == "single_disk"
 
 
-def test_storage_migrate_and_safe_unmount(client: TestClient, tmp_path: Path) -> None:
+def test_storage_migrate_and_safe_unmount(client: TestClient, tmp_path: Path, same_host_mount_namespace) -> None:
     import os
     from app.config import save_config
 

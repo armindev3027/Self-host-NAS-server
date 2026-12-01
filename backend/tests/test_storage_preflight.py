@@ -73,7 +73,7 @@ def test_preflight_detects_os_disk_ntfs_unmounted_and_raw(tmp_path: Path) -> Non
     assert drives["sdc"]["is_raw"] is True
 
 
-def test_mount_partition_safely_refuses_os_and_mounts_unmounted(tmp_path: Path, monkeypatch) -> None:
+def test_mount_partition_safely_refuses_os_and_mounts_unmounted(tmp_path: Path, monkeypatch, same_host_mount_namespace) -> None:
     mnt_base = tmp_path / "mnt"
     mnt_base.mkdir()
     fstab = tmp_path / "fstab"
