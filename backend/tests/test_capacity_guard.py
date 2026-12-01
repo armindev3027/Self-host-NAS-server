@@ -129,4 +129,5 @@ def test_changed_disk_blocks_direct_container_and_service_start_but_not_stop(mon
             docker_service.control_systemd_unit("smbd.service", "start", ["smbd.service"])
         command.assert_not_called()
         assert docker_service.control_container("immich-server", "stop")[0]
+        command.assert_called_once_with(["docker", "stop", "--time", "30", "immich-server"], timeout=45)
         assert docker_service.control_systemd_unit("smbd.service", "stop", ["smbd.service"])[0]

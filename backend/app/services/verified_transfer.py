@@ -15,7 +15,9 @@ from pathlib import Path, PurePosixPath
 
 from ..config import HubConfig
 from ..operations import progress, state_dir
+from .backup_quiescence import clean_writer_stop, owns_compose_writer
 from .disk_service import list_candidate_mounts
+from .immich_profile import SERVER_IMAGE
 from .path_safety import require_disjoint_paths
 from .protected_storage import (assert_writable, current_mount_aliases, filesystem_location,
                                 storage_pool_available, verify_pool_identities)
@@ -74,7 +76,27 @@ def inventory(root: Path) -> list[dict]:
     return sorted(entries, key=lambda entry: entry["path"])
 
 
-def _idle(source: Path, destination: Path, *, allow_stopped_containers: bool = False) -> None:
+def _is_backup_immich_mount(cfg: HubConfig, container: dict, mount: dict, source: Path) -> bool:
+    from .stack_orchestrator import get_stacks_dir
+
+    if not cfg.storage.live_path:
+        return False
+    library = Path(cfg.storage.live_path) / cfg.modules.immich.upload_subpath
+    return (
+        source == library
+        and mount.get("Type") == "bind"
+        and mount.get("Source") == str(library)
+        and mount.get("Destination") == "/data"
+        and container.get("Name") == f"/{cfg.modules.immich.server_container}"
+        and container.get("Config", {}).get("Image") == SERVER_IMAGE
+        and owns_compose_writer(container, "immich", get_stacks_dir() / "immich")
+    )
+
+
+def _idle(
+    source: Path, destination: Path, *, allow_stopped_containers: bool = False,
+    external_backup_config: HubConfig | None = None,
+) -> None:
     containers = run_cmd(["docker", "ps", "-aq"], timeout=10)
     if containers.returncode != 0:
         raise TransferError("Cannot inspect application access; check Docker before copying")
@@ -94,6 +116,24 @@ def _idle(source: Path, destination: Path, *, allow_stopped_containers: bool = F
                         p = Path(mount["Source"]).resolve()
                         if any(p.is_relative_to(t) or t.is_relative_to(p) for t in (source, destination)):
                             state = container.get("State", {})
+                            backup_immich = (
+                                allow_stopped_containers
+                                and external_backup_config is not None
+                                and _is_backup_immich_mount(external_backup_config, container, mount, source)
+                            )
+                            if backup_immich:
+                                if (state.get("Status") == "exited" and not state.get("Restarting")
+                                        and not state.get("Paused") and not state.get("Dead") and clean_writer_stop(container)):
+                                    continue
+                                if state.get("Running") is True:
+                                    raise TransferError(
+                                        "Stop the Immich server in Services and leave PostgreSQL running for a full backup.",
+                                        "backup_immich_running",
+                                    )
+                                raise TransferError(
+                                    "Immich did not stop cleanly. Check its status and logs in Services before retrying.",
+                                    "backup_immich_stop_unconfirmed",
+                                )
                             if allow_stopped_containers and state.get("Running") is False and state.get("ExitCode") == 0 and state.get("OOMKilled") is False:
                                 continue
                             raise TransferError("An existing container references this area; copying active application data is not supported", "transfer_application_active")
@@ -106,7 +146,10 @@ def _idle(source: Path, destination: Path, *, allow_stopped_containers: bool = F
         raise TransferError("Stop Samba before copying previous data, so network clients cannot change the files", "transfer_samba_active")
 
 
-def build_transfer_plan(cfg: HubConfig, source_raw: str, parent_raw: str, name: str, *, allow_stopped_containers: bool = False, guard_parent: bool = False) -> dict:
+def build_transfer_plan(
+    cfg: HubConfig, source_raw: str, parent_raw: str, name: str, *,
+    allow_stopped_containers: bool = False, guard_parent: bool = False, external_backup: bool = False,
+) -> dict:
     if not name or name in (".", "..") or len(name) > 64 or any(c in name for c in '/\\\r\n\x00:'):
         raise TransferError("Choose a simple new folder name without path separators")
     if not Path(source_raw).is_absolute() or not Path(parent_raw).is_absolute():
@@ -139,7 +182,8 @@ def build_transfer_plan(cfg: HubConfig, source_raw: str, parent_raw: str, name: 
     os_fallback = cfg.storage.single_disk_mode and Path(cfg.storage.live_path).resolve() == Path("/srv/selfhost-nas").resolve() and parent.is_relative_to(Path("/srv/selfhost-nas").resolve())
     if not storage_pool_available(str(parent)) and not (os_fallback and storage_pool_available(cfg.storage.live_path, single_disk=True)):
         raise TransferError("The destination data filesystem is unavailable or unsupported", "transfer_storage_unavailable")
-    _idle(source, parent if guard_parent else destination, allow_stopped_containers=allow_stopped_containers)
+    _idle(source, parent if guard_parent else destination, allow_stopped_containers=allow_stopped_containers,
+          external_backup_config=cfg if external_backup else None)
     entries = inventory(source)
     size = sum(e["signature"][3] for e in entries if not e["directory"])
     os_allowance = cfg.storage.system_reserve_gb * GIB if parent.stat().st_dev == Path(parent.anchor).stat().st_dev else 0
@@ -176,9 +220,13 @@ def _hash_file(path: Path, expected: list[int] | None = None) -> str:
     return digest.hexdigest()
 
 
-def execute_transfer(cfg: HubConfig, source: str, parent: str, name: str, version: str, *, allow_stopped_containers: bool = False) -> dict:
+def execute_transfer(
+    cfg: HubConfig, source: str, parent: str, name: str, version: str, *,
+    allow_stopped_containers: bool = False, external_backup: bool = False,
+) -> dict:
     progress("inspecting_transfer")
-    plan = build_transfer_plan(cfg, source, parent, name, allow_stopped_containers=allow_stopped_containers)
+    plan = build_transfer_plan(cfg, source, parent, name, allow_stopped_containers=allow_stopped_containers,
+                               external_backup=external_backup)
     if plan["version"] != version:
         raise TransferError("The source or storage conditions changed; inspect the proposal again before copying")
     source_path, destination = Path(plan["source"]), Path(plan["destination"])
@@ -245,7 +293,8 @@ def execute_transfer(cfg: HubConfig, source: str, parent: str, name: str, versio
         assert_writable(cfg, destination)
         if filesystem_location(source_path) != plan["_source_fs"] or filesystem_location(Path(parent)) != plan["_target_fs"]:
             raise TransferError("A source or destination filesystem changed")
-        _idle(source_path, destination, allow_stopped_containers=allow_stopped_containers)
+        _idle(source_path, destination, allow_stopped_containers=allow_stopped_containers,
+              external_backup_config=cfg if external_backup else None)
         if os.name == "posix":
             for entry in reversed(copied):
                 if entry["directory"]:

@@ -174,6 +174,58 @@ def test_active_samba_and_container_mounts_are_blocked(sample, monkeypatch):
         plan_for(sample)
 
 
+@pytest.mark.parametrize(("state_overrides", "variant", "expected_error"), [
+    ({}, "external", None),
+    ({"ExitCode": 0}, "external", None),
+    ({"Running": True, "Status": "running"}, "external", "backup_immich_running"),
+    ({"ExitCode": 137}, "external", "backup_immich_stop_unconfirmed"),
+    ({"OOMKilled": True}, "external", "backup_immich_stop_unconfirmed"),
+    ({"Error": "daemon error"}, "external", "backup_immich_stop_unconfirmed"),
+    ({"Restarting": True}, "external", "backup_immich_stop_unconfirmed"),
+    ({}, "unknown_owner", "transfer_application_active"),
+    ({}, "unknown_image", "transfer_application_active"),
+    ({}, "non_backup", "transfer_application_active"),
+    ({}, "destination", "transfer_application_active"),
+])
+def test_external_backup_only_accepts_a_verified_immich_sigterm_stop(
+    sample, monkeypatch, state_overrides, variant, expected_error,
+):
+    stacks = sample.parent / "stacks"
+    monkeypatch.setattr("app.services.stack_orchestrator.get_stacks_dir", lambda: stacks)
+    sample.cfg.storage.live_path = str(sample.source.parent)
+    sample.cfg.modules.immich.upload_subpath = sample.source.name
+    app_folder = stacks / "immich"
+    labels = {
+        "com.docker.compose.project": "unrelated" if variant == "unknown_owner" else "immich",
+        "com.docker.compose.project.working_dir": str(app_folder),
+        "com.docker.compose.project.config_files": str(app_folder / "docker-compose.yml"),
+    }
+    container = {
+        "Name": "/immich-server",
+        "Config": {"Image": "other:latest" if variant == "unknown_image" else transfer.SERVER_IMAGE, "Labels": labels},
+        "Mounts": [{"Source": str(sample.source), "Type": "bind", "Destination": "/data"}],
+        "State": {"Running": False, "Status": "exited", "ExitCode": 143,
+                  "OOMKilled": False, "Error": "", **state_overrides},
+    }
+
+    def command(argv, **kwargs):
+        if argv[0] == "systemctl":
+            return CmdResult(3, "inactive", "")
+        return CmdResult(0, json.dumps([container]) if argv[1] == "inspect" else "container-id", "")
+
+    monkeypatch.setattr(transfer, "run_cmd", command)
+    source, destination = sample.source, sample.parent
+    if variant == "destination":
+        source, destination = destination, source
+    kwargs = {"allow_stopped_containers": True, "external_backup_config": None if variant == "non_backup" else sample.cfg}
+    if expected_error is None:
+        transfer._idle(source, destination, **kwargs)
+    else:
+        with pytest.raises(transfer.TransferError) as err:
+            transfer._idle(source, destination, **kwargs)
+        assert err.value.code == expected_error
+
+
 def test_nested_mount_and_unavailable_destination_are_blocked(sample, monkeypatch):
     monkeypatch.setattr(transfer, "current_mount_aliases", lambda: [{"target": str(sample.source / "nested")}])
     with pytest.raises(transfer.TransferError, match="nested mounted"):

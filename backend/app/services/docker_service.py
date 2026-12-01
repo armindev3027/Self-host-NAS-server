@@ -75,7 +75,8 @@ def control_container(name: str, action: str) -> tuple[bool, str]:
         verify_pool_identities(cfg)
         assert_container_runtime_writable(cfg)
         require_configured_capacity(cfg)
-    res = run_cmd(["docker", action, name], timeout=45)
+    stop_options = ["--time", "30"] if action == "stop" and name == cfg.modules.immich.server_container else []
+    res = run_cmd(["docker", action, *stop_options, name], timeout=45)
     if res.returncode == 0:
         return True, f"Container '{name}' {action} succeeded"
     return False, (res.stderr or res.stdout or "Docker error").strip()

@@ -219,6 +219,7 @@ export function ServicesPage({ onNotify, owner = false }: { onNotify: (msg: stri
       running: immichC?.state === "running",
       healthy: Boolean(immichC?.healthy),
       onAction: () => immichC && actContainer(immichC.name, immichC.state === "running" ? "restart" : "start"),
+      onStop: () => immichC && setPendingStop({ kind: "container", name: immichC.name }),
     },
     {
       key: "filebrowser",
@@ -229,6 +230,7 @@ export function ServicesPage({ onNotify, owner = false }: { onNotify: (msg: stri
       running: fbC?.state === "running",
       healthy: Boolean(fbC?.healthy),
       onAction: () => fbC && actContainer(fbC.name, fbC.state === "running" ? "restart" : "start"),
+      onStop: () => fbC && setPendingStop({ kind: "container", name: fbC.name }),
     },
     {
       key: "samba",
@@ -239,6 +241,7 @@ export function ServicesPage({ onNotify, owner = false }: { onNotify: (msg: stri
       running: Boolean(smbU?.active),
       healthy: Boolean(smbU?.active),
       onAction: () => smbU && actUnit(smbU.unit, smbU.active ? "restart" : "start"),
+      onStop: () => smbU && setPendingStop({ kind: "unit", name: smbU.unit }),
     },
     {
       key: "caddy",
@@ -374,6 +377,12 @@ export function ServicesPage({ onNotify, owner = false }: { onNotify: (msg: stri
                     {svc.running ? <RotateCw size={13} aria-hidden="true" /> : <Play size={13} aria-hidden="true" />}
                     <span>{svc.running ? t.services.restart : t.services.start}</span>
                   </button>
+                  {svc.running && "onStop" in svc && (
+                    <button type="button" className="btn btn-sm" onClick={svc.onStop}>
+                      <Square size={13} aria-hidden="true" />
+                      <span>{t.services.stop}</span>
+                    </button>
+                  )}
                 </div>
               )}
             </article>

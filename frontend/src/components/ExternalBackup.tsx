@@ -95,7 +95,9 @@ export function ExternalBackup({ owner }: { owner: boolean }) {
   return <section className="card">
     <h2 className="card-title">{fa ? "بکاپ خارجی و بازیابی" : "External backup and recovery"}</h2>
     <p>{fa ? "هارد مستقل را وصل و در صفحه ذخیره‌سازی متصل کنید. این نسخه از بکاپ به فضای لینوکسی ext4، XFS یا Btrfs نیاز دارد و هیچ دیسکی را فرمت نمی‌کند." : "Connect and mount an independent disk from Storage. This backup requires ext4, XFS or Btrfs storage and never formats disks."}</p>
-    <p>{fa ? "قبل از بکاپ، Samba و برنامه عکس و فایل را متوقف کنید؛ PostgreSQL برای خروجی دیتابیس روشن بماند." : "Stop Samba and photo/file applications first; leave PostgreSQL running for the database dump."}</p>
+    {!restore && <p>{fa
+      ? "پیش از بکاپ، از صفحهٔ سرویس‌ها Samba، سرور Immich و FileBrowser را در صورت فعال بودن متوقف کنید. برای بکاپ کامل Immich، دیتابیس PostgreSQL آن را روشن بگذارید."
+      : "Before backup, use Services to stop Samba, the Immich server, and FileBrowser if active. For a full Immich backup, leave its PostgreSQL database running."}</p>}
     <label><input type="checkbox" checked={encrypted} disabled={busy || active} onChange={e => { setEncrypted(e.target.checked); setPassword(""); setPasswordConfirm(""); setKeySaved(false); setPlan(null); }} /> {fa ? "بکاپ رمزگذاری‌شده؛ برای بازیابی به رمز نیاز است" : "Encrypted backup; recovery requires the passphrase"}</label>
     {!encrypted && <p role="alert">{fa ? "این حالت رمزگذاری ندارد و تنظیمات محرمانه را هم ذخیره می‌کند؛ فقط برای نسخه‌های قدیمی یا خروجی آگاهانه استفاده کنید." : "This mode stores unencrypted private settings. Use it for legacy bundles or an intentional plaintext export."}</p>}
     <label><input type="checkbox" checked={restore} disabled={busy || active} onChange={e => { setRestore(e.target.checked); setFilesOnly(false); setPassword(""); setPasswordConfirm(""); setKeySaved(false); setName(freshName(e.target.checked ? "Recovered-NAS" : "NAS-Backup")); setPlan(null); }} /> {fa ? "می‌خواهم از بکاپ قبلی بازیابی کنم" : "Recover an existing backup"}</label>

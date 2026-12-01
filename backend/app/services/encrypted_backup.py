@@ -101,7 +101,7 @@ def preview_encrypted(cfg: HubConfig, parent: str, name: str, *, files_only: boo
     return plan
 
 
-def _watch(cfg, parent, identity, sources=(), *, writing=True):
+def _watch(cfg, parent, identity, sources=(), *, writing=True, external_backup=False):
     last = 0.0
     def check():
         nonlocal last
@@ -113,7 +113,7 @@ def _watch(cfg, parent, identity, sources=(), *, writing=True):
         if writing:
             require_capacity(cfg, parent, 1024**2)
         for source in sources:
-            _idle(source, parent, allow_stopped_containers=True)
+            _idle(source, parent, allow_stopped_containers=True, external_backup_config=cfg if external_backup else None)
     return check
 
 
@@ -147,7 +147,7 @@ def create_encrypted(cfg: HubConfig, parent: str, name: str, version: str, passw
         raise TransferError('Use canonical source folders without redirects')
     require_capacity(cfg, state_dir(), plan.get('_staging_bytes', 64 * 1024**2))
     identity = filesystem_location(parent_path)
-    check = _watch(cfg, parent_path, identity, sources.values())
+    check = _watch(cfg, parent_path, identity, sources.values(), external_backup=True)
     staging_root = state_dir()/'encrypted-backup-staging'
     staging_root.mkdir(mode=0o700, parents=True, exist_ok=True)
     if staging_root.is_symlink() or staging_root.resolve() != staging_root.absolute():

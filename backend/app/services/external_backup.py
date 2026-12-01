@@ -98,7 +98,7 @@ def backup_coverage(sources, includes_database: bool) -> str:
 def preview_external(cfg: HubConfig, parent: str, name: str, *, files_only: bool = False) -> dict:
     sources = selected_sources(cfg)
     database = None if files_only else _database_identity(cfg)
-    plans = {key: build_transfer_plan(cfg, str(source), parent, name, allow_stopped_containers=True)
+    plans = {key: build_transfer_plan(cfg, str(source), parent, name, allow_stopped_containers=True, external_backup=True)
              for key, source in sources.items()}
     physical = resolve_physical_disks(parent)
     host_disks = resolve_physical_disks(str(Path(Path(parent).anchor)))
@@ -164,10 +164,12 @@ def create_external(cfg: HubConfig, parent: str, name: str, version: str, *, fil
         for key, source in selected_sources(cfg).items():
             if inventory(source) != plan["_plans"][key]["entries"]:
                 raise TransferError("A source changed before its backup started")
-            copy_plan = build_transfer_plan(cfg, str(source), str(data), key, allow_stopped_containers=True)
-            execute_transfer(cfg, str(source), str(data), key, copy_plan["version"], allow_stopped_containers=True)
+            copy_plan = build_transfer_plan(cfg, str(source), str(data), key,
+                                            allow_stopped_containers=True, external_backup=True)
+            execute_transfer(cfg, str(source), str(data), key, copy_plan["version"],
+                             allow_stopped_containers=True, external_backup=True)
         for key, source in selected_sources(cfg).items():
-            _idle(source, bundle, allow_stopped_containers=True)
+            _idle(source, bundle, allow_stopped_containers=True, external_backup_config=cfg)
             if inventory(source) != plan["_plans"][key]["entries"]:
                 raise TransferError("A backup source changed during the operation")
         progress("backing_up_configuration")

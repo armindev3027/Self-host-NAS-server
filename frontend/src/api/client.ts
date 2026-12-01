@@ -57,6 +57,9 @@ export async function apiFetch<T>(path: string, init: RequestInit = {}): Promise
         if (data.code === "storage_identity_review_required") msg = "قبل از شروع سرویس‌ها یا نوشتن داده، شناسهٔ دیسک‌های اصلی را در صفحهٔ ذخیره‌سازی بازبینی و تأیید کنید.";
         if (data.code === "transfer_samba_active") msg = "پیش از کپی، سرویس اشتراک فایل Samba را از صفحه سرویس‌ها متوقف کنید تا کاربران شبکه فایل‌ها را تغییر ندهند.";
         if (data.code === "transfer_application_active") msg = "برنامه‌ای به این فایل‌ها دسترسی دارد یا خروج آن مطمئن نبوده است. سرویس عکس و فایل را از صفحه سرویس‌ها به‌درستی متوقف کنید؛ دیتابیس برای بکاپ روشن بماند.";
+        if (data.code === "backup_immich_running") msg = "سرور Immich را از صفحهٔ سرویس‌ها متوقف کنید. برای بکاپ کامل، دیتابیس PostgreSQL مربوط به Immich را روشن بگذارید.";
+        if (data.code === "backup_immich_stop_unconfirmed") msg = "توقف سالم Immich تأیید نشد. پیش از تلاش دوباره، وضعیت و گزارش سرور Immich را در صفحهٔ سرویس‌ها بررسی کنید.";
+        if (data.code === "encrypted_backup_not_confirmed") msg = "صحت بکاپ رمزنگاری‌شده تأیید نشد. رمز بکاپ، اتصال دیسک و فضای خالی را بررسی کنید.";
         if (data.code === "transfer_storage_unavailable") msg = "اتصال، شناسه یا فرمت فضای ذخیره‌سازی قابل تأیید نیست. دیسک را متصل کنید و برای مقصد، فضای لینوکسی سازگار انتخاب کنید.";
         if (data.code === "external_independent_disk_required") msg = "مقصد بکاپ باید روی هارد فیزیکی جدا از سیستم‌عامل و همه مبدأها باشد. پارتیشن دیگرِ همان هارد کافی نیست؛ جدابودن دیسک باید قابل تأیید باشد.";
         if (data.code === "immich_database_unavailable") msg = "برای بکاپ کامل، دیتابیس Immich باید روشن و به کتابخانهٔ فعلی متصل باشد. اتصال را بررسی کنید یا به‌صراحت گزینهٔ فقط فایل‌ها را انتخاب کنید.";

@@ -38,13 +38,22 @@ def _overlaps(left, right):
     return a.is_relative_to(b) or b.is_relative_to(a)
 
 
-def _clean_stop(row):
+def clean_writer_stop(row):
     state = row['State']
     return (
         state.get('Running') is False
         and state.get('ExitCode') in (0, 143)
         and state.get('OOMKilled') is False
         and not state.get('Error')
+    )
+
+
+def owns_compose_writer(row, project, folder):
+    labels = row.get('Config', {}).get('Labels') or {}
+    return (
+        labels.get('com.docker.compose.project') == project
+        and labels.get('com.docker.compose.project.working_dir') == str(folder)
+        and labels.get('com.docker.compose.project.config_files') == str(folder / 'docker-compose.yml')
     )
 
 
@@ -66,12 +75,9 @@ def quiet_writers(cfg, sources, destination):
             continue
         name = row.get('Name', '').removeprefix('/')
         key = expected.get(name)
-        labels = row.get('Config', {}).get('Labels') or {}
-        folder = get_stacks_dir()/str(key)
-        owned = key and labels.get('com.docker.compose.project') == key and labels.get('com.docker.compose.project.working_dir') == str(folder) and labels.get('com.docker.compose.project.config_files') == str(folder/'docker-compose.yml')
-        if not owned:
+        if not key or not owns_compose_writer(row, key, get_stacks_dir() / key):
             raise RuntimeError('An unverified container can write backup data; stop and review it separately')
-        if row['State'].get('Running') is not True and not _clean_stop(row):
+        if row['State'].get('Running') is not True and not clean_writer_stop(row):
             raise RuntimeError('An application did not stop cleanly; its database requires review before backup')
         writers.append(row)
     samba = run_cmd(['systemctl', 'is-active', 'smbd.service'], timeout=10)
@@ -94,7 +100,7 @@ def quiet_writers(cfg, sources, destination):
                 paused.append(row)
                 _command(['docker', 'stop', '--time', '30', row['Id']], timeout=45)
                 current = json.loads(_command(['docker', 'inspect', row['Id']]))[0]
-                if _identity(current) != _identity(row) or not _clean_stop(current):
+                if _identity(current) != _identity(row) or not clean_writer_stop(current):
                     raise RuntimeError('A writer did not stop cleanly; backup refused')
         if paused and operation:
             operation.record_paused_writers({row["Name"].removeprefix("/"): row["Id"] for row in paused})
@@ -102,7 +108,7 @@ def quiet_writers(cfg, sources, destination):
         known = {row['Id']: _identity(row) for row in writers}
         for row in _containers():
             if any(m.get('Source') and m.get('RW', True) and any(_overlaps(m['Source'], area) for area in areas) for m in row['Mounts']):
-                if known.get(row['Id']) != _identity(row) or not _clean_stop(row):
+                if known.get(row['Id']) != _identity(row) or not clean_writer_stop(row):
                     raise RuntimeError('Application access changed during backup; completion cannot be confirmed')
         state = run_cmd(['systemctl', 'is-active', 'smbd.service'], timeout=10)
         if state.returncode not in (3, 4) or state.stdout.strip() not in ('inactive', 'failed', 'unknown'):
@@ -126,7 +132,7 @@ def quiet_writers(cfg, sources, destination):
                     raise RuntimeError('Container identity changed; manual review required')
                 if current['State'].get('Running') is True:
                     continue
-                if not _clean_stop(current):
+                if not clean_writer_stop(current):
                     raise RuntimeError('Unclean application stop requires manual review; it was left offline')
                 _command(['docker', 'start', row['Id']], timeout=60)
                 if json.loads(_command(['docker', 'inspect', row['Id']]))[0]['State']['Running'] is not True:
