@@ -10,14 +10,15 @@ from typing import Literal
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, Field
 
-from ..config import RESERVED_HOST_PORTS, AppMeta, CustomApp, CustomWatchDir, NotificationsConfig, SambaShareDef, find_admin, load_config, save_config
+from ..config import RESERVED_HOST_PORTS, AppMeta, CustomApp, CustomWatchDir, HubConfig, NotificationsConfig, SambaShareDef, find_admin, load_config, save_config
 from ..deps import require_auth, require_csrf, require_owner
 from ..operations import serialized
 from ..services.protected_storage import validate_managed_scopes, verify_pool_identities
 from ..services.notification_center import add_notification
 from ..services.notifications import send_alert_notification
 from ..services.config_publication import publish_configuration
-from ..services.stack_orchestrator import trigger_reconcile_stacks
+from ..services.hardware_profiler import docker_deployment_ready
+from ..services.stack_orchestrator import inspect_stack_ownership, trigger_reconcile_stacks
 from ..services.stack_generator import https_hostname
 from .auth import _client_ip
 
@@ -64,6 +65,18 @@ def get_settings(user: str = Depends(require_auth)) -> dict:
         for field in ("telegram_bot_token", "telegram_chat_id", "telegram_proxy_url", "webhook_url"):
             result["notifications"][field] = ""
     return result
+
+
+def _docker_app_availability(cfg: HubConfig) -> dict[str, bool]:
+    if docker_deployment_ready():
+        return {"immich": True, "filebrowser": True}
+    ownership = inspect_stack_ownership(cfg)
+    return {name: ownership.get(name) == "adopted_external" for name in ("immich", "filebrowser")}
+
+
+@router.get("/docker-app-availability", dependencies=[Depends(require_owner)])
+def docker_app_availability() -> dict[str, bool]:
+    return _docker_app_availability(load_config())
 
 
 @router.put("/config", dependencies=[Depends(require_csrf), Depends(require_owner)])
@@ -164,6 +177,20 @@ def update_settings(body: SettingsUpdateRequest, request: Request) -> dict:
             raise HTTPException(status_code=400, detail="Daily digest time must be HH:MM (00:00–23:59)")
         n.daily_summary_time = t_clean
         cfg.notifications = n
+
+    enabling_immich = cfg.modules.immich.enabled and not previous.modules.immich.enabled
+    enabling_filebrowser = cfg.modules.filebrowser.enabled and not previous.modules.filebrowser.enabled
+    if enabling_immich or enabling_filebrowser:
+        available = _docker_app_availability(previous)
+        if (enabling_immich and not available["immich"]) or (enabling_filebrowser and not available["filebrowser"]):
+            raise HTTPException(
+                status_code=409,
+                detail=(
+                    "برای فعال‌سازی برنامه، Docker Engine و افزونهٔ Compose نسخهٔ ۲ یا جدیدتر را آماده کنید و وضعیت را دوباره بررسی کنید."
+                    if body.language == "fa" else
+                    "Docker Engine and Compose v2 or newer must be ready before enabling the app. Check Docker again after preparing them."
+                ),
+            )
 
     validate_managed_scopes(cfg)
     caddy_msg=publish_configuration(cfg,previous)

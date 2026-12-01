@@ -451,7 +451,15 @@ export function SettingsPage({
               lang={lang}
               t={t}
             />
-            <ModulesTab active={tab === "modules"} cfg={cfg} setCfg={setCfg} lang={lang} t={t} />
+            <ModulesTab
+              active={tab === "modules"}
+              owner={owner}
+              originalModules={origRuntimeModules}
+              cfg={cfg}
+              setCfg={setCfg}
+              lang={lang}
+              t={t}
+            />
             <NotificationsTab
               active={tab === "notifications"}
               owner={owner}

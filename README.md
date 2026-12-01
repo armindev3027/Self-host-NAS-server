@@ -50,7 +50,7 @@ The read-only check reports missing dependencies and detects unrelated services 
 
 `sudo ./scripts/install.sh --diagnose` returns the same read-only host checks as **Services → Installation and upgrade readiness** in the owner dashboard. `ready` means the base checks passed, `can_install` allows missing base packages that the installer can provision, and `upgrade_ready` also checks installed settings and configured storage. Release compatibility and download availability are checked separately when preparing an update. The report lists the configured Caddy and direct access paths and leaves network policy to the administrator.
 
-Samba, Restic, discovery and disk tools are optional profiles. Docker Engine is needed to prepare the release. Compose is needed for Hub-managed Immich and FileBrowser deployment. If a Compose plugin package is unavailable from the host's configured repositories, install a compatible plugin before enabling those deployments. [Docker Compose plugin installation](https://docs.docker.com/compose/install/linux/)
+Samba, Restic, discovery and disk tools are optional profiles. Docker Engine is needed to prepare the release. If the host check reports that Compose is unavailable, you can finish basic setup and [add Immich and FileBrowser later](#add-immich-and-filebrowser-after-basic-setup).
 
 The installer uses the tested Linux dependency versions in `backend/requirements.lock`. Run release validation after updating the lock.
 
@@ -58,7 +58,7 @@ The installer installs system packages, puts the application in `/opt/selfhost-n
 
 Open the private first-owner setup link shown at the end of installation. If the printed address is unreachable from your browser, open the NAS dashboard at its reachable address and enter the code after `#setup=` in the setup form. Keep this code private. New admin passwords require at least 12 characters and at most 72 UTF-8 bytes; existing credentials continue to work.
 
-Review the suggested disk and apps, then confirm setup. Closing the confirmation leaves the proposed setup unapplied. After confirmation, the server saves the configuration and reports application deployment on **Services**. If the browser misses the result, use **Check setup status** before sending the request again. A host without Compose can complete basic setup and add Immich and FileBrowser after Compose becomes available.
+Review the suggested disk and apps, then confirm setup. Closing the confirmation leaves the proposed setup unapplied. After confirmation, the server saves the configuration and reports application deployment on **Services**. If the browser misses the result, use **Check setup status** before sending the request again.
 
 After pressing Ctrl+C, wait for the installer to return to the shell before retrying. If it reports that recovery needs review, or if the server loses power or the installer is forcibly killed during activation, run the recovery command below from the same source checkout. The installer retains staged files and operation history for inspection.
 
@@ -77,6 +77,13 @@ The owner dashboard has a **Services → NAS Hub upgrade** card for signed GitHu
 After upgrading an older installation, use **Storage → Confirm existing disks** if disk identities are missing. Match the UUIDs to your original disks before confirming. This records the identities without formatting, moving data, or starting services.
 
 For external Immich backup, complete coverage requires the verified PostgreSQL dump. An owner can explicitly choose **Files only** to retain media without the database. The backup and recovery screens show which coverage was verified.
+
+### Add Immich and FileBrowser after basic setup
+
+1. Install the Compose v2 plugin for your existing Docker Engine. On Ubuntu 24.04 with Ubuntu's `docker.io` package, run `sudo apt-get update` and `sudo apt-get install docker-compose-v2`. If your engine came from Docker's official APT repository, use `sudo apt-get install docker-compose-plugin`. If you install the plugin manually, use Docker's system-wide location so the Hub can see it. [Docker Compose plugin installation](https://docs.docker.com/compose/install/linux/)
+2. On the NAS, run `sudo docker compose version --short` to verify that Compose is available to the system. In the Hub, open **Services → Installation and upgrade readiness → Check host** and confirm that **Docker Compose** shows **Ready**.
+3. Go to **Settings → Modules & Thresholds**, select Immich or FileBrowser, and choose **Save Changes**. If the options are still unavailable after installing Compose, click **Check Docker again**. On a host below roughly 8 GiB RAM, leave **Run Immich local AI / face search** off under the additional module options. Follow the deployment in **Services**. The first download of the container images can take several minutes. FileBrowser is available at `/files/` and Immich uses port `2283` by default.
+4. If an image download fails, read the reported error in **Services**. After fixing the connection to the registry, open **More Options** on that page and click **Deploy / Sync Managed Stacks**. You can retry the deployment without reinstalling the Hub.
 
 ## Project Layout
 

@@ -1,4 +1,5 @@
-import type { Dispatch, SetStateAction } from "react";
+import { useEffect, useState, type Dispatch, type SetStateAction } from "react";
+import { apiFetch } from "../../api/client";
 import type { Lang } from "../../api/types";
 import { ProDisclosure } from "../../components/ProDisclosure";
 import { SquircleIcon } from "../../components/SquircleIcon";
@@ -6,19 +7,53 @@ import { StatusBadge } from "../../components/StatusBadge";
 import type { Messages } from "../../i18n/en";
 import type { SettingsPayload } from "./types";
 
+type DockerAppAvailability = { immich: boolean; filebrowser: boolean };
+
 export function ModulesTab({
   active,
+  owner,
+  originalModules,
   cfg,
   setCfg,
   lang,
   t,
 }: {
   active: boolean;
+  owner: boolean;
+  originalModules: SettingsPayload["modules"] | null;
   cfg: SettingsPayload;
   setCfg: Dispatch<SetStateAction<SettingsPayload | null>>;
   lang: Lang;
   t: Messages;
 }) {
+  const [availability, setAvailability] = useState<DockerAppAvailability | "error" | null>(null);
+  const [checkCount, setCheckCount] = useState(0);
+  const immichNeedsCheck = !originalModules?.immich.enabled;
+  const filebrowserNeedsCheck = !originalModules?.filebrowser.enabled;
+  const checkNeeded = active && owner && (immichNeedsCheck || filebrowserNeedsCheck);
+
+  useEffect(() => {
+    if (!checkNeeded) return;
+    const controller = new AbortController();
+    setAvailability(null);
+    apiFetch<DockerAppAvailability>("/api/settings/docker-app-availability", {
+      cache: "no-store",
+      signal: controller.signal,
+    }).then(result => {
+      if (!controller.signal.aborted) setAvailability(result);
+    }).catch(() => {
+      if (!controller.signal.aborted) setAvailability("error");
+    });
+    return () => controller.abort();
+  }, [checkNeeded, checkCount]);
+
+  const ready = availability === "error" ? null : availability;
+  const immichBlocked = immichNeedsCheck && ready?.immich !== true;
+  const filebrowserBlocked = filebrowserNeedsCheck && ready?.filebrowser !== true;
+  const dockerStatus = availability === null ? t.settings.dockerChecking
+    : availability === "error" ? t.settings.dockerCheckFailed
+      : immichBlocked || filebrowserBlocked ? t.settings.composeAppsHint : t.settings.dockerAppsReady;
+
   return (
     <div role="tabpanel" aria-labelledby="set-tab-modules" hidden={!active}>
       <section className="card">
@@ -31,14 +66,31 @@ export function ModulesTab({
                 ? "سرویس‌های اصلی NAS را اینجا روشن یا خاموش کنید. قبل از غیرفعال‌سازی سرویس‌های در حال کار، تاثیر آن نمایش داده شده و تایید دو مرحله‌ای گرفته می‌شود."
                 : "Enable or disable core NAS modules. Disabling any active service shows impact warnings and requires two-step confirmation."}
             </p>
+            {checkNeeded && (
+              <>
+                <p className="field-hint" role="status">{dockerStatus}</p>
+                <button
+                  type="button"
+                  className="btn btn-sm"
+                  disabled={availability === null}
+                  onClick={() => {
+                    setAvailability(null);
+                    setCheckCount(count => count + 1);
+                  }}
+                >
+                  {t.settings.dockerRecheck}
+                </button>
+              </>
+            )}
           </div>
         </div>
         <div className="card-grid" style={{ gridTemplateColumns: "repeat(auto-fit, minmax(260px, 1fr))" }}>
-          <label className="drive-box" style={{ flexDirection: "row", gap: "0.65rem", alignItems: "flex-start", cursor: "pointer" }}>
+          <label className="drive-box" style={{ flexDirection: "row", gap: "0.65rem", alignItems: "flex-start", cursor: immichBlocked && !cfg.modules.immich.enabled ? "not-allowed" : "pointer" }}>
             <input
               type="checkbox"
               style={{ marginBlockStart: "0.25rem", flexShrink: 0 }}
               checked={cfg.modules.immich.enabled}
+              disabled={immichBlocked && !cfg.modules.immich.enabled}
               onChange={(e) =>
                 setCfg({ ...cfg, modules: { ...cfg.modules, immich: { ...cfg.modules.immich, enabled: e.target.checked } } })
               }
@@ -59,11 +111,12 @@ export function ModulesTab({
               </span>
             </span>
           </label>
-          <label className="drive-box" style={{ flexDirection: "row", gap: "0.65rem", alignItems: "flex-start", cursor: "pointer" }}>
+          <label className="drive-box" style={{ flexDirection: "row", gap: "0.65rem", alignItems: "flex-start", cursor: filebrowserBlocked && !cfg.modules.filebrowser.enabled ? "not-allowed" : "pointer" }}>
             <input
               type="checkbox"
               style={{ marginBlockStart: "0.25rem", flexShrink: 0 }}
               checked={cfg.modules.filebrowser.enabled}
+              disabled={filebrowserBlocked && !cfg.modules.filebrowser.enabled}
               onChange={(e) =>
                 setCfg({
                   ...cfg,

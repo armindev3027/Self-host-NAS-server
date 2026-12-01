@@ -59,6 +59,68 @@ def test_first_run_cannot_replay_setup_or_start_with_missing_compose(client, com
     assert load_config().app.wizard_completed is completed
 
 
+@pytest.mark.parametrize(
+    ("immich", "filebrowser", "ownership", "expected_status"),
+    [
+        (True, False, {}, 409),
+        (False, True, {}, 409),
+        (True, True, {"immich": "adopted_external"}, 409),
+        (True, False, {"immich": "adopted_external"}, 200),
+    ],
+)
+def test_settings_checks_compose_before_enabling_apps(client, immich, filebrowser, ownership, expected_status):
+    from app.config import load_config, save_config
+
+    url = "/api/settings/docker-app-availability"
+    assert client.get(url).status_code in (401, 403)
+    assert client.post("/api/auth/setup", headers=CSRF_HEADERS,
+                       json={"username": "owner", "password": "a valid fixture passphrase"}).status_code == 200
+    cfg = load_config()
+    cfg.modules.immich.enabled = False
+    cfg.modules.filebrowser.enabled = False
+    save_config(cfg)
+
+    request = {
+        "app_name": "Photo NAS", "language": "en", "theme": "dark",
+        "immich_enabled": immich, "immich_port": 2283,
+        "filebrowser_enabled": filebrowser, "filebrowser_port": 8082,
+        "samba_enabled": False, "mirror_enabled": False,
+    }
+    with (
+        patch("app.routers.settings.docker_deployment_ready", return_value=False) as ready,
+        patch("app.routers.settings.inspect_stack_ownership", return_value=ownership),
+        patch("app.services.stack_generator.run_cmd", return_value=CmdResult(0, "", "")),
+    ):
+        assert client.get(url).json() == {
+            "immich": ownership.get("immich") == "adopted_external",
+            "filebrowser": ownership.get("filebrowser") == "adopted_external",
+        }
+        response = client.put("/api/settings/config", headers=CSRF_HEADERS, json=request)
+        assert response.status_code == expected_status, response.text
+        if expected_status == 409:
+            assert "Compose v2" in response.json()["detail"]
+            unchanged = load_config()
+            assert not unchanged.modules.immich.enabled
+            assert not unchanged.modules.filebrowser.enabled
+            assert unchanged.app.name == cfg.app.name
+            ready.return_value = True
+            assert client.get(url).json() == {"immich": True, "filebrowser": True}
+            response = client.put("/api/settings/config", headers=CSRF_HEADERS, json=request)
+            assert response.status_code == 200, response.text
+        updated = load_config()
+        assert updated.modules.immich.enabled is immich
+        assert updated.modules.filebrowser.enabled is filebrowser
+
+        # A change made while Docker is unavailable can still turn an app off.
+        ready.reset_mock(return_value=True)
+        ready.return_value = False
+        request.update(immich_enabled=False, filebrowser_enabled=False)
+        assert client.put("/api/settings/config", headers=CSRF_HEADERS, json=request).status_code == 200
+        ready.assert_not_called()
+        disabled = load_config()
+        assert not disabled.modules.immich.enabled and not disabled.modules.filebrowser.enabled
+
+
 @pytest.mark.parametrize("independent", [True, False])
 def test_mirror_checks_the_confirmed_parent_disk_for_a_new_live_folder(tmp_path, monkeypatch, independent):
     from app.services import storage_preflight
