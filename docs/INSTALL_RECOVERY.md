@@ -45,10 +45,12 @@ Unit checks cover cuts before/after each application rename, cuts during rollbac
 
 The disposable-VM drill injects a pause into **only the guest's uploaded test source**, immediately after moving the old release. It verifies that `/opt/selfhost-nas` is absent, abruptly powers off that owned VM, boots it, and requires the exact previous release ID, identical private configuration/environment/original-sample hashes, a healthy management API/proxy, stopped data writers and an interrupted operation awaiting review. Reviewing it must leave the outcome interrupted. It then restores clean uploaded source. After a completed fault drill, bootstrap the clean independent helper from that source and reload systemd; the injected helper must not be left installed:
 
-`sh
+```sh
 sudo python3 /home/ubuntu/nas-source/scripts/install_recovery.py bootstrap
 sudo systemctl daemon-reload
-` The injected source is never part of the repository code.
+```
+
+The injected source is confined to the disposable VM.
 
 ```powershell
 python scripts/lab_install_powercut.py

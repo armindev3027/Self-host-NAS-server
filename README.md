@@ -32,20 +32,21 @@ Windows / macOS   ─▶ Port 445        Samba LAN Shares
 
 One command installs the base packages and Docker Engine, builds the web UI, and starts the Hub. A compatible local Node 20.19+/22.12+ is used when available. Otherwise the installer uses a pinned Node image, with a checksum-verified Node.js download as a fallback. The installer also attempts to provision the optional Samba, Avahi and Compose packages from the host's repositories.
 
-On a minimal image, install Git first if `git --version` is unavailable.
+On a minimal image, install Git and Python first if `git --version` or `python3 --version` is unavailable.
 
 ```bash
 sudo apt-get update
-sudo apt-get install -y git
+sudo apt-get install -y git python3
 ```
 
 ```bash
 git clone https://github.com/armindev3027/Self-host-NAS-server.git
 cd Self-host-NAS-server
+sudo ./scripts/install.sh --check
 sudo ./scripts/install.sh
 ```
 
-Run `sudo ./scripts/install.sh --check` first for a read-only platform check, including ownership of existing management listeners. VM-verified support in v1.0 covers **Ubuntu 24.04 LTS and Debian 12 (x86-64)** on a booted systemd host; bare-metal physical hardware matrices, other distributions, ARM64 boards, and arbitrary non-standard host services are not yet verified. Python 3.11+ is required, and an ordinary application container is not an installation target.
+The read-only check reports missing dependencies and detects unrelated services on the default web and internal control ports (80 and 8090). Resolve blocked base checks before running the installer. VM-verified support in v1.0 covers **Ubuntu 24.04 LTS and Debian 12 (x86-64)** on a booted systemd host; bare-metal physical hardware matrices, other distributions, ARM64 boards, and arbitrary non-standard host services are not yet verified. Python 3.11+ is required, and an ordinary application container is not an installation target.
 
 `sudo ./scripts/install.sh --diagnose` returns the same read-only host checks as **Services → Installation and upgrade readiness** in the owner dashboard. `ready` means the base checks passed, `can_install` allows missing base packages that the installer can provision, and `upgrade_ready` also checks installed settings and configured storage. Release compatibility and download availability are checked separately when preparing an update. The report lists the configured Caddy and direct access paths and leaves network policy to the administrator.
 
@@ -53,11 +54,13 @@ Samba, Restic, discovery and disk tools are optional profiles. Docker Engine is 
 
 The installer uses the tested Linux dependency versions in `backend/requirements.lock`. Run release validation after updating the lock.
 
-Then open `http://<server-ip>/` (or `http://<hostname>.local/`) in your browser to create your admin account and complete the Setup Wizard. New admin passwords require at least 12 characters and at most 72 UTF-8 bytes; existing credentials continue to work.
+The installer installs system packages, puts the application in `/opt/selfhost-nas` and settings in `/etc/selfhost-nas`, and registers systemd services. It also writes `/etc/systemd/logind.conf.d/selfhost-nas-nosleep.conf` so logind ignores lid closure and idle actions.
 
-Use the private pairing link shown at the end of install, review the suggested disk and apps, then confirm setup. Closing the confirmation leaves the proposed setup unapplied. After confirmation, the server saves the configuration and reports application deployment on **Services**. If the browser misses the result, use **Check setup status** before sending the request again. A host without Compose can complete basic setup and add Immich and FileBrowser after Compose becomes available.
+Open the private first-owner setup link shown at the end of installation. If the printed address is unreachable from your browser, open the NAS dashboard at its reachable address and enter the code after `#setup=` in the setup form. Keep this code private. New admin passwords require at least 12 characters and at most 72 UTF-8 bytes; existing credentials continue to work.
 
-For a command-line install interrupted with Ctrl+C, wait for the installer to report its recovery result before retrying. Use the recovery instructions below if the server loses power or the installer is forcibly killed while switching versions. The installer stages the application separately and retains recovery files and operation history for inspection.
+Review the suggested disk and apps, then confirm setup. Closing the confirmation leaves the proposed setup unapplied. After confirmation, the server saves the configuration and reports application deployment on **Services**. If the browser misses the result, use **Check setup status** before sending the request again. A host without Compose can complete basic setup and add Immich and FileBrowser after Compose becomes available.
+
+After pressing Ctrl+C, wait for the installer to return to the shell before retrying. If it reports that recovery needs review, or if the server loses power or the installer is forcibly killed during activation, run the recovery command below from the same source checkout. The installer retains staged files and operation history for inspection.
 
 Upgrades build a staged release before stopping the Hub, preserve `/etc/selfhost-nas/config.yaml` and `.env`, and retain the previous application directory. Failed startup checks attempt to restore the previous application and systemd units. OS package changes are not rolled back. Do not upgrade while a mirror backup is running. See [reliability and release checks](docs/RELIABILITY.md) before using an upgrade with irreplaceable data.
 

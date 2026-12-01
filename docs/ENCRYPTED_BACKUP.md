@@ -42,6 +42,11 @@ and [smbpasswd file format](https://devel.samba.org/samba/docs/current/man-html/
 
 The external-backup flow now defaults to an encrypted, fresh local Restic repository. The existing plaintext format remains an explicit legacy/export option. An encrypted backup requires a physically separate destination disk from the OS and every selected source, a fresh destination name, an offline/stable source proposal, a repeated passphrase and acknowledgement that a separate safe copy of that passphrase is needed.
 
+1. Mount the independent backup disk in **Storage**.
+2. In **Services**, stop Samba, the Immich server, and FileBrowser if they are running. Leave Immich's PostgreSQL database running for a full backup.
+3. In **Backups → External backup and recovery**, choose a destination and check size and readiness. For a full Immich backup, confirm that the preview lists the media and database dump.
+4. Enter and confirm the encryption passphrase, save it away from the NAS, and confirm the job. Keep writers stopped until the operation finishes. Use **Services** to start them again after the dashboard confirms completion.
+
 The repository uses Restic format 2 with Restic 0.14 or newer. The passphrase is supplied only through the child process environment; it is not placed in command arguments, operation results, application configuration or plaintext files beside the repository. The browser clears it after a successful start and does not put it in local storage. Python/OS memory and swap are not guaranteed to be zeroized. Use trusted HTTPS for credentials/passphrases in transit; encryption of a repository does not itself encrypt an HTTP management connection.
 
 Original media/files are read directly into Restic. No plaintext media bundle is first written onto the external disk. Small control-file copies and a logical PostgreSQL dump, when enabled, are staged privately on the OS/state filesystem with capacity checks. Successful backup removes that unique staging folder; failure retains it privately for diagnosis and must not be treated as a verified backup. The OS/state disk is not encrypted by this feature.
@@ -67,3 +72,19 @@ Debian's distribution Restic 0.14 reports a shortened snapshot ID after backup. 
 If a mutation response is lost or unreadable, the UI says the outcome is unknown and directs the owner to operation status/history instead of retrying automatically. External-backup confirmation closes, its old preview is discarded and passphrase inputs are cleared. An actual browser fixture accepted a backup on the owned server, dropped its response and confirmed one submission, visible guidance and a verified server-side completion. This is not general request idempotency across every API.
 
 A subsequent owned-VM drill hard-powered off Ubuntu while an active Restic backup had written encrypted packs for a generated 256 MiB source. After reboot the original SHA-256 matched, the operation was interrupted without a success result, the incomplete repository and destination reuse were refused, and a fresh backup plus staged recovery passed. A separate actual HTTP race accepted one of two simultaneous submissions and refused the other as busy; a delayed replay failed without changing the completed locator and the original repository still verified. These are bounded virtual-machine fault cases, not physical disk/controller failure evidence.
+
+## Combined recovery drill on v1.0.1
+
+The Hub created one verified encrypted bundle on a separate virtual disk. A second Ubuntu VM refused an incorrect passphrase and recovered the 24 authenticated files. The installed mapped-recovery command copied the CloudData, Immich and AppData datasets. The restored Hub config and environment matched their source checksums, and the recovered Hub owner password hash matched the original test password. The active target Hub settings and main Samba passdb kept their original checksums.
+
+Manual activation in separate test services confirmed two Samba logins with their original passwords, matching private file checksums and denied cross-account reads. The Immich PostgreSQL dump was imported before starting the same Immich version in isolation. Both accounts authenticated, photo and video hashes matched, favorites and the shared album survived, and the viewer could not edit the album. This drill used synthetic data, the same Immich version and machine learning disabled. FileBrowser data was copied as part of AppData. Its runtime and accounts were outside this drill.
+
+On the source VM, a normal stop of the pinned Immich container returned exit code 143. The v1.0.1 external backup guard requires exit code zero for an existing stopped container that mounts the selected data, so it blocked the preview. That drill continued after detaching just the verified disposable Immich container while preserving its media bind mount and running PostgreSQL. The original source media and album were verified again after recreating that test container. Full activation of a recovered live host remains a separate operator workflow.
+
+## Standard stop and backup follow-up
+
+The external backup check accepts an exit code of 143 for the pinned, Hub-managed Immich server when its Compose metadata and media bind mount match and Docker reports a completed stop without OOM or an error. It still blocks an active server, a forced stop, and an unverified container that exits with 143. The check is used during backup preview and execution.
+
+On two Ubuntu VMs, the candidate was installed using the regular installer. A Persian browser walkthrough checked the warning while Immich was running, cancelled a stop, then stopped the writers from their main Services cards. PostgreSQL stayed online and the same Immich container stayed in place through a verified encrypted backup. The same services restarted from the dashboard, and their source media and album were still accessible.
+
+The second VM rejected the wrong passphrase and verified all 25 files from that backup. In isolated instances, the two Samba accounts kept their private access boundaries and the two Immich accounts authenticated after importing PostgreSQL. Both media hashes matched and the album viewer still could not edit. Application activation used manual steps with the same Immich version and synthetic data.
