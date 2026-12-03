@@ -55,6 +55,7 @@ export function StoragePage({ onNotify, owner = false }: { onNotify?: (msg: stri
   const [pendingRole, setPendingRole] = useState<{ mp: string; role: "live" | "pc" | "backup" } | null>(null);
   const [pendingPcBackupConfirm, setPendingPcBackupConfirm] = useState<{ mp: string; role: "pc" | "backup" } | null>(null);
   const [busyRole, setBusyRole] = useState(false);
+  const [dialogError, setDialogError] = useState("");
   const [identityConfirmation, setIdentityConfirmation] = useState<string | null>(null);
   const smartCapId = useId();
   const lvmCapId = useId();
@@ -84,7 +85,9 @@ export function StoragePage({ onNotify, owner = false }: { onNotify?: (msg: stri
   }, [anyModalOpen]);
 
   const applyRole = async (mp: string, role: "live" | "pc" | "backup", migrateExisting = false) => {
+    if (busyRole) return;
     setBusyRole(true);
+    setDialogError("");
     try {
       const r = await apiFetch<{ message: string }>("/api/storage/assign-role", {
         method: "POST",
@@ -95,15 +98,18 @@ export function StoragePage({ onNotify, owner = false }: { onNotify?: (msg: stri
       setPendingPcBackupConfirm(null);
       load(true);
     } catch (ex) {
-      onNotify?.(ex instanceof Error ? ex.message : "Failed to update storage role");
+      const message = ex instanceof Error ? ex.message : (lang === "fa" ? "تغییر نقش دیسک ناموفق بود." : "Failed to update storage role.");
+      if (pendingRole || pendingPcBackupConfirm) setDialogError(message);
+      else onNotify?.(message);
     } finally {
       setBusyRole(false);
     }
   };
 
   const executeEject = async () => {
-    if (!ejectTarget?.mountpoint) return;
+    if (!ejectTarget?.mountpoint || ejectBusy) return;
     setEjectBusy(true);
+    setDialogError("");
     try {
       const r = await apiFetch<{ message: string }>("/api/storage/unmount-partition", {
         method: "POST",
@@ -113,27 +119,28 @@ export function StoragePage({ onNotify, owner = false }: { onNotify?: (msg: stri
       setEjectTarget(null);
       load(true);
     } catch (ex) {
-      onNotify?.(ex instanceof Error ? ex.message : "Failed to eject partition");
+      setDialogError(ex instanceof Error ? ex.message : (lang === "fa" ? "جداسازی پارتیشن ناموفق بود." : "Failed to eject partition."));
     } finally {
       setEjectBusy(false);
     }
   };
 
   const confirmIdentities = async () => {
-    if (!identityConfirmation) return;
+    if (!identityConfirmation || busyRole) return;
     setBusyRole(true);
+    setDialogError("");
     try {
       await apiFetch("/api/storage/confirm-identities", {
         method: "POST",
         body: JSON.stringify({ version: identityConfirmation }),
       });
       onNotify?.(lang === "fa" ? "شناسهٔ دیسک‌ها ثبت شد. وضعیت سرویس‌ها را بررسی کنید." : "Disk identities saved. Review service status.");
-    } catch (error) {
-      onNotify?.(error instanceof Error ? error.message : String(error));
-    } finally {
       setIdentityConfirmation(null);
-      setBusyRole(false);
       load(true);
+    } catch (error) {
+      setDialogError(error instanceof Error ? error.message : String(error));
+    } finally {
+      setBusyRole(false);
     }
   };
 
@@ -195,8 +202,11 @@ export function StoragePage({ onNotify, owner = false }: { onNotify?: (msg: stri
           <ul>{data.identity_review?.disks.map(disk => (
             <li key={disk.role}><span className="mono ltr">{disk.path}</span>{" · "}{disk.identity ? <span className="mono ltr">{disk.identity.fstype} UUID {disk.identity.uuid}</span> : (lang === "fa" ? "دیسک در دسترس نیست" : "Disk unavailable")}</li>
           ))}</ul>
-          {owner && <button type="button" className="btn btn-primary" disabled={!data.identity_review?.version || busyRole} onClick={() => setIdentityConfirmation(data.identity_review?.version ?? null)}>{lang === "fa" ? "بررسی و تأیید دیسک‌ها" : "Review and confirm disks"}</button>}
-          <ConfirmModal open={Boolean(identityConfirmation)} requireSecondStep busy={busyRole}
+          {owner && <button type="button" className="btn btn-primary" disabled={!data.identity_review?.version || busyRole} onClick={() => {
+            setDialogError("");
+            setIdentityConfirmation(data.identity_review?.version ?? null);
+          }}>{lang === "fa" ? "بررسی و تأیید دیسک‌ها" : "Review and confirm disks"}</button>}
+          <ConfirmModal open={Boolean(identityConfirmation)} requireSecondStep busy={busyRole} error={dialogError}
             title={lang === "fa" ? "تأیید دیسک‌های اصلی" : "Confirm the original disks"}
             message={lang === "fa" ? "تأیید کنید شناسه‌های نمایش‌داده‌شده متعلق به دیسک‌های اصلی این نصب هستند." : "Confirm that the displayed identities belong to this installation’s original disks."}
             bullets={data.identity_review?.disks.map(disk => [disk.path, disk.identity?.uuid].filter(Boolean).join(" · "))}
@@ -268,7 +278,7 @@ export function StoragePage({ onNotify, owner = false }: { onNotify?: (msg: stri
                 <StatusBadge kind={m.mounted ? "ok" : "danger"} label={m.mounted ? t.common.healthy : t.common.offline} pulse={m.mounted} />
               </div>
               <span className="field-hint">{explainMountRole(m.role)}</span>
-              <ProgressBar pct={m.pct} />
+              <ProgressBar pct={m.pct} label={m.label} />
               <div className="stat-meta num">
                 <span className="ltr">{m.used_h} / {m.total_h} · Free {m.free_h}</span>
               </div>
@@ -368,14 +378,19 @@ export function StoragePage({ onNotify, owner = false }: { onNotify?: (msg: stri
             rolesLocked={!editUnlocked || !owner}
             onAssignRole={(mp, role) => {
               if (role === "live" && mp !== data.assigned_roles?.live_path) {
+                setDialogError("");
                 setPendingRole({ mp, role });
               } else if (role === "pc" || role === "backup") {
+                setDialogError("");
                 setPendingPcBackupConfirm({ mp, role });
               }
             }}
             onRequestMount={owner ? (vol) => setMountTarget(vol) : undefined}
             onPrepareRaw={owner ? (drv) => setRawTarget(drv) : undefined}
-            onEject={owner ? (vol) => setEjectTarget(vol) : undefined}
+            onEject={owner ? (vol) => {
+              setDialogError("");
+              setEjectTarget(vol);
+            } : undefined}
           />
         </section>
 
@@ -474,6 +489,8 @@ export function StoragePage({ onNotify, owner = false }: { onNotify?: (msg: stri
         icon={<AlertTriangle size={18} />}
         title={data.live_pool_data?.has_data ? t.storage.migrateTitle : t.storage.assignLive}
         subtitle={lang === "fa" ? "انتخاب نحوه انتقال اطلاعات فضای اصلی" : "Live Pool Migration"}
+        busy={busyRole}
+        error={dialogError}
         onClose={() => !busyRole && setPendingRole(null)}
         closeLabel={t.common.close}
         footer={
@@ -557,6 +574,7 @@ export function StoragePage({ onNotify, owner = false }: { onNotify?: (msg: stri
         danger={true}
         requireSecondStep={true}
         busy={busyRole}
+        error={dialogError}
         onCancel={() => setPendingPcBackupConfirm(null)}
         onConfirm={() => {
           if (pendingPcBackupConfirm) {
@@ -584,6 +602,7 @@ export function StoragePage({ onNotify, owner = false }: { onNotify?: (msg: stri
         danger
         requireSecondStep
         busy={ejectBusy}
+        error={dialogError}
         onCancel={() => setEjectTarget(null)}
         onConfirm={executeEject}
       />

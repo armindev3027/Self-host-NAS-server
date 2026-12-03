@@ -57,6 +57,7 @@ export function SambaUserModal({
 
   const onSubmit = async (e: FormEvent) => {
     e.preventDefault();
+    if (busy || !open) return;
     setBusy(true);
     setErr("");
     try {
@@ -108,142 +109,145 @@ export function SambaUserModal({
       icon={<UserPlus size={18} />}
       title={modalTitle}
       onClose={onClose}
+      busy={busy}
+      error={err}
       closeLabel={t.common.close}
       footer={
         <>
           <button type="button" className="btn" onClick={onClose} disabled={busy}>{t.common.cancel}</button>
-          <button type="submit" form={formId} className="btn btn-primary" disabled={busy || syncFb && !resetWeb2fa}>{t.common.save}</button>
+          <button type="submit" form={formId} className="btn btn-primary" disabled={busy || syncFb && !resetWeb2fa}>{busy ? t.common.loading : t.common.save}</button>
         </>
       }
     >
-      <form id={formId} onSubmit={onSubmit} style={{ display: "flex", flexDirection: "column", gap: "0.9rem" }}>
-        {mode === "create" && (
-          <div className="field">
-            <label htmlFor="smb-u">{t.auth.username}</label>
-            <span id="smb-u-hint" className="field-hint ltr">2–25 lowercase letters, digits, _ or -</span>
-            <input
-              id="smb-u"
-              dir="ltr"
-              className="input mono"
-              required
-              pattern="[a-z][a-z0-9_\-]{1,24}"
-              autoComplete="off"
-              autoCorrect="off"
-              autoCapitalize="none"
-              spellCheck={false}
-              aria-describedby="smb-u-hint"
-              value={username}
-              onChange={(e) => setUsername(e.target.value)}
-            />
-            <span className="error-msg">Start with a lowercase letter (2–25 chars, e.g. sara).</span>
-          </div>
-        )}
-
-        {(mode === "create" || mode === "password") && (
-          <div className="field">
-            <label htmlFor="smb-p">{t.auth.password}</label>
-            <span id="smb-p-hint" className="field-hint">{t.auth.minLen}</span>
-            <div className="pass-wrap">
+      <form id={formId} onSubmit={onSubmit}>
+        <fieldset className="dialog-fields" disabled={busy}>
+          {mode === "create" && (
+            <div className="field">
+              <label htmlFor="smb-u">{t.auth.username}</label>
+              <span id="smb-u-hint" className="field-hint ltr">2–25 lowercase letters, digits, _ or -</span>
               <input
-                id="smb-p"
-                type={showPass ? "text" : "password"}
-                className="input"
+                id="smb-u"
+                dir="ltr"
+                className="input mono"
                 required
-                minLength={12}
-                autoComplete="new-password"
-                aria-describedby="smb-p-hint"
-                value={password}
-                onChange={(e) => setPassword(e.target.value)}
+                pattern="[a-z][a-z0-9_\-]{1,24}"
+                autoComplete="off"
+                autoCorrect="off"
+                autoCapitalize="none"
+                spellCheck={false}
+                aria-describedby="smb-u-hint"
+                value={username}
+                onChange={(e) => setUsername(e.target.value)}
               />
-              <button
-                type="button"
-                className="pass-eye"
-                aria-pressed={showPass}
-                aria-label={showPass ? "Hide password" : "Show password"}
-                onClick={() => setShowPass((v) => !v)}
-              >
-                {showPass ? <EyeOff size={16} aria-hidden="true" /> : <Eye size={16} aria-hidden="true" />}
-              </button>
+              <span className="error-msg">Start with a lowercase letter (2–25 chars, e.g. sara).</span>
             </div>
-          </div>
-        )}
+          )}
+
+          {(mode === "create" || mode === "password") && (
+            <div className="field">
+              <label htmlFor="smb-p">{t.auth.password}</label>
+              <span id="smb-p-hint" className="field-hint">{t.auth.minLen}</span>
+              <div className="pass-wrap">
+                <input
+                  id="smb-p"
+                  type={showPass ? "text" : "password"}
+                  className="input"
+                  required
+                  minLength={12}
+                  autoComplete="new-password"
+                  aria-describedby="smb-p-hint"
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                />
+                <button
+                  type="button"
+                  className="pass-eye"
+                  aria-pressed={showPass}
+                  aria-label={showPass ? "Hide password" : "Show password"}
+                  onClick={() => setShowPass((v) => !v)}
+                >
+                  {showPass ? <EyeOff size={16} aria-hidden="true" /> : <Eye size={16} aria-hidden="true" />}
+                </button>
+              </div>
+            </div>
+          )}
 
 
 
-        {(mode === "create" || mode === "access") && (
-          <fieldset style={{ border: "1px solid var(--border-hairline)", borderRadius: "var(--radius-sm)", padding: "0.75rem" }}>
-            <legend style={{ paddingInline: "0.4rem", fontSize: "0.82rem", fontWeight: 600 }}>
-              {mode === "access"
-                ? lang === "fa"
-                  ? "انتخاب پوشه‌ها"
-                  : "Select Folders"
-                : lang === "fa"
-                  ? "انتخاب پوشه‌های مجاز در شبکه"
-                  : "Allowed Network Folders"}
-            </legend>
-            {mode === "access" && <p className="field-hint" style={{ marginBlockEnd: "0.6rem" }}>{t.shares.accessModalHint}</p>}
-            <div style={{ display: "flex", flexDirection: "column", gap: "0.5rem" }}>
-              {mode === "create" && (
-                <label style={{ display: "flex", alignItems: "center", gap: "0.5rem", paddingBlockEnd: "0.35rem", borderBottom: "1px solid var(--border-hairline)" }}>
-                  <input type="checkbox" checked={createPriv} onChange={(e) => setCreatePriv(e.target.checked)} />
-                  <span>
-                    {lang === "fa"
-                      ? "ساخت پوشه اختصاصی شخصی فقط برای همین کاربر"
-                      : "Create private personal folder & SMB share for this user"}
-                  </span>
-                </label>
-              )}
+          {(mode === "create" || mode === "access") && (
+            <fieldset style={{ border: "1px solid var(--border-hairline)", borderRadius: "var(--radius-sm)", padding: "0.75rem" }}>
+              <legend style={{ paddingInline: "0.4rem", fontSize: "0.82rem", fontWeight: 600 }}>
+                {mode === "access"
+                  ? lang === "fa"
+                    ? "انتخاب پوشه‌ها"
+                    : "Select Folders"
+                  : lang === "fa"
+                    ? "انتخاب پوشه‌های مجاز در شبکه"
+                    : "Allowed Network Folders"}
+              </legend>
+              {mode === "access" && <p className="field-hint" style={{ marginBlockEnd: "0.6rem" }}>{t.shares.accessModalHint}</p>}
+              <div style={{ display: "flex", flexDirection: "column", gap: "0.5rem" }}>
+                {mode === "create" && (
+                  <label style={{ display: "flex", alignItems: "center", gap: "0.5rem", paddingBlockEnd: "0.35rem", borderBottom: "1px solid var(--border-hairline)" }}>
+                    <input type="checkbox" checked={createPriv} onChange={(e) => setCreatePriv(e.target.checked)} />
+                    <span>
+                      {lang === "fa"
+                        ? "ساخت پوشه اختصاصی شخصی فقط برای همین کاربر"
+                        : "Create private personal folder & SMB share for this user"}
+                    </span>
+                  </label>
+                )}
 
-              {existingShares.length > 0 && (
-                <div style={{ display: "flex", flexDirection: "column", gap: "0.45rem" }}>
-                  {existingShares.map((s) => (
-                    <label
-                      key={s.name}
-                      style={{
-                        display: "flex",
-                        alignItems: "center",
-                        justifyContent: "space-between",
-                        gap: "0.5rem",
-                        padding: "0.4rem 0.55rem",
-                        borderRadius: "var(--radius-sm)",
-                        background: shareNames.includes(s.name) ? "var(--accent-soft)" : "var(--bg-subtle)",
-                      }}
-                    >
-                      <span style={{ display: "flex", alignItems: "center", gap: "0.5rem", minWidth: 0 }}>
-                        <input
-                          type="checkbox"
-                          checked={shareNames.includes(s.name)}
-                          onChange={() => toggleShare(s.name)}
-                        />
-                        <span style={{ display: "flex", flexDirection: "column", minWidth: 0 }}>
-                          <strong className="mono ltr" style={{ fontSize: "0.84rem" }}>{s.name}</strong>
-                          <span className="field-hint ltr" style={{ fontSize: "0.72rem" }}>
-                            {s.description || s.path}
+                {existingShares.length > 0 && (
+                  <div style={{ display: "flex", flexDirection: "column", gap: "0.45rem" }}>
+                    {existingShares.map((s) => (
+                      <label
+                        key={s.name}
+                        style={{
+                          display: "flex",
+                          alignItems: "center",
+                          justifyContent: "space-between",
+                          gap: "0.5rem",
+                          padding: "0.4rem 0.55rem",
+                          borderRadius: "var(--radius-sm)",
+                          background: shareNames.includes(s.name) ? "var(--accent-soft)" : "var(--bg-subtle)",
+                        }}
+                      >
+                        <span style={{ display: "flex", alignItems: "center", gap: "0.5rem", minWidth: 0 }}>
+                          <input
+                            type="checkbox"
+                            checked={shareNames.includes(s.name)}
+                            onChange={() => toggleShare(s.name)}
+                          />
+                          <span style={{ display: "flex", flexDirection: "column", minWidth: 0 }}>
+                            <strong className="mono ltr" style={{ fontSize: "0.84rem" }}>{s.name}</strong>
+                            <span className="field-hint ltr" style={{ fontSize: "0.72rem" }}>
+                              {s.description || s.path}
+                            </span>
                           </span>
                         </span>
-                      </span>
-                      <StatusBadge kind={s.read_only ? "warn" : "info"} label={s.read_only ? t.shares.readOnly : t.shares.readWrite} />
-                    </label>
-                  ))}
-                </div>
-              )}
-            </div>
-          </fieldset>
-        )}
+                        <StatusBadge kind={s.read_only ? "warn" : "info"} label={s.read_only ? t.shares.readOnly : t.shares.readWrite} />
+                      </label>
+                    ))}
+                  </div>
+                )}
+              </div>
+            </fieldset>
+          )}
 
-        {(mode === "create" || mode === "password") && (
-          <label style={{ display: "flex", alignItems: "center", gap: "0.5rem" }}>
-            <input type="checkbox" checked={syncFb} onChange={(e) => setSyncFb(e.target.checked)} />
-            <span style={{ fontSize: "0.84rem" }}>{t.shares.syncFbLabel}</span>
-          </label>
-        )}
+          {(mode === "create" || mode === "password") && (
+            <label style={{ display: "flex", alignItems: "center", gap: "0.5rem" }}>
+              <input type="checkbox" checked={syncFb} onChange={(e) => setSyncFb(e.target.checked)} />
+              <span style={{ fontSize: "0.84rem" }}>{t.shares.syncFbLabel}</span>
+            </label>
+          )}
 
-        {syncFb && (mode === "create" || mode === "password") && <label>
-          <input type="checkbox" checked={resetWeb2fa} onChange={e => setResetWeb2fa(e.target.checked)} />
-          {lang === "fa" ? "تأیید می‌کنم بازیابی حساب مالک، ورود دومرحله‌ای FileBrowser را بازنشانی می‌کند؛ برای تغییر معمول رمز از تنظیمات FileBrowser استفاده می‌کنم." : "I confirm owner account recovery resets FileBrowser two-factor authentication. For an ordinary password change, use FileBrowser Settings."}
-        </label>}
+          {syncFb && (mode === "create" || mode === "password") && <label>
+            <input type="checkbox" checked={resetWeb2fa} onChange={e => setResetWeb2fa(e.target.checked)} />
+            {lang === "fa" ? "تأیید می‌کنم بازیابی حساب مالک، ورود دومرحله‌ای FileBrowser را بازنشانی می‌کند؛ برای تغییر معمول رمز از تنظیمات FileBrowser استفاده می‌کنم." : "I confirm owner account recovery resets FileBrowser two-factor authentication. For an ordinary password change, use FileBrowser Settings."}
+          </label>}
 
-        {err && <div className="badge badge-danger">{err}</div>}
+        </fieldset>
       </form>
     </DialogModal>
   );

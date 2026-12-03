@@ -68,9 +68,9 @@ export function ProtectedAreas({ owner, onChanged }: { owner: boolean; onChanged
     {owner && <button type="button" className="btn" disabled={busy || !loaded} onClick={() => void browse()}>{fa ? "انتخاب فایل یا پوشه برای حفظ‌کردن" : "Choose data to preserve"}</button>}
     {error && <button type="button" className="btn btn-sm" onClick={() => void load()}>{fa ? "دریافت دوباره وضعیت" : "Reload status"}</button>}
     {!owner && <p className="field-hint">{fa ? "انتخاب و تغییر این محدوده‌ها با مالک اصلی است." : "Only the owner can change these areas."}</p>}
-    <DialogModal open={browser !== null} title={fa ? "انتخاب اطلاعات قبلی" : "Choose previous data"} closeLabel={fa ? "بستن" : "Close"}
+    <DialogModal open={browser !== null} title={fa ? "انتخاب اطلاعات قبلی" : "Choose previous data"} closeLabel={fa ? "بستن" : "Close"} busy={busy} error={error}
       onClose={() => { if (!busy) setBrowser(null); }} footer={<button type="button" className="btn btn-primary" disabled={busy || !selected || !label.trim()} onClick={() => void protect()}>{busy ? (fa ? "در حال بررسی…" : "Checking…") : (fa ? "حفظ این محدوده" : "Protect this area")}</button>}>
-      {error && <p role="alert">{error}</p>}
+      <div className="folder-picker">
       <label htmlFor={`${inputId}-root`}>{fa ? "فضای ذخیره‌سازی" : "Storage location"}</label>
       <select id={`${inputId}-root`} className="input" value="" disabled={busy} onChange={e => { if (e.target.value) void browse(e.target.value); }}>
         <option value="">{fa ? "یک فضا انتخاب کنید" : "Choose a location"}</option>
@@ -87,8 +87,9 @@ export function ProtectedAreas({ owner, onChanged }: { owner: boolean; onChanged
         <label htmlFor={`${inputId}-label`}>{fa ? "نام قابل تشخیص" : "A recognizable name"}</label>
         <input id={`${inputId}-label`} className="input" maxLength={64} value={label} disabled={busy} onChange={e => setLabel(e.target.value)} />
       </>}
+      </div>
     </DialogModal>
-    <ConfirmModal open={remove !== null} danger={false} requireSecondStep busy={busy}
+    <ConfirmModal open={remove !== null} danger={false} requireSecondStep busy={busy} error={error}
       title={fa ? "برداشتن حفاظت این محدوده" : "Remove protection from this area"}
       message={fa ? "فایل‌ها پاک یا جابه‌جا نمی‌شوند. پس از برداشتن حفاظت، برنامه می‌تواند در صورت انتخاب این مسیر از آن استفاده کند." : "Files will not be deleted or moved. After removing protection, the Hub can use this path if you assign it."}
       bullets={remove ? [remove.label, remove.path] : []} confirmLabel={fa ? "برداشتن حفاظت" : "Remove protection"}

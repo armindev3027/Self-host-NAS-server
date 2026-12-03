@@ -52,6 +52,7 @@ export function OperationStatus({ owner }: { owner: boolean }) {
   const [error, setError] = useState("");
   const [review, setReview] = useState<Operation | null>(null);
   const [saving, setSaving] = useState(false);
+  const [reviewError, setReviewError] = useState("");
   const name = (kind: string) => names[kind]?.[fa ? 0 : 1] || (fa ? "عملیات سیستم" : "System operation");
   const statuses = {
     running: fa ? "در حال انجام" : "In progress",
@@ -91,8 +92,9 @@ export function OperationStatus({ owner }: { owner: boolean }) {
   }, []);
 
   const acknowledge = async () => {
-    if (!review) return;
+    if (!review || saving) return;
     setSaving(true);
+    setReviewError("");
     try {
       await apiFetch(`/api/operations/${encodeURIComponent(review.id)}/acknowledge`, {
         method: "POST", body: JSON.stringify({ confirmed: true }),
@@ -100,7 +102,7 @@ export function OperationStatus({ owner }: { owner: boolean }) {
       setReview(null);
       await load();
     } catch (e) {
-      setError(e instanceof Error ? e.message : "Review could not be saved");
+      setReviewError(e instanceof Error ? e.message : (fa ? "ثبت بررسی ناموفق بود." : "Review could not be saved."));
     } finally { setSaving(false); }
   };
 
@@ -133,7 +135,10 @@ export function OperationStatus({ owner }: { owner: boolean }) {
     </p>}
     {history?.needs_review.map((item) => <div key={item.id} role="alert">
       <p>{name(item.kind)}: {statuses.interrupted}. {fa ? "برای محافظت از اطلاعات، تغییرات جدید موقتاً متوقف شده‌اند." : "New changes are temporarily blocked to protect your data."}</p>
-      {owner ? <button type="button" className="btn" onClick={() => setReview(item)}>{fa ? "بررسی عملیات نیمه‌تمام" : "Review interrupted operation"}</button> : <p>{fa ? "مالک اصلی باید وضعیت را بررسی کند." : "The owner must review this operation."}</p>}
+      {owner ? <button type="button" className="btn" onClick={() => {
+        setReviewError("");
+        setReview(item);
+      }}>{fa ? "بررسی عملیات نیمه‌تمام" : "Review interrupted operation"}</button> : <p>{fa ? "مالک اصلی باید وضعیت را بررسی کند." : "The owner must review this operation."}</p>}
     </div>)}
     {history?.items[0]?.status === "failed" && <p role="alert">{fa ? "آخرین عملیات ناموفق بود؛ جزئیات در گزارش ثبت شده است." : "The latest operation failed; details are recorded in the history."}</p>}
     {!!history?.items.length && <details>
@@ -143,7 +148,7 @@ export function OperationStatus({ owner }: { owner: boolean }) {
         {item.error && <p>{item.error}</p>}
       </li>)}</ul>
     </details>}
-    <ConfirmModal open={review !== null} danger={false} requireSecondStep busy={saving}
+    <ConfirmModal open={review !== null} danger={false} requireSecondStep busy={saving} error={reviewError}
       title={fa ? "بررسی عملیات نیمه‌تمام" : "Review interrupted operation"}
       message={fa ? "اتصال دیسک‌ها و نتیجه عملیات قبلی را بررسی کنید. این تأیید فقط اجازه شروع کارهای جدید را می‌دهد؛ عملیات قبلی تکرار نمی‌شود و موفق اعلام نمی‌شود." : "Check disk connections and the previous operation's outcome. This acknowledgement only allows new work; it does not retry the old operation or mark it successful."}
       bullets={review ? [name(review.kind), review.error || statuses.interrupted] : []}

@@ -28,6 +28,8 @@ interface SharesPayload {
 }
 
 type SharesTab = "users" | "shares" | "guide";
+const NO_USERS: SambaUserItem[] = [];
+const NO_SHARE_LOCATIONS: ShareLocationOption[] = [];
 
 export function SharesPage({ onNotify, owner = false }: { onNotify?: (msg: string) => void; owner?: boolean }) {
   const { lang, t } = useI18n();
@@ -42,6 +44,7 @@ export function SharesPage({ onNotify, owner = false }: { onNotify?: (msg: strin
   const [userModalTarget, setUserModalTarget] = useState<SambaUserItem | null>(null);
   const [pendingDelete, setPendingDelete] = useState<{ kind: "share" | "user"; name: string } | null>(null);
   const [deleting, setDeleting] = useState(false);
+  const [deleteError, setDeleteError] = useState("");
   const [quickConnectOpen, setQuickConnectOpen] = useState(false);
   const connCap = useId();
 
@@ -76,8 +79,9 @@ export function SharesPage({ onNotify, owner = false }: { onNotify?: (msg: strin
   };
 
   const executePendingDelete = async () => {
-    if (!pendingDelete) return;
+    if (!pendingDelete || deleting) return;
     setDeleting(true);
+    setDeleteError("");
     try {
       const url =
         pendingDelete.kind === "share"
@@ -88,7 +92,7 @@ export function SharesPage({ onNotify, owner = false }: { onNotify?: (msg: strin
       setPendingDelete(null);
       load();
     } catch (ex) {
-      onNotify?.(ex instanceof Error ? ex.message : "Delete failed");
+      setDeleteError(ex instanceof Error ? ex.message : (lang === "fa" ? "حذف ناموفق بود." : "Delete failed."));
     } finally {
       setDeleting(false);
     }
@@ -105,7 +109,7 @@ export function SharesPage({ onNotify, owner = false }: { onNotify?: (msg: strin
     );
   }
 
-  const users = data.users ?? [];
+  const users = data.users ?? NO_USERS;
   const immichUsers = data.immich_users ?? [];
   const defaultShareRoot = data.shares[0]?.path ? data.shares[0].path.split("/").slice(0, 3).join("/") : "/mnt/disk1";
 
@@ -477,7 +481,7 @@ export function SharesPage({ onNotify, owner = false }: { onNotify?: (msg: strin
         open={shareModalOpen}
         editing={editingShare}
         allUsers={users}
-        shareLocations={data.share_locations ?? []}
+        shareLocations={data.share_locations ?? NO_SHARE_LOCATIONS}
         defaultBasePath={defaultShareRoot}
         onClose={() => setShareModalOpen(false)}
         onSaved={(msg) => {
@@ -504,7 +508,11 @@ export function SharesPage({ onNotify, owner = false }: { onNotify?: (msg: strin
         message={`${pendingDelete?.name ?? ""}: ${pendingDelete?.kind === "share" ? t.shares.confirmDeleteShareMsg : t.shares.confirmDeleteUserMsg}`}
         confirmLabel={pendingDelete?.kind === "share" ? t.shares.deleteShareBtn : t.shares.revokeUserBtn}
         busy={deleting}
-        onCancel={() => setPendingDelete(null)}
+        error={deleteError}
+        onCancel={() => {
+          setPendingDelete(null);
+          setDeleteError("");
+        }}
         onConfirm={executePendingDelete}
       />
 
@@ -514,7 +522,7 @@ export function SharesPage({ onNotify, owner = false }: { onNotify?: (msg: strin
         hostIp={data.host_ip}
         immichUrl={data.immich_url}
         webFilesUrl={data.web_files_url}
-        shares={data.shares.map((s) => ({ name: s.name, unc: s.unc }))}
+        shares={data.samba_enabled ? data.shares : []}
       />
     </>
   );

@@ -38,7 +38,7 @@ print(json.dumps({'url':'http://127.0.0.1:'+str(v['http_port']),'account':accoun
     await menu.click();
     if(await menu.getAttribute('aria-expanded')!=='true')throw Error('Mobile menu did not open');
     const loaded=page.waitForResponse(response=>response.url().endsWith(endpoint)&&response.status()===200,{timeout:60000});
-    await page.locator('nav[aria-label=Primary]').getByRole('button',{name,exact:true}).click();
+    await page.locator('#hub-navigation').getByRole('button',{name,exact:true}).click();
     await loaded;await page.locator('main h1').waitFor();
     await page.waitForTimeout(200);
     if(await menu.getAttribute('aria-expanded')!=='false')throw Error('Navigation did not close the mobile menu');

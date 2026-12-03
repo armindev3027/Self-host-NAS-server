@@ -1,5 +1,5 @@
 import { ArrowDownToLine, Download, FileText, Layers, Lock, Play, RefreshCw, RotateCw, ShieldAlert, Sparkles, Square } from "lucide-react";
-import { useEffect, useId, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { apiFetch } from "../api/client";
 import type { ContainerInfo, DeployStatus, SystemUnit } from "../api/types";
 import { ConfirmModal } from "../components/ConfirmModal";
@@ -67,8 +67,12 @@ export function ServicesPage({ onNotify, owner = false, onOpenUpdates }: {
   const [logQuery, setLogQuery] = useState("");
   const [logErrorsOnly, setLogErrorsOnly] = useState(false);
   const [logOpen, setLogOpen] = useState(false);
+  const [logLoading, setLogLoading] = useState(false);
+  const [logError, setLogError] = useState("");
+  const logRequest = useRef(0);
   const [pendingStop, setPendingStop] = useState<{ kind: "container" | "unit"; name: string } | null>(null);
   const [stopping, setStopping] = useState(false);
+  const [stopError, setStopError] = useState("");
   const dockerCap = useId();
   const sysCap = useId();
 
@@ -102,52 +106,44 @@ export function ServicesPage({ onNotify, owner = false, onOpenUpdates }: {
     return () => window.clearInterval(id);
   }, [deploy?.running, logOpen, pendingStop]);
 
-  const actContainer = async (name: string, action: "start" | "stop" | "restart") => {
+  const runServiceAction = async (kind: "container" | "unit", name: string, action: "start" | "stop" | "restart") => {
+    const r = await apiFetch<{ message: string }>(`/api/services/${kind}/${encodeURIComponent(name)}/${action}`, { method: "POST" });
+    onNotify(r.message);
+    load();
+  };
+
+  const actService = async (kind: "container" | "unit", name: string, action: "start" | "stop" | "restart") => {
     try {
-      const r = await apiFetch<{ message: string }>(`/api/services/container/${encodeURIComponent(name)}/${action}`, { method: "POST" });
-      onNotify(r.message);
-      load();
+      await runServiceAction(kind, name, action);
     } catch (e) {
       onNotify(e instanceof Error ? e.message : "Action failed");
     }
   };
 
-  const actUnit = async (unit: string, action: "start" | "stop" | "restart") => {
+  const openLogs = async (kind: "container" | "unit", name: string) => {
+    const request = ++logRequest.current;
+    setLogTitle(`${kind === "container" ? t.services.logsTitle : t.services.hostJournalBtn}: ${name}`);
+    setLogLines([]);
+    setLogQuery("");
+    setLogErrorsOnly(false);
+    setLogError("");
+    setLogLoading(true);
+    setLogOpen(true);
     try {
-      const r = await apiFetch<{ message: string }>(`/api/services/unit/${encodeURIComponent(unit)}/${action}`, { method: "POST" });
-      onNotify(r.message);
-      load();
+      const target = encodeURIComponent(name);
+      const url = kind === "container" ? `/api/services/container/${target}/logs?lines=250` : `/api/system/logs?unit=${target}&lines=160`;
+      const r = await apiFetch<{ lines: string[] }>(url);
+      if (request === logRequest.current) setLogLines(r.lines);
     } catch (e) {
-      onNotify(e instanceof Error ? e.message : "Action failed");
+      if (request === logRequest.current) setLogError(e instanceof Error ? e.message : (lang === "fa" ? "دریافت گزارش ناموفق بود." : "Could not load the logs."));
+    } finally {
+      if (request === logRequest.current) setLogLoading(false);
     }
   };
 
-  const openContainerLogs = async (name: string) => {
-    setLogTitle(`${t.services.logsTitle}: ${name}`);
-    setLogLines([t.common.loading]);
-    setLogQuery("");
-    setLogErrorsOnly(false);
-    setLogOpen(true);
-    try {
-      const r = await apiFetch<{ lines: string[] }>(`/api/services/container/${encodeURIComponent(name)}/logs?lines=250`);
-      setLogLines(r.lines.length ? r.lines : ["(empty)"]);
-    } catch (e) {
-      setLogLines([e instanceof Error ? e.message : "Failed to fetch logs"]);
-    }
-  };
-
-  const openUnitLogs = async (unit: string) => {
-    setLogTitle(`${t.services.hostJournalBtn}: ${unit}`);
-    setLogLines([t.common.loading]);
-    setLogQuery("");
-    setLogErrorsOnly(false);
-    setLogOpen(true);
-    try {
-      const r = await apiFetch<{ lines: string[] }>(`/api/system/logs?unit=${encodeURIComponent(unit)}&lines=160`);
-      setLogLines(r.lines.length ? r.lines : ["(empty)"]);
-    } catch (e) {
-      setLogLines([e instanceof Error ? e.message : "Failed to fetch journal"]);
-    }
+  const closeLogs = () => {
+    logRequest.current++;
+    setLogOpen(false);
   };
 
   const reconcileStacks = async () => {
@@ -220,7 +216,7 @@ export function ServicesPage({ onNotify, owner = false, onOpenUpdates }: {
       present: Boolean(immichC),
       running: immichC?.state === "running",
       healthy: Boolean(immichC?.healthy),
-      onAction: () => immichC && actContainer(immichC.name, immichC.state === "running" ? "restart" : "start"),
+      onAction: () => immichC && actService("container", immichC.name, immichC.state === "running" ? "restart" : "start"),
       onStop: () => immichC && setPendingStop({ kind: "container", name: immichC.name }),
     },
     {
@@ -231,7 +227,7 @@ export function ServicesPage({ onNotify, owner = false, onOpenUpdates }: {
       present: Boolean(fbC),
       running: fbC?.state === "running",
       healthy: Boolean(fbC?.healthy),
-      onAction: () => fbC && actContainer(fbC.name, fbC.state === "running" ? "restart" : "start"),
+      onAction: () => fbC && actService("container", fbC.name, fbC.state === "running" ? "restart" : "start"),
       onStop: () => fbC && setPendingStop({ kind: "container", name: fbC.name }),
     },
     {
@@ -242,7 +238,7 @@ export function ServicesPage({ onNotify, owner = false, onOpenUpdates }: {
       present: Boolean(smbU),
       running: Boolean(smbU?.active),
       healthy: Boolean(smbU?.active),
-      onAction: () => smbU && actUnit(smbU.unit, smbU.active ? "restart" : "start"),
+      onAction: () => smbU && actService("unit", smbU.unit, smbU.active ? "restart" : "start"),
       onStop: () => smbU && setPendingStop({ kind: "unit", name: smbU.unit }),
     },
     {
@@ -255,8 +251,8 @@ export function ServicesPage({ onNotify, owner = false, onOpenUpdates }: {
       healthy: proxyRunning,
       onAction: () =>
         proxyUnit
-          ? actUnit(proxyUnit.unit, proxyUnit.active ? "restart" : "start")
-          : caddy && actContainer(caddy.name, caddy.state === "running" ? "restart" : "start"),
+          ? actService("unit", proxyUnit.unit, proxyUnit.active ? "restart" : "start")
+          : caddy && actService("container", caddy.name, caddy.state === "running" ? "restart" : "start"),
     },
     ...(mirrorU
       ? [
@@ -268,7 +264,7 @@ export function ServicesPage({ onNotify, owner = false, onOpenUpdates }: {
             present: true,
             running: mirrorU.active,
             healthy: mirrorU.active,
-            onAction: () => actUnit(mirrorU.unit, mirrorU.active ? "restart" : "start"),
+            onAction: () => actService("unit", mirrorU.unit, mirrorU.active ? "restart" : "start"),
           },
         ]
       : []),
@@ -321,7 +317,7 @@ export function ServicesPage({ onNotify, owner = false, onOpenUpdates }: {
                 <button
                   type="button"
                   className="btn btn-primary btn-sm"
-                  onClick={() => (proxyUnit ? actUnit(proxyUnit.unit, "start") : caddy && actContainer(caddy.name, "start"))}
+                  onClick={() => (proxyUnit ? actService("unit", proxyUnit.unit, "start") : caddy && actService("container", caddy.name, "start"))}
                 >
                   <Play size={13} aria-hidden="true" /> {t.services.start} Caddy
                 </button>
@@ -475,7 +471,7 @@ export function ServicesPage({ onNotify, owner = false, onOpenUpdates }: {
                                 <span>{lang === "fa" ? "محافظت‌شده" : "Protected"}</span>
                               </span>
                             ) : c.state !== "running" ? (
-                              <button type="button" className="btn btn-sm" onClick={() => actContainer(c.name, "start")}>
+                              <button type="button" className="btn btn-sm" onClick={() => actService("container", c.name, "start")}>
                                 <Play size={13} aria-hidden="true" /> {t.services.start}
                               </button>
                             ) : (
@@ -483,10 +479,10 @@ export function ServicesPage({ onNotify, owner = false, onOpenUpdates }: {
                                 <Square size={13} aria-hidden="true" /> {t.services.stop}
                               </button>
                             )}
-                            <button type="button" className="btn btn-sm" onClick={() => actContainer(c.name, "restart")}>
+                            <button type="button" className="btn btn-sm" onClick={() => actService("container", c.name, "restart")}>
                               <RotateCw size={13} aria-hidden="true" /> {t.services.restart}
                             </button>
-                            <button type="button" className="btn btn-sm" onClick={() => openContainerLogs(c.name)}>
+                            <button type="button" className="btn btn-sm" onClick={() => void openLogs("container", c.name)}>
                               <FileText size={13} aria-hidden="true" /> {t.services.logs}
                             </button>
                           </>
@@ -536,7 +532,7 @@ export function ServicesPage({ onNotify, owner = false, onOpenUpdates }: {
                                 <span>{lang === "fa" ? "محافظت‌شده" : "Protected"}</span>
                               </span>
                             ) : !u.active ? (
-                              <button type="button" className="btn btn-sm" onClick={() => actUnit(u.unit, "start")}>
+                              <button type="button" className="btn btn-sm" onClick={() => actService("unit", u.unit, "start")}>
                                 <Play size={13} aria-hidden="true" /> {t.services.start}
                               </button>
                             ) : (
@@ -544,10 +540,10 @@ export function ServicesPage({ onNotify, owner = false, onOpenUpdates }: {
                                 <Square size={13} aria-hidden="true" /> {t.services.stop}
                               </button>
                             )}
-                            <button type="button" className="btn btn-sm" onClick={() => actUnit(u.unit, "restart")}>
+                            <button type="button" className="btn btn-sm" onClick={() => actService("unit", u.unit, "restart")}>
                               <RotateCw size={13} aria-hidden="true" /> {t.services.restart}
                             </button>
-                            <button type="button" className="btn btn-sm" onClick={() => openUnitLogs(u.unit)}>
+                            <button type="button" className="btn btn-sm" onClick={() => void openLogs("unit", u.unit)}>
                               <FileText size={13} aria-hidden="true" /> {t.services.hostJournalBtn}
                             </button>
                           </>
@@ -568,10 +564,12 @@ export function ServicesPage({ onNotify, owner = false, onOpenUpdates }: {
         size="lg"
         icon={<FileText size={18} />}
         title={logTitle}
-        onClose={() => setLogOpen(false)}
+        dismissOnBackdrop
+        onClose={closeLogs}
+        error={logError}
         closeLabel={t.common.close}
         footer={
-          <button type="button" className="btn" onClick={() => setLogOpen(false)}>
+          <button type="button" className="btn" onClick={closeLogs}>
             {t.common.close}
           </button>
         }
@@ -591,11 +589,15 @@ export function ServicesPage({ onNotify, owner = false, onOpenUpdates }: {
               <input type="checkbox" checked={logErrorsOnly} onChange={(e) => setLogErrorsOnly(e.target.checked)} />
               <span>{t.services.logErrorsOnly}</span>
             </label>
-            <button type="button" className="btn btn-sm" onClick={downloadLog}>
+            <button type="button" className="btn btn-sm" onClick={downloadLog} disabled={logLoading || !filteredLogs.length}>
               <Download size={13} aria-hidden="true" /> {t.services.logDownload}
             </button>
           </div>
-          <pre className="log-box">{filteredLogs.length ? filteredLogs.join("\n") : "(no matching log lines)"}</pre>
+          {logLoading ? (
+            <p className="field-hint" role="status">{t.common.loading}</p>
+          ) : !logError && (
+            <pre className="log-box">{filteredLogs.length ? filteredLogs.join("\n") : (lang === "fa" ? "گزارشی مطابق جست‌وجو پیدا نشد." : "No matching log lines.")}</pre>
+          )}
         </div>
       </DialogModal>
 
@@ -630,17 +632,23 @@ export function ServicesPage({ onNotify, owner = false, onOpenUpdates }: {
         danger
         requireSecondStep
         busy={stopping}
-        onCancel={() => setPendingStop(null)}
-        onConfirm={async () => {
-          if (!pendingStop) return;
-          setStopping(true);
-          if (pendingStop.kind === "unit") {
-            await actUnit(pendingStop.name, "stop");
-          } else {
-            await actContainer(pendingStop.name, "stop");
-          }
-          setStopping(false);
+        error={stopError}
+        onCancel={() => {
           setPendingStop(null);
+          setStopError("");
+        }}
+        onConfirm={async () => {
+          if (!pendingStop || stopping) return;
+          setStopping(true);
+          setStopError("");
+          try {
+            await runServiceAction(pendingStop.kind, pendingStop.name, "stop");
+            setPendingStop(null);
+          } catch (error) {
+            setStopError(error instanceof Error ? error.message : (lang === "fa" ? "توقف سرویس ناموفق بود." : "Could not stop the service."));
+          } finally {
+            setStopping(false);
+          }
         }}
       />
     </>

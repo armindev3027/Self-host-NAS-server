@@ -1,45 +1,30 @@
-import { ArrowUpRight, Check, Copy, Download, FolderOpen, Globe, Laptop, QrCode, Smartphone } from "lucide-react";
-import { useEffect, useMemo, useState } from "react";
-import { apiFetch } from "../api/client";
-import type { SambaShareItem } from "../api/types";
+import { ArrowUpRight, Check, Copy, Download, Globe, Laptop, QrCode, Smartphone } from "lucide-react";
+import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { useI18n } from "../i18n";
 import { copyTextToClipboard } from "../utils/clipboard";
 import { generateQrMatrix } from "../utils/qr";
 import { DialogModal } from "./DialogModal";
 
-function QrSvg({ value, label, size = 118 }: { value: string; label: string; size?: number }) {
+const TABS = [
+  { key: "mobile", icon: Smartphone, en: "Phone", fa: "گوشی" },
+  { key: "windows", icon: Laptop, en: "Windows", fa: "ویندوز" },
+  { key: "browser", icon: Globe, en: "Browser", fa: "مرورگر" },
+] as const;
+
+function QrSvg({ value, label }: { value: string; label: string }) {
   const matrix = useMemo(() => generateQrMatrix(value), [value]);
   if (!matrix) return null;
-  const n = matrix.length;
-  const pad = 2;
-  const view = n + pad * 2;
+  const pad = 4;
+  const view = matrix.length + pad * 2;
   return (
-    <svg
-      width={size}
-      height={size}
-      viewBox={`0 0 ${view} ${view}`}
-      role="img"
-      aria-label={`QR Code: ${label}`}
-      style={{
-        display: "block",
-        background: "#ffffff",
-        borderRadius: "12px",
-        padding: "6px",
-        border: "1px solid var(--border-hairline)",
-        flexShrink: 0,
-      }}
-    >
+    <svg className="connect-qr" viewBox={`0 0 ${view} ${view}`} role="img" aria-label={label} shapeRendering="crispEdges">
       <rect width={view} height={view} fill="#ffffff" />
-      {matrix.map((row, r) =>
-        row.map((dark, c) =>
-          dark ? <rect key={`${r}-${c}`} x={c + pad} y={r + pad} width={1} height={1} fill="#111317" /> : null,
-        ),
-      )}
+      {matrix.map((row, y) => row.map((dark, x) =>
+        dark ? <rect key={`${x}-${y}`} x={x + pad} y={y + pad} width={1} height={1} fill="#111317" /> : null,
+      ))}
     </svg>
   );
 }
-
-type ConnectTab = "mobile" | "windows" | "browser";
 
 export function QuickConnectModal({
   open,
@@ -48,94 +33,116 @@ export function QuickConnectModal({
   mdnsHost,
   immichUrl,
   webFilesUrl,
-  shares,
+  shares = [],
 }: {
   open: boolean;
   onClose: () => void;
   hostIp: string;
   mdnsHost?: string;
-  immichUrl?: string;
+  immichUrl?: string | null;
   webFilesUrl?: string | null;
-  shares?: { name: string; unc: string; description?: string }[];
+  shares?: { name: string; unc: string }[];
 }) {
   const { lang, t } = useI18n();
-  const [tab, setTab] = useState<ConnectTab>("mobile");
-  const [copiedKey, setCopiedKey] = useState("");
-  const [loadedShares, setLoadedShares] = useState<{ name: string; unc: string }[]>([]);
+  const fa = lang === "fa";
+  const id = useId();
+  const [activeTab, setActiveTab] = useState(0);
   const [selectedShare, setSelectedShare] = useState("");
   const [driveLetter, setDriveLetter] = useState("*");
+  const [copied, setCopied] = useState("");
+  const [copyError, setCopyError] = useState("");
+  const copyTimer = useRef<number | undefined>(undefined);
+  const currentShare = shares.find((share) => share.name === selectedShare) ?? shares[0];
+  const dashboardUrl = new URL("/", window.location.origin).href;
+  const lanHost = mdnsHost || hostIp;
+  const lanUrl = lanHost && window.location.protocol === "http:" ? `http://${lanHost}/` : null;
 
-  useEffect(() => {
-    if (!open) return;
-    if (shares && shares.length > 0) {
-      setLoadedShares(shares);
-      setSelectedShare((prev) => (shares.some((s) => s.name === prev) ? prev : shares[0].name));
-      return;
+  useEffect(() => () => window.clearTimeout(copyTimer.current), []);
+
+  const copy = async (value: string) => {
+    window.clearTimeout(copyTimer.current);
+    setCopied("");
+    setCopyError("");
+    if (await copyTextToClipboard(value)) {
+      setCopied(value);
+      copyTimer.current = window.setTimeout(() => setCopied(""), 1800);
+    } else {
+      setCopyError(fa ? "کپی خودکار ناموفق بود. آدرس را انتخاب و دستی کپی کنید." : "Automatic copy failed. Select and copy the address manually.");
     }
-    apiFetch<{ shares?: SambaShareItem[] }>("/api/shares/overview")
-      .then((res) => {
-        if (res.shares && res.shares.length > 0) {
-          const list = res.shares.map((s) => ({ name: s.name, unc: s.unc }));
-          setLoadedShares(list);
-          setSelectedShare((prev) => (list.some((s) => s.name === prev) ? prev : list[0].name));
-        }
-      })
-      .catch(() => undefined);
-  }, [open, shares]);
-
-  const hubIpUrl = `http://${hostIp}/`;
-  const hubMdnsUrl = mdnsHost ? `http://${mdnsHost}/` : hubIpUrl;
-  const immichWebUrl = immichUrl ? immichUrl.replace(/\/+$/, "") : `http://${hostIp}:2283`;
-  const immichApiUrl = `${immichWebUrl}/api`;
-  const filesUrl = webFilesUrl || `http://${hostIp}/files/`;
-
-  const shareList =
-    loadedShares.length > 0
-      ? loadedShares
-      : shares && shares.length > 0
-        ? shares
-        : [{ name: "CloudData", unc: `\\\\${hostIp}\\CloudData` }];
-  const activeShare = shareList.find((s) => s.name === selectedShare) ?? shareList[0];
-  const shareUnc = activeShare.unc;
-
-  const doCopy = (key: string, val: string) => {
-    copyTextToClipboard(val).then((ok) => {
-      if (!ok) return;
-      setCopiedKey(key);
-      window.setTimeout(() => setCopiedKey(""), 1800);
-    });
   };
 
-  const downloadWinBat = () => {
-    const driveTarget = driveLetter === "*" ? "*" : driveLetter.endsWith(":") ? driveLetter : `${driveLetter}:`;
-    const isAuto = driveTarget === "*";
+  const handleTabKey = (event: KeyboardEvent<HTMLDivElement>) => {
+    const direction = fa ? -1 : 1;
+    let next;
+    switch (event.key) {
+      case "ArrowRight": next = (activeTab + direction + TABS.length) % TABS.length; break;
+      case "ArrowLeft": next = (activeTab - direction + TABS.length) % TABS.length; break;
+      case "Home": next = 0; break;
+      case "End": next = TABS.length - 1; break;
+      default: return;
+    }
+    event.preventDefault();
+    setActiveTab(next);
+    event.currentTarget.querySelectorAll<HTMLButtonElement>('[role="tab"]')[next]?.focus();
+  };
+
+  const mapperAvailable = Boolean(currentShare && /^\\\\[A-Za-z0-9._-]+\\[A-Za-z0-9 _.\x24-]+$/.test(currentShare.unc));
+  const downloadMapper = () => {
+    if (!currentShare || !mapperAvailable) return;
     const bat = [
       "@echo off",
-      `echo Connecting to ${shareUnc}...`,
-      isAuto ? "" : `net use ${driveTarget} /delete /y >nul 2>&1`,
-      `net use ${driveTarget} "${shareUnc}" /persistent:yes`,
-      `if %errorlevel%==0 (`,
-      `  echo Connected! Opening Windows Explorer...`,
-      `  explorer.exe "${shareUnc}"`,
-      `) else (`,
-      `  echo.`,
-      `  echo Tip: Opening ${shareUnc} directly — enter your NAS username and password if Windows prompts.`,
-      `  explorer.exe "${shareUnc}"`,
-      `  pause`,
-      `)`,
+      `net use ${driveLetter} "${currentShare.unc}" /persistent:yes`,
+      "if errorlevel 1 (",
+      "  echo Connection failed. Check your credentials or choose another drive letter.",
+      "  pause",
+      "  exit /b 1",
+      ")",
+      `explorer.exe "${currentShare.unc}"`,
       "",
-    ]
-      .filter(Boolean)
-      .join("\r\n");
-    const blob = new Blob([bat], { type: "application/bat" });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement("a");
-    a.href = url;
-    const tag = driveLetter === "*" ? "Auto" : driveLetter[0];
-    a.download = `Connect-${activeShare.name}-${tag}.bat`;
-    a.click();
-    URL.revokeObjectURL(url);
+    ].join("\r\n");
+    const url = URL.createObjectURL(new Blob([bat], { type: "application/bat" }));
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = `Connect-${currentShare.name}.bat`;
+    link.click();
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
   };
+
+  const address = (value: string) => (
+    <div className="connect-address">
+      <code className="mono ltr">{value}</code>
+      <button type="button" className="btn btn-sm" onClick={() => void copy(value)} aria-label={`${t.common.copy} ${value}`}>
+        {copied === value ? <Check size={15} aria-hidden="true" /> : <Copy size={15} aria-hidden="true" />}
+        {copied === value ? t.common.copied : t.common.copy}
+      </button>
+    </div>
+  );
+
+  const linkCard = (title: string, value: string, showOpen = true, extraAddress?: string | null) => (
+    <div className="connect-card">
+      <div className="connect-card-content">
+        <div className="connect-card-head">
+          <h3>{title}</h3>
+          {showOpen && (
+            <a href={value} target="_blank" rel="noreferrer" className="btn btn-sm" aria-label={`${t.common.open} ${title}`}>
+              {t.common.open}<ArrowUpRight size={14} aria-hidden="true" />
+            </a>
+          )}
+        </div>
+        {address(value)}
+        {extraAddress && extraAddress !== value && address(extraAddress)}
+      </div>
+      <QrSvg value={extraAddress || value} label={`QR · ${title}`} />
+    </div>
+  );
+
+  const panel = (index: number) => ({
+    id: `${id}-panel-${index}`,
+    role: "tabpanel",
+    "aria-labelledby": `${id}-tab-${index}`,
+    hidden: activeTab !== index,
+    tabIndex: 0,
+  });
 
   return (
     <DialogModal
@@ -143,256 +150,87 @@ export function QuickConnectModal({
       size="lg"
       icon={<QrCode size={18} />}
       title={t.common.quickConnect}
-      subtitle={
-        lang === "fa"
-          ? "نوع دستگاه خود را انتخاب کنید تا لینک، QR کد یا فایل اتصال همان دستگاه نمایش داده شود"
-          : "Pick a device tab below to get its dedicated link, QR code, or Windows mapper"
-      }
+      subtitle={fa ? "برای دیدن روش اتصال، دستگاه خود را انتخاب کنید." : "Choose how you want to connect to the NAS."}
+      dismissOnBackdrop
       onClose={onClose}
       closeLabel={t.common.close}
-      footer={
-        <button type="button" className="btn" onClick={onClose}>
-          {t.common.close}
-        </button>
-      }
+      error={copyError}
     >
-      <div style={{ display: "flex", flexDirection: "column", gap: "1rem" }}>
-        <div role="tablist" aria-label={t.common.quickConnect} className="tablist">
-          <button type="button" role="tab" aria-selected={tab === "mobile"} onClick={() => setTab("mobile")}>
-            <span style={{ display: "inline-flex", alignItems: "center", gap: "0.4rem" }}>
-              <Smartphone size={14} aria-hidden="true" />
-              <span>{lang === "fa" ? "۱. اپلیکیشن موبایل (گالری)" : "1. Mobile Photo App"}</span>
-            </span>
-          </button>
-          <button type="button" role="tab" aria-selected={tab === "windows"} onClick={() => setTab("windows")}>
-            <span style={{ display: "inline-flex", alignItems: "center", gap: "0.4rem" }}>
-              <Laptop size={14} aria-hidden="true" />
-              <span>{lang === "fa" ? "۲. ویندوز و پوشه شبکه" : "2. Windows PC Drive"}</span>
-            </span>
-          </button>
-          <button type="button" role="tab" aria-selected={tab === "browser"} onClick={() => setTab("browser")}>
-            <span style={{ display: "inline-flex", alignItems: "center", gap: "0.4rem" }}>
-              <Globe size={14} aria-hidden="true" />
-              <span>{lang === "fa" ? "۳. باز کردن در مرورگر" : "3. Web Browser Links"}</span>
-            </span>
-          </button>
+      <div className="connect-layout">
+        <div role="tablist" aria-label={fa ? "روش اتصال" : "Connection method"} className="tablist connect-tabs" onKeyDown={handleTabKey}>
+          {TABS.map(({ key, icon: Icon, en, fa: labelFa }, index) => (
+            <button
+              key={key}
+              id={`${id}-tab-${index}`}
+              type="button"
+              role="tab"
+              aria-selected={activeTab === index}
+              aria-controls={`${id}-panel-${index}`}
+              tabIndex={activeTab === index ? 0 : -1}
+              data-dialog-focus={activeTab === index ? "" : undefined}
+              onClick={() => setActiveTab(index)}
+            >
+              <Icon size={16} aria-hidden="true" /> {fa ? labelFa : en}
+            </button>
+          ))}
         </div>
 
-        {/* TAB 1: MOBILE APP */}
-        <div role="tabpanel" hidden={tab !== "mobile"}>
-          <div style={{ display: "flex", flexDirection: "column", gap: "0.85rem" }}>
-            <div className="step-guide-item">
-              <span className="step-badge">1</span>
-              <div style={{ fontSize: "0.84rem" }}>
-                <strong>{lang === "fa" ? "اپلیکیشن Immich را روی گوشی نصب کنید" : "Install the Immich app on your phone"}</strong>
-                <div className="field-hint">
-                  {lang === "fa"
-                    ? "برای اندروید (Google Play) یا آیفون (App Store) برنامه رایگان Immich را دریافت و باز کنید."
-                    : "Available free on Google Play and Apple App Store."}
-                </div>
-              </div>
-            </div>
-
-            <div className="step-guide-item" style={{ flexWrap: "wrap", justifyContent: "space-between", alignItems: "center" }}>
-              <div style={{ display: "flex", alignItems: "flex-start", gap: "0.65rem", flex: "1 1 260px", minWidth: 0 }}>
-                <span className="step-badge">2</span>
-                <div style={{ display: "flex", flexDirection: "column", gap: "0.45rem", minWidth: 0, width: "100%" }}>
-                  <strong style={{ fontSize: "0.84rem" }}>
-                    {lang === "fa" ? "آدرس زیر را در اپ وارد یا QR کد کنار را اسکن کنید:" : "Enter this Server Endpoint URL in the Immich app (or scan QR):"}
-                  </strong>
-                  <span className="field-hint">
-                    {lang === "fa" ? "آدرس سرور مخصوص اپ موبایل Immich:" : "Immich Mobile Server Endpoint URL:"}
-                  </span>
-                  <div className="unc-chip">
-                    <code className="unc-code">{immichApiUrl}</code>
-                    <button type="button" className="btn btn-sm btn-primary" onClick={() => doCopy("im", immichApiUrl)}>
-                      {copiedKey === "im" ? <Check size={13} /> : <Copy size={13} />}
-                      <span>{copiedKey === "im" ? t.common.copied : t.common.copy}</span>
-                    </button>
-                  </div>
-                </div>
-              </div>
-              <div style={{ display: "flex", flexDirection: "column", alignItems: "center", gap: "0.35rem" }}>
-                <QrSvg value={immichApiUrl} label={immichApiUrl} />
-                <span className="field-hint">{lang === "fa" ? "اسکن در اپ Immich" : "Scan in Immich"}</span>
-              </div>
-            </div>
+        <div {...panel(0)}>
+          <div className="connect-stack">
+            {immichUrl ? (
+              <>
+                <p className="connect-hint">{fa ? "اپ Immich را باز کنید و آدرس سرور را در صفحهٔ ورود وارد کنید." : "Open the Immich app and enter the server address on its sign-in screen."}</p>
+                {linkCard(fa ? "آدرس سرور Immich" : "Immich server address", immichUrl, false)}
+              </>
+            ) : (
+              <p className="overview-empty">{fa ? "آدرس گالری Immich در این نصب تنظیم نشده است." : "No Immich address is configured on this NAS."}</p>
+            )}
           </div>
         </div>
 
-        {/* TAB 2: WINDOWS PC DRIVE + QR */}
-        <div role="tabpanel" hidden={tab !== "windows"}>
-          <div style={{ display: "flex", flexDirection: "column", gap: "0.85rem" }}>
-            <div className="step-guide-item">
-              <span className="step-badge">1</span>
-              <div style={{ display: "flex", flexDirection: "column", gap: "0.65rem", width: "100%" }}>
+        <div {...panel(1)}>
+          {currentShare ? (
+            <div className="connect-stack">
+              <div className="card-grid">
+                <div className="field">
+                  <label htmlFor={`${id}-share`}>{fa ? "پوشهٔ اشتراکی" : "Shared folder"}</label>
+                  <select id={`${id}-share`} className="select" value={currentShare.name} onChange={(event) => setSelectedShare(event.target.value)}>
+                    {shares.map((share) => <option key={share.name} value={share.name}>{share.name}</option>)}
+                  </select>
+                </div>
+                {mapperAvailable && (
+                  <div className="field">
+                    <label htmlFor={`${id}-drive`}>{fa ? "حرف درایو" : "Drive letter"}</label>
+                    <select id={`${id}-drive`} className="select" value={driveLetter} onChange={(event) => setDriveLetter(event.target.value)}>
+                      <option value="*">{fa ? "خودکار" : "Automatic"}</option>
+                      {["Z:", "Y:", "X:", "N:", "M:"].map((letter) => <option key={letter}>{letter}</option>)}
+                    </select>
+                  </div>
+                )}
+              </div>
+              <p className="connect-hint">{fa ? "این آدرس را در نوار آدرس File Explorer وارد کنید. اگر ویندوز درخواست کرد، نام کاربری و رمز اشتراک شبکه را وارد کنید." : "Paste this address into File Explorer. Enter your NAS file-sharing credentials if Windows asks."}</p>
+              {address(currentShare.unc)}
+              {mapperAvailable && (
                 <div>
-                  <strong style={{ fontSize: "0.86rem" }}>
-                    {lang === "fa" ? "ساخت درایو شبکه داخل This PC ویندوز (ساده و خودکار)" : "1-Click Windows Network Drive Mapper (.bat)"}
-                  </strong>
-                  <div className="field-hint">
-                    {lang === "fa"
-                      ? "پوشه اشتراکی را انتخاب و فایل اتصال را دانلود و اجرا کنید؛ ویندوز آن را مثل یک درایو ثابت در This PC نشان می‌دهد."
-                      : "Pick a shared folder and download the .bat mapper to mount it inside Windows Explorer."}
-                  </div>
-                </div>
-
-                <div className="card-grid" style={{ gridTemplateColumns: "1.4fr 1fr" }}>
-                  <div className="field">
-                    <label htmlFor="qc-share">{lang === "fa" ? "انتخاب پوشه سرور:" : "Shared Folder:"}</label>
-                    <select
-                      id="qc-share"
-                      dir="ltr"
-                      className="select mono"
-                      value={activeShare.name}
-                      onChange={(e) => setSelectedShare(e.target.value)}
-                    >
-                      {shareList.map((s) => (
-                        <option key={s.name} value={s.name}>{s.name} ({s.unc})</option>
-                      ))}
-                    </select>
-                  </div>
-                  <div className="field">
-                    <label htmlFor="qc-drv">
-                      {lang === "fa" ? "نام درایو در This PC:" : "Windows Drive Letter:"}
-                    </label>
-                    <select id="qc-drv" dir="ltr" className="select mono" value={driveLetter} onChange={(e) => setDriveLetter(e.target.value)}>
-                      <option value="*">{lang === "fa" ? "انتخاب خودکار (*)" : "Auto (*)"}</option>
-                      {["Z:", "Y:", "X:", "N:", "M:"].map((d) => (
-                        <option key={d} value={d}>{d}</option>
-                      ))}
-                    </select>
-                  </div>
-                </div>
-
-                <div className="topbar-group">
-                  <button type="button" className="btn btn-primary btn-sm" onClick={downloadWinBat}>
-                    <Download size={14} aria-hidden="true" />
-                    <span>
-                      {lang === "fa" ? `دانلود اسکریپت اتصال ${activeShare.name} (.bat)` : `Download ${activeShare.name} Mapper (.bat)`}
-                    </span>
+                  <button type="button" className="btn btn-sm btn-primary" onClick={downloadMapper}>
+                    <Download size={15} aria-hidden="true" />{fa ? "دانلود فایل اتصال ویندوز (.bat)" : "Download Windows mapper (.bat)"}
                   </button>
-                  <span className="field-hint">
-                    {lang === "fa"
-                      ? "در صفحه سیاه اجرا، نام کاربری و رمز پوشه شبکه خود را وارد کنید."
-                      : "Enter your NAS SMB username and password if Windows prompts."}
-                  </span>
                 </div>
-              </div>
+              )}
             </div>
-
-            <div className="step-guide-item" style={{ flexWrap: "wrap", justifyContent: "space-between", alignItems: "center" }}>
-              <div style={{ display: "flex", alignItems: "flex-start", gap: "0.65rem", flex: "1 1 260px", minWidth: 0 }}>
-                <span className="step-badge">2</span>
-                <div style={{ display: "flex", flexDirection: "column", gap: "0.45rem", width: "100%", minWidth: 0 }}>
-                  <strong style={{ fontSize: "0.84rem" }}>
-                    {lang === "fa" ? "روش دوم (کپی مستقیم آدرس در File Explorer یا اسکن موبایل):" : "Alternative: Copy UNC Path or Scan to Open Files:"}
-                  </strong>
-                  <div className="unc-chip">
-                    <code className="unc-code">{shareUnc}</code>
-                    <button type="button" className="btn btn-sm" onClick={() => doCopy("unc", shareUnc)}>
-                      {copiedKey === "unc" ? <Check size={13} /> : <Copy size={13} />}
-                      <span>{copiedKey === "unc" ? t.common.copied : t.common.copy}</span>
-                    </button>
-                  </div>
-                  <div className="unc-chip">
-                    <code className="unc-code">{filesUrl}</code>
-                    <button type="button" className="btn btn-sm" onClick={() => doCopy("fb2", filesUrl)}>
-                      {copiedKey === "fb2" ? <Check size={13} /> : <Copy size={13} />}
-                      <span>{copiedKey === "fb2" ? t.common.copied : t.common.copy}</span>
-                    </button>
-                  </div>
-                </div>
-              </div>
-              <div style={{ display: "flex", flexDirection: "column", alignItems: "center", gap: "0.3rem" }}>
-                <QrSvg value={filesUrl} label={filesUrl} size={104} />
-                <span className="field-hint">{lang === "fa" ? "QR پوشه فایل‌ها" : "Files QR"}</span>
-              </div>
-            </div>
-          </div>
+          ) : (
+            <p className="overview-empty">{fa ? "در حال حاضر پوشه‌ای برای اتصال ویندوز در دسترس نیست." : "No Windows shares are currently available."}</p>
+          )}
         </div>
 
-        {/* TAB 3: WEB BROWSER LINKS WITH QR FOR EVERY LINK */}
-        <div role="tabpanel" hidden={tab !== "browser"}>
-          <div style={{ display: "flex", flexDirection: "column", gap: "0.75rem" }}>
-            <div className="drive-box" style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", justifyContent: "space-between", gap: "0.85rem" }}>
-              <div style={{ display: "flex", flexDirection: "column", gap: "0.45rem", flex: "1 1 280px", minWidth: 0 }}>
-                <div className="card-header" style={{ flexWrap: "wrap" }}>
-                  <div style={{ display: "flex", alignItems: "center", gap: "0.5rem" }}>
-                    <FolderOpen size={16} style={{ color: "var(--accent)" }} aria-hidden="true" />
-                    <strong>{lang === "fa" ? "مدیریت فایل‌های وب (FileBrowser)" : "Web File Manager (FileBrowser)"}</strong>
-                  </div>
-                  <a href={filesUrl} target="_blank" rel="noreferrer" className="btn btn-sm btn-primary">
-                    {t.common.open} <ArrowUpRight size={13} aria-hidden="true" />
-                  </a>
-                </div>
-                <span className="field-hint">
-                  {lang === "fa" ? "آپلود، دانلود و مرور پوشه‌ها از داخل مرورگر گوشی یا کامپیوتر." : "Browse, upload, and download folders directly from any browser."}
-                </span>
-                <div className="unc-chip">
-                  <code className="unc-code">{filesUrl}</code>
-                  <button type="button" className="btn btn-sm" onClick={() => doCopy("fb", filesUrl)}>
-                    {copiedKey === "fb" ? <Check size={13} /> : <Copy size={13} />}
-                    <span>{copiedKey === "fb" ? t.common.copied : t.common.copy}</span>
-                  </button>
-                </div>
-              </div>
-              <QrSvg value={filesUrl} label={filesUrl} size={96} />
-            </div>
-
-            <div className="drive-box" style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", justifyContent: "space-between", gap: "0.85rem" }}>
-              <div style={{ display: "flex", flexDirection: "column", gap: "0.45rem", flex: "1 1 280px", minWidth: 0 }}>
-                <div className="card-header" style={{ flexWrap: "wrap" }}>
-                  <div style={{ display: "flex", alignItems: "center", gap: "0.5rem" }}>
-                    <Smartphone size={16} style={{ color: "var(--accent)" }} aria-hidden="true" />
-                    <strong>{lang === "fa" ? "گالری عکس تحت وب (Immich)" : "Immich Web Photo Gallery"}</strong>
-                  </div>
-                  <a href={immichWebUrl} target="_blank" rel="noreferrer" className="btn btn-sm">
-                    {t.common.open} <ArrowUpRight size={13} aria-hidden="true" />
-                  </a>
-                </div>
-                <span className="field-hint">
-                  {lang === "fa" ? "مشاهده تمام عکس‌ها، ویدئوها و آلبوم‌ها در مرورگر." : "View photos, videos, and shared albums in a browser."}
-                </span>
-                <div className="unc-chip">
-                  <code className="unc-code">{immichWebUrl}</code>
-                  <button type="button" className="btn btn-sm" onClick={() => doCopy("imweb", immichWebUrl)}>
-                    {copiedKey === "imweb" ? <Check size={13} /> : <Copy size={13} />}
-                    <span>{copiedKey === "imweb" ? t.common.copied : t.common.copy}</span>
-                  </button>
-                </div>
-              </div>
-              <QrSvg value={immichWebUrl} label={immichWebUrl} size={96} />
-            </div>
-
-            <div className="drive-box" style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", justifyContent: "space-between", gap: "0.85rem" }}>
-              <div style={{ display: "flex", flexDirection: "column", gap: "0.45rem", flex: "1 1 280px", minWidth: 0 }}>
-                <div style={{ display: "flex", alignItems: "center", gap: "0.5rem" }}>
-                  <Globe size={16} style={{ color: "var(--accent)" }} aria-hidden="true" />
-                  <strong>{lang === "fa" ? "پنل مدیریت سرور (آدرس ثابت .local و IP)" : "NAS Control Panel (.local & IP)"}</strong>
-                </div>
-                <span className="field-hint">
-                  {lang === "fa" ? "آدرس .local حتی با تغییر IP مودم همچنان متصل می‌ماند." : "The .local address stays valid even if router DHCP changes your IP."}
-                </span>
-                <div className="unc-chip">
-                  <code className="unc-code">{hubMdnsUrl}</code>
-                  <button type="button" className="btn btn-sm" onClick={() => doCopy("mdns", hubMdnsUrl)}>
-                    {copiedKey === "mdns" ? <Check size={13} /> : <Copy size={13} />}
-                    <span>{copiedKey === "mdns" ? t.common.copied : t.common.copy}</span>
-                  </button>
-                </div>
-                <div className="unc-chip">
-                  <code className="unc-code">{hubIpUrl}</code>
-                  <button type="button" className="btn btn-sm" onClick={() => doCopy("ip", hubIpUrl)}>
-                    {copiedKey === "ip" ? <Check size={13} /> : <Copy size={13} />}
-                    <span>{copiedKey === "ip" ? t.common.copied : t.common.copy}</span>
-                  </button>
-                </div>
-              </div>
-              <QrSvg value={hubMdnsUrl} label={hubMdnsUrl} size={96} />
-            </div>
+        <div {...panel(2)}>
+          <div className="connect-stack">
+            {linkCard(fa ? "داشبورد NAS" : "NAS dashboard", dashboardUrl, false, lanUrl)}
+            {webFilesUrl && linkCard(fa ? "مدیریت فایل‌ها در وب" : "Web file manager", webFilesUrl)}
+            {immichUrl && linkCard(fa ? "گالری عکس Immich" : "Immich photo gallery", immichUrl)}
           </div>
         </div>
+        <span className="visually-hidden" role="status">{copied && t.common.copied}</span>
       </div>
     </DialogModal>
   );

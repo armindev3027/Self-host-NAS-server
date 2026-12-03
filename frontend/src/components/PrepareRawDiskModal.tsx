@@ -34,7 +34,7 @@ export function PrepareRawDiskModal({
 
   const submit = async (e: FormEvent) => {
     e.preventDefault();
-    if (!drive) return;
+    if (!drive || busy || !confirmWipe || confirmName.trim() !== drive.name) return;
     setBusy(true);
     setErr("");
     try {
@@ -61,13 +61,16 @@ export function PrepareRawDiskModal({
     <DialogModal
       open={Boolean(drive)}
       size="md"
+      tone="danger"
       icon={<AlertTriangle size={18} />}
       title={t.storage.rawModalTitle}
       onClose={onClose}
+      busy={busy}
+      error={err}
       closeLabel={t.common.close}
       footer={
         <>
-          <button type="button" className="btn" autoFocus onClick={onClose} disabled={busy}>{t.common.cancel}</button>
+          <button type="button" className="btn" data-dialog-focus="" onClick={onClose} disabled={busy}>{t.common.cancel}</button>
           <button type="submit" form={formId} className="btn btn-danger" disabled={busy || !confirmWipe || confirmName.trim() !== drive?.name}>
             {busy ? t.common.loading : t.storage.rawFormatBtn}
           </button>
@@ -75,66 +78,67 @@ export function PrepareRawDiskModal({
       }
     >
       {drive && (
-        <form id={formId} onSubmit={submit} style={{ display: "flex", flexDirection: "column", gap: "0.85rem" }}>
-          <div className="alert-item alert-warn">
-            <div style={{ display: "flex", alignItems: "center", gap: "0.45rem", fontWeight: 600, color: "var(--warn)" }}>
-              <AlertTriangle size={16} aria-hidden="true" />
-              <span>{drive.dev_path} · {drive.model} · {drive.size_h}</span>
+        <form id={formId} onSubmit={submit}>
+          <fieldset className="dialog-fields" disabled={busy}>
+            <div className="alert-item alert-warn">
+              <div style={{ display: "flex", alignItems: "center", gap: "0.45rem", fontWeight: 600, color: "var(--warn)" }}>
+                <AlertTriangle size={16} aria-hidden="true" />
+                <span>{drive.dev_path} · {drive.model} · {drive.size_h}</span>
+              </div>
+              <p className="field-hint" style={{ color: "var(--text-primary)" }}>{t.storage.rawModalWarn}</p>
             </div>
-            <p className="field-hint" style={{ color: "var(--text-primary)" }}>{t.storage.rawModalWarn}</p>
-          </div>
 
-          <div className="card-grid">
+            <div className="card-grid">
+              <div className="field">
+                <label htmlFor="raw-mnt">{t.storage.mountFolderLabel}</label>
+                <span id="raw-mnt-hint" className="field-hint ltr">a-z, 0-9, _ or - (2–32)</span>
+                <input
+                  id="raw-mnt"
+                  dir="ltr"
+                  className="input mono"
+                  required
+                  pattern="[A-Za-z0-9][A-Za-z0-9_\-]{1,31}"
+                  aria-describedby="raw-mnt-hint"
+                  value={mountName}
+                  onChange={(e) => setMountName(e.target.value)}
+                />
+              </div>
+
+              <div className="field">
+                <label htmlFor="raw-lbl">{t.storage.rawLabelInput}</label>
+                <span id="raw-lbl-hint" className="field-hint ltr">ext4 volume label</span>
+                <input
+                  id="raw-lbl"
+                  dir="ltr"
+                  className="input mono"
+                  maxLength={16}
+                  aria-describedby="raw-lbl-hint"
+                  value={label}
+                  onChange={(e) => setLabel(e.target.value)}
+                />
+              </div>
+            </div>
+
             <div className="field">
-              <label htmlFor="raw-mnt">{t.storage.mountFolderLabel}</label>
-              <span id="raw-mnt-hint" className="field-hint ltr">a-z, 0-9, _ or - (2–32)</span>
+              <label htmlFor="raw-confirm">{t.storage.rawTypeName} <code className="mono ltr">{drive.name}</code></label>
               <input
-                id="raw-mnt"
+                id="raw-confirm"
                 dir="ltr"
                 className="input mono"
                 required
-                pattern="[A-Za-z0-9][A-Za-z0-9_\-]{1,31}"
-                aria-describedby="raw-mnt-hint"
-                value={mountName}
-                onChange={(e) => setMountName(e.target.value)}
+                autoComplete="off"
+                value={confirmName}
+                onChange={(e) => setConfirmName(e.target.value)}
+                placeholder={drive.name}
               />
             </div>
 
-            <div className="field">
-              <label htmlFor="raw-lbl">{t.storage.rawLabelInput}</label>
-              <span id="raw-lbl-hint" className="field-hint ltr">ext4 volume label</span>
-              <input
-                id="raw-lbl"
-                dir="ltr"
-                className="input mono"
-                maxLength={16}
-                aria-describedby="raw-lbl-hint"
-                value={label}
-                onChange={(e) => setLabel(e.target.value)}
-              />
-            </div>
-          </div>
+            <label style={{ display: "flex", alignItems: "center", gap: "0.5rem" }}>
+              <input type="checkbox" checked={confirmWipe} onChange={(e) => setConfirmWipe(e.target.checked)} />
+              <span>{t.storage.rawWipeCheck}</span>
+            </label>
 
-          <div className="field">
-            <label htmlFor="raw-confirm">{t.storage.rawTypeName} <code className="mono ltr">{drive.name}</code></label>
-            <input
-              id="raw-confirm"
-              dir="ltr"
-              className="input mono"
-              required
-              autoComplete="off"
-              value={confirmName}
-              onChange={(e) => setConfirmName(e.target.value)}
-              placeholder={drive.name}
-            />
-          </div>
-
-          <label style={{ display: "flex", alignItems: "center", gap: "0.5rem" }}>
-            <input type="checkbox" checked={confirmWipe} onChange={(e) => setConfirmWipe(e.target.checked)} />
-            <span>{t.storage.rawWipeCheck}</span>
-          </label>
-
-          {err && <div className="badge badge-danger">{err}</div>}
+          </fieldset>
         </form>
       )}
     </DialogModal>

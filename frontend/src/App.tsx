@@ -1,4 +1,5 @@
-import { lazy, Suspense, useEffect, useState } from "react";
+import { AlertTriangle, RefreshCw } from "lucide-react";
+import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import { apiFetch, ApiError } from "./api/client";
 import type { AuthState, OverviewResponse, PageKey } from "./api/types";
 import { CommandPalette, type PaletteItem } from "./components/CommandPalette";
@@ -40,6 +41,9 @@ function HubRoot() {
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [toast, setToast] = useState("");
   const [unreadNotifs, setUnreadNotifs] = useState(0);
+  const [overviewRefreshing, setOverviewRefreshing] = useState(false);
+  const overviewRequest = useRef<AbortController | null>(null);
+  const toastTimer = useRef<number | undefined>(undefined);
 
   const navigate = (next: PageKey) => {
     setPageState(next);
@@ -50,9 +54,16 @@ function HubRoot() {
   };
 
   const notify = (msg: string) => {
+    window.clearTimeout(toastTimer.current);
     setToast(msg);
-    window.setTimeout(() => setToast(""), 3200);
+    toastTimer.current = window.setTimeout(() => setToast(""), 3200);
   };
+
+  useEffect(() => () => {
+    window.clearTimeout(toastTimer.current);
+    overviewRequest.current?.abort();
+    overviewRequest.current = null;
+  }, []);
 
   const refreshAuth = async () => {
     const st = await apiFetch<AuthState>("/api/auth/state", { signal: AbortSignal.timeout(12000) });
@@ -71,15 +82,31 @@ function HubRoot() {
   };
 
   const loadOverview = async () => {
+    if (overviewRequest.current) return;
+    const request = new AbortController();
+    overviewRequest.current = request;
+    setOverviewRefreshing(true);
+    const timeout = window.setTimeout(() => request.abort(), 12000);
     try {
-      const ov = await apiFetch<OverviewResponse>("/api/system/overview");
+      const ov = await apiFetch<OverviewResponse>("/api/system/overview", { signal: request.signal });
+      if (overviewRequest.current !== request) return;
       setOverview(ov);
       setConnectionError("");
       setUnreadNotifs(ov.unread_notifications ?? 0);
     } catch (e) {
-      setConnectionError(e instanceof Error ? e.message : "Connection failed");
+      if (overviewRequest.current !== request) return;
+      setConnectionError(request.signal.aborted
+        ? (document.documentElement.lang === "fa" ? "سرور به درخواست وضعیت پاسخ نداد." : "The server did not respond to the status request.")
+        : e instanceof Error ? e.message : "Connection failed");
       if (e instanceof ApiError && e.status === 401) {
-        refreshAuth().catch(() => undefined);
+        const state = await refreshAuth().catch(() => undefined);
+        if (state && !state.authenticated) setOverview(null);
+      }
+    } finally {
+      window.clearTimeout(timeout);
+      if (overviewRequest.current === request) {
+        overviewRequest.current = null;
+        setOverviewRefreshing(false);
       }
     }
   };
@@ -116,15 +143,17 @@ function HubRoot() {
   }, [page, auth, t]);
 
   useEffect(() => {
+    if (!auth?.authenticated || !auth.wizard_completed) return;
     const onKey = (e: KeyboardEvent) => {
-      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k" && !e.repeat && !e.isComposing) {
+        if (!paletteOpen && document.querySelector("dialog[open]")) return;
         e.preventDefault();
         setPaletteOpen((v) => !v);
       }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, []);
+  }, [auth?.authenticated, auth?.wizard_completed, paletteOpen]);
 
   if (!auth) {
     return (
@@ -194,8 +223,14 @@ function HubRoot() {
 
   const handleLogout = async () => {
     await apiFetch("/api/auth/logout", { method: "POST" });
+    overviewRequest.current?.abort();
+    overviewRequest.current = null;
+    setOverviewRefreshing(false);
     setOverview(null);
-    await refreshAuth();
+    setConnectionError("");
+    setUnreadNotifs(0);
+    setPaletteOpen(false);
+    setAuth((current) => current && { ...current, authenticated: false, username: "", role: "" });
   };
 
   return (
@@ -217,17 +252,22 @@ function HubRoot() {
       alerts={overview?.alerts ?? []}
       unreadNotifs={unreadNotifs}
     >
-      {connectionError && <div role="alert" className="card">{connectionError} — {t.common.refresh}</div>}
+      {connectionError && (
+        <div className="alert-item alert-warn overview-connection">
+          <div role="alert">
+            <strong><AlertTriangle size={17} aria-hidden="true" />{lang === "fa" ? "دریافت وضعیت سرور ناموفق بود" : "Could not refresh server status"}</strong>
+            <p>{overview && (lang === "fa" ? "آخرین اطلاعات دریافت‌شده نمایش داده می‌شود. " : "Showing the last available data. ")}{connectionError}</p>
+          </div>
+          <button type="button" className="btn btn-sm" onClick={loadOverview} disabled={overviewRefreshing}>
+            <RefreshCw size={14} aria-hidden="true" />{t.common.refresh}
+          </button>
+        </div>
+      )}
       <OperationStatus owner={auth.role === "owner"} />
       {page === "overview" && (
         overview ? (
-          <OverviewPage owner={auth.role === "owner"} data={overview} stale={Boolean(connectionError)} onRefresh={loadOverview} onNavigate={navigate} onNotify={notify} />
-        ) : connectionError ? (
-          <div role="alert" className="card">
-            <p>{connectionError}</p>
-            <button type="button" className="btn btn-sm" onClick={loadOverview}>{t.common.refresh}</button>
-          </div>
-        ) : (
+          <OverviewPage owner={auth.role === "owner"} data={overview} stale={Boolean(connectionError)} refreshing={overviewRefreshing} onRefresh={loadOverview} onNavigate={navigate} onNotify={notify} />
+        ) : connectionError ? null : (
           <PageSkeleton cards={4} rows={3} />
         )
       )}
@@ -244,7 +284,10 @@ function HubRoot() {
           owner={auth.role === "owner"}
           hubUsername={auth.username}
           requestedTab={settingsTabReq}
-          onSaved={() => { refreshAuth(); loadOverview(); }}
+          onSaved={() => {
+            void refreshAuth().catch((error: unknown) => notify(error instanceof Error ? error.message : t.common.refresh));
+            void loadOverview();
+          }}
           onRerunWizard={() => refreshAuth()}
           onNotify={notify}
         />

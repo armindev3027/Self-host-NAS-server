@@ -42,6 +42,8 @@
     --accent-hover: light-dark(#0062c4, #409cff);
     --accent-soft: light-dark(rgba(0, 113, 227, 0.10), rgba(10, 132, 255, 0.16));
     --accent-text: #ffffff;
+    --accent-fill: light-dark(var(--accent), color-mix(in srgb, var(--accent) 72%, black));
+    --accent-fill-hover: light-dark(var(--accent-hover), color-mix(in srgb, var(--accent-hover) 62%, black));
 
     --info: light-dark(#0284c7, #38bdf8);
     --info-soft: light-dark(rgba(2, 132, 199, 0.10), rgba(56, 189, 248, 0.15));
@@ -95,7 +97,7 @@
     }
   }
 
-  /* Custom User Accent Palettes (all verified 4.5:1+ with white --accent-text) */
+  /* Custom user accent palettes */
   :root[data-accent="red"] {
     --accent: light-dark(#dc2626, #e11d48);
     --accent-hover: light-dark(#b91c1c, #f43f5e);

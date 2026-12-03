@@ -1,5 +1,5 @@
-import { Search } from "lucide-react";
-import { useState } from "react";
+import { ArrowUpRight, Search } from "lucide-react";
+import { useId, useLayoutEffect, useState } from "react";
 import type { PageKey } from "../api/types";
 import { useI18n } from "../i18n";
 import { DialogModal } from "./DialogModal";
@@ -22,9 +22,16 @@ export function CommandPalette({
   items: PaletteItem[];
   onSelectPage: (page: PageKey) => void;
 }) {
-  const { t } = useI18n();
+  const { lang, t } = useI18n();
+  const searchId = useId();
   const [query, setQuery] = useState("");
-  const filtered = items.filter((it) => it.label.toLowerCase().includes(query.trim().toLowerCase()));
+  const normalize = (value: string) => value.trim().toLowerCase().replace(/ي/g, "ی").replace(/ك/g, "ک").replace(/\u200c/g, "");
+  const search = normalize(query);
+  const filtered = items.filter((item) => normalize(item.label).includes(search));
+
+  useLayoutEffect(() => {
+    if (!open) setQuery("");
+  }, [open]);
 
   return (
     <DialogModal
@@ -32,58 +39,65 @@ export function CommandPalette({
       size="md"
       icon={<Search size={18} />}
       title={t.common.quickJump}
+      dismissOnBackdrop
       onClose={onClose}
       closeLabel={t.common.close}
-      footer={
-        <button type="button" className="btn" onClick={onClose}>
-          {t.common.close}
-        </button>
-      }
     >
-      <div style={{ display: "flex", flexDirection: "column", gap: "0.75rem" }}>
+      <div className="quick-jump">
         <div className="field">
-          <label htmlFor="cmd-search" className="visually-hidden">{t.common.quickJump}</label>
-          <div style={{ position: "relative", display: "flex", alignItems: "center" }}>
-            <Search size={15} aria-hidden="true" style={{ position: "absolute", insetInlineStart: "0.75rem", color: "var(--text-muted)" }} />
+          <label htmlFor={searchId} className="visually-hidden">{lang === "fa" ? "جست‌وجوی صفحه یا برنامه" : "Find a page or app"}</label>
+          <div className="quick-jump-search">
+            <Search size={17} aria-hidden="true" />
             <input
-              id="cmd-search"
+              id={searchId}
+              type="search"
               className="input"
-              style={{ inlineSize: "100%", paddingInlineStart: "2.2rem" }}
               value={query}
               onChange={(e) => setQuery(e.target.value)}
-              placeholder={`${t.common.quickJump}…`}
-              autoFocus
+              onKeyDown={(event) => {
+                if (event.key === "Escape" && !event.nativeEvent.isComposing) {
+                  event.preventDefault();
+                  onClose();
+                }
+              }}
+              placeholder={lang === "fa" ? "نام صفحه یا برنامه…" : "Page or app name…"}
+              data-dialog-focus=""
             />
           </div>
         </div>
-        <div style={{ display: "flex", flexDirection: "column", gap: "0.25rem" }}>
-          {filtered.map((item) =>
-            item.href ? (
-              <a
-                key={item.id}
-                href={item.href}
-                target="_blank"
-                rel="noreferrer"
-                className="nav-btn"
-                onClick={onClose}
-              >
-                <span>{item.label}</span>
-              </a>
-            ) : (
-              <button
-                key={item.id}
-                type="button"
-                className="nav-btn"
-                onClick={() => {
-                  if (item.page) onSelectPage(item.page);
-                  onClose();
-                }}
-              >
-                <span>{item.label}</span>
-              </button>
-            ),
+        {filtered.length === 0 ? (
+          <p className="quick-jump-empty" role="status">{lang === "fa" ? "صفحه یا برنامه‌ای پیدا نشد." : "No matching pages or apps."}</p>
+        ) : (
+          <ul className="nav-list" aria-label={lang === "fa" ? "نتایج جست‌وجو" : "Search results"}>
+            {filtered.map((item) =>
+              <li key={item.id}>
+                {item.href ? (
+                <a
+                  href={item.href}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="nav-btn"
+                  onClick={onClose}
+                >
+                  <span>{item.label}</span>
+                  <ArrowUpRight size={16} aria-hidden="true" />
+                </a>
+              ) : (
+                <button
+                  type="button"
+                  className="nav-btn"
+                  onClick={() => {
+                    if (item.page) onSelectPage(item.page);
+                    onClose();
+                  }}
+                >
+                  <span>{item.label}</span>
+                </button>
+                )}
+            </li>,
           )}
-        </div>
+          </ul>
+        )}
       </div>
     </DialogModal>
   );

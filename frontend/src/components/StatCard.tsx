@@ -23,16 +23,16 @@ export function StatCard({
         <span className="stat-meta" style={{ fontWeight: 600 }}>{title}</span>
         {badge}
       </div>
-      <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "0.75rem", inlineSize: "100%" }}>
+      <div className="stat-card-value">
         <div style={{ minWidth: 0 }}>
-          <div className="stat-val num"><span className="ltr">{value}</span></div>
-          <div className="stat-meta num" style={{ marginBlockStart: "0.25rem" }}>{typeof meta === "string" ? <span className="ltr">{meta}</span> : meta}</div>
+          <div className="stat-val num"><bdi>{value}</bdi></div>
+          <div className="stat-meta num" style={{ marginBlockStart: "0.25rem" }}>{typeof meta === "string" ? <bdi>{meta}</bdi> : meta}</div>
         </div>
-        {visual}
+        {visual && <div className="stat-card-visual" aria-hidden="true">{visual}</div>}
       </div>
       {progressPct != null && (
         <div className="bento-kpi-bar" aria-hidden="true">
-          <div className="bento-kpi-fill" style={{ inlineSize: `${Math.max(4, Math.min(100, progressPct))}%` }} />
+          <div className="bento-kpi-fill" style={{ inlineSize: `${Math.max(0, Math.min(100, progressPct))}%` }} />
         </div>
       )}
     </>

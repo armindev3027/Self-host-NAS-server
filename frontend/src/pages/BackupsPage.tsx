@@ -22,10 +22,15 @@ export function BackupsPage({ onNotify, owner = false }: { onNotify: (msg: strin
   const [readmeText, setReadmeText] = useState("");
   const [pruneConfirmOpen, setPruneConfirmOpen] = useState(false);
   const [pruning, setPruning] = useState(false);
+  const [pruneError, setPruneError] = useState("");
   const [archiveOpen, setArchiveOpen] = useState(false);
   const [selectedDay, setSelectedDay] = useState<{ category: string; date: string } | null>(null);
   const [archiveItems, setArchiveItems] = useState<ArchiveFileItem[]>([]);
   const [loadingArchive, setLoadingArchive] = useState(false);
+  const [restoring, setRestoring] = useState(false);
+  const [archiveError, setArchiveError] = useState("");
+  const [restoreStatus, setRestoreStatus] = useState("");
+  const archiveRequest = useRef(0);
   const scheduleDirtyRef = useRef(false);
   const capId = useId();
 
@@ -53,7 +58,7 @@ export function BackupsPage({ onNotify, owner = false }: { onNotify: (msg: strin
     return () => window.clearInterval(id);
   }, []);
 
-  const postAction = async (url: string, body?: unknown): Promise<boolean> => {
+  const postAction = async (url: string, body?: unknown, reportError = onNotify): Promise<boolean> => {
     try {
       const r = await apiFetch<{ message: string }>(url, {
         method: "POST",
@@ -63,7 +68,7 @@ export function BackupsPage({ onNotify, owner = false }: { onNotify: (msg: strin
       load();
       return true;
     } catch (e) {
-      onNotify(e instanceof Error ? e.message : "Operation failed");
+      reportError(e instanceof Error ? e.message : (lang === "fa" ? "عملیات ناموفق بود." : "Operation failed."));
       return false;
     }
   };
@@ -80,24 +85,30 @@ export function BackupsPage({ onNotify, owner = false }: { onNotify: (msg: strin
   };
 
   const openDayArchive = async (category: string, date: string) => {
+    const request = ++archiveRequest.current;
     setSelectedDay({ category, date });
+    setArchiveError("");
+    setRestoreStatus("");
+    setArchiveItems([]);
     setArchiveOpen(true);
     setLoadingArchive(true);
     try {
       const r = await apiFetch<{ items: ArchiveFileItem[] }>(
         `/api/backups/archive-items?category=${encodeURIComponent(category)}&date=${encodeURIComponent(date)}`,
       );
-      setArchiveItems(r.items);
+      if (request === archiveRequest.current) setArchiveItems(r.items);
     } catch (e) {
-      setArchiveItems([]);
-      onNotify(e instanceof Error ? e.message : "Failed to inspect archive");
+      if (request === archiveRequest.current) setArchiveError(e instanceof Error ? e.message : "Failed to inspect archive");
     } finally {
-      setLoadingArchive(false);
+      if (request === archiveRequest.current) setLoadingArchive(false);
     }
   };
 
   const restoreFile = async (relPath: string) => {
-    if (!selectedDay) return;
+    if (!selectedDay || restoring) return;
+    setRestoring(true);
+    setArchiveError("");
+    setRestoreStatus("");
     try {
       const r = await apiFetch<{ message: string }>("/api/backups/restore-archive", {
         method: "POST",
@@ -108,9 +119,11 @@ export function BackupsPage({ onNotify, owner = false }: { onNotify: (msg: strin
           mode: "restored_folder",
         }),
       });
-      onNotify(r.message);
+      setRestoreStatus(r.message);
     } catch (e) {
-      onNotify(e instanceof Error ? e.message : "Restore failed");
+      setArchiveError(e instanceof Error ? e.message : (lang === "fa" ? "بازیابی ناموفق بود." : "Restore failed."));
+    } finally {
+      setRestoring(false);
     }
   };
 
@@ -438,6 +451,7 @@ export function BackupsPage({ onNotify, owner = false }: { onNotify: (msg: strin
         size="lg"
         icon={<BookOpen size={18} />}
         title="README_RESTORE.txt"
+        dismissOnBackdrop
         onClose={() => setReadmeOpen(false)}
         closeLabel={t.common.close}
         footer={
@@ -454,12 +468,17 @@ export function BackupsPage({ onNotify, owner = false }: { onNotify: (msg: strin
         size="lg"
         icon={<ArchiveRestore size={18} />}
         title={`${t.backups.archiveBrowserTitle}: ${selectedDay ? `${selectedDay.category} (${selectedDay.date})` : ""}`}
+        busy={restoring}
+        error={archiveError}
         onClose={() => setArchiveOpen(false)}
         closeLabel={t.common.close}
         footer={
-          <button type="button" className="btn" onClick={() => setArchiveOpen(false)}>
-            {t.common.close}
-          </button>
+          <>
+            <p className="dialog-status" role="status">{restoring ? t.common.loading : restoreStatus}</p>
+            <button type="button" className="btn" disabled={restoring} onClick={() => setArchiveOpen(false)}>
+              {t.common.close}
+            </button>
+          </>
         }
       >
         <div style={{ display: "flex", flexDirection: "column", gap: "0.75rem" }}>
@@ -467,7 +486,7 @@ export function BackupsPage({ onNotify, owner = false }: { onNotify: (msg: strin
           {loadingArchive ? (
             <div className="stat-meta">{t.common.loading}</div>
           ) : archiveItems.length === 0 ? (
-            <div className="stat-meta">{t.backups.archiveEmpty}</div>
+            !archiveError && <div className="stat-meta">{t.backups.archiveEmpty}</div>
           ) : (
             <div className="vol-list">
               {archiveItems.map((item) => (
@@ -477,7 +496,7 @@ export function BackupsPage({ onNotify, owner = false }: { onNotify: (msg: strin
                     <div className="stat-meta ltr">{item.size_h} · {item.mtime}</div>
                   </div>
                   {owner && (
-                    <button type="button" className="btn btn-sm btn-primary" onClick={() => restoreFile(item.rel_path)}>
+                    <button type="button" className="btn btn-sm btn-primary" disabled={restoring} onClick={() => restoreFile(item.rel_path)}>
                       <ArchiveRestore size={13} aria-hidden="true" /> {t.backups.restoreFileBtn}
                     </button>
                   )}
@@ -494,12 +513,20 @@ export function BackupsPage({ onNotify, owner = false }: { onNotify: (msg: strin
         message={`${t.backups.pruneConfirmMsg} (${lang === "fa" ? "حجم کل سطل:" : "Current bin:"} ${data.deleted_total?.human ?? "0 B"})`}
         confirmLabel={t.backups.pruneBtn}
         busy={pruning}
-        onCancel={() => setPruneConfirmOpen(false)}
-        onConfirm={async () => {
-          setPruning(true);
-          await postAction("/api/backups/prune-deleted");
-          setPruning(false);
+        error={pruneError}
+        onCancel={() => {
           setPruneConfirmOpen(false);
+          setPruneError("");
+        }}
+        onConfirm={async () => {
+          if (pruning) return;
+          setPruning(true);
+          setPruneError("");
+          try {
+            if (await postAction("/api/backups/prune-deleted", undefined, setPruneError)) setPruneConfirmOpen(false);
+          } finally {
+            setPruning(false);
+          }
         }}
       />
     </>

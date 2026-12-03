@@ -25,12 +25,13 @@ export function MountModal({
     if (!volume) return;
     const raw = (volume.label || volume.name || "nas_disk").replace(/[^A-Za-z0-9_-]/g, "_").slice(0, 24);
     setName(raw.length >= 2 ? raw : "nas_disk");
+    setAddFstab(true);
     setErr("");
   }, [volume]);
 
   const submit = async (e: FormEvent) => {
     e.preventDefault();
-    if (!volume) return;
+    if (!volume || busy) return;
     setBusy(true);
     setErr("");
     try {
@@ -54,43 +55,46 @@ export function MountModal({
       icon={<HardDrive size={18} />}
       title={t.storage.mountModalTitle}
       onClose={onClose}
+      busy={busy}
+      error={err}
       closeLabel={t.common.close}
       footer={
         <>
           <button type="button" className="btn" onClick={onClose} disabled={busy}>{t.common.cancel}</button>
-          <button type="submit" form={formId} className="btn btn-primary" disabled={busy}>{t.storage.mountSafeBtn}</button>
+          <button type="submit" form={formId} className="btn btn-primary" disabled={busy}>{busy ? t.common.loading : t.storage.mountSafeBtn}</button>
         </>
       }
     >
       {volume && (
-        <form id={formId} onSubmit={submit} style={{ display: "flex", flexDirection: "column", gap: "0.9rem" }}>
-          <p className="field-hint">{t.storage.mountHint}</p>
-          <div className="badge badge-info ltr" style={{ alignSelf: "flex-start" }}>
-            {volume.dev_path} · {volume.fstype} · {volume.size_h}
-          </div>
-          <div className="field">
-            <label htmlFor="mnt-name">{t.storage.mountFolderLabel}</label>
-            <span id="mnt-hint" className="field-hint ltr">{t.storage.mountNamePatternHint}</span>
-            <input
-              id="mnt-name"
-              dir="ltr"
-              className="input mono"
-              required
-              pattern="[A-Za-z0-9][A-Za-z0-9_\-]{1,31}"
-              autoCorrect="off"
-              autoCapitalize="none"
-              spellCheck={false}
-              aria-describedby="mnt-hint"
-              value={name}
-              onChange={(e) => setName(e.target.value)}
-            />
-            <span className="error-msg">{t.storage.mountNameError}</span>
-          </div>
-          <label style={{ display: "flex", alignItems: "center", gap: "0.5rem" }}>
-            <input type="checkbox" checked={addFstab} onChange={(e) => setAddFstab(e.target.checked)} />
-            <span>{t.storage.mountFstabLabel}</span>
-          </label>
-          {err && <div className="badge badge-danger">{err}</div>}
+        <form id={formId} onSubmit={submit}>
+          <fieldset className="dialog-fields" disabled={busy}>
+            <p className="field-hint">{t.storage.mountHint}</p>
+            <div className="badge badge-info ltr" style={{ alignSelf: "flex-start" }}>
+              {volume.dev_path} · {volume.fstype} · {volume.size_h}
+            </div>
+            <div className="field">
+              <label htmlFor="mnt-name">{t.storage.mountFolderLabel}</label>
+              <span id="mnt-hint" className="field-hint ltr">{t.storage.mountNamePatternHint}</span>
+              <input
+                id="mnt-name"
+                dir="ltr"
+                className="input mono"
+                required
+                pattern="[A-Za-z0-9][A-Za-z0-9_\-]{1,31}"
+                autoCorrect="off"
+                autoCapitalize="none"
+                spellCheck={false}
+                aria-describedby="mnt-hint"
+                value={name}
+                onChange={(e) => setName(e.target.value)}
+              />
+              <span className="error-msg">{t.storage.mountNameError}</span>
+            </div>
+            <label style={{ display: "flex", alignItems: "center", gap: "0.5rem" }}>
+              <input type="checkbox" checked={addFstab} onChange={(e) => setAddFstab(e.target.checked)} />
+              <span>{t.storage.mountFstabLabel}</span>
+            </label>
+          </fieldset>
         </form>
       )}
     </DialogModal>

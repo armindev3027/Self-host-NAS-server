@@ -40,7 +40,7 @@ export function SettingsPage({
   hubUsername?: string;
   requestedTab?: { tab: SettingsTab; seq: number };
   onSaved: () => void;
-  onRerunWizard: () => void;
+  onRerunWizard: () => Promise<unknown>;
   onNotify: (msg: string) => void;
 }) {
   const { lang, t } = useI18n();
@@ -78,6 +78,8 @@ export function SettingsPage({
   const [removeTarget, setRemoveTarget] = useState<string | null>(null);
 
   const [wizardConfirm, setWizardConfirm] = useState(false);
+  const [dialogBusy, setDialogBusy] = useState(false);
+  const [dialogError, setDialogError] = useState("");
   const [testingNotif, setTestingNotif] = useState(false);
   const [netInfo, setNetInfo] = useState<NetworkInfoPayload | null>(null);
   const [copiedNetplan, setCopiedNetplan] = useState(false);
@@ -140,7 +142,9 @@ export function SettingsPage({
   };
 
   const commitConfigSave = async () => {
+    if (savingCfg) return;
     setSavingCfg(true);
+    setDialogError("");
     try {
       const shouldReconcile = origRuntimeModules ? hasModuleRuntimeChanges(origRuntimeModules, cfg.modules) : false;
       const result = await apiFetch<{ caddy_applied?: boolean; caddy?: string }>("/api/settings/config", {
@@ -191,7 +195,9 @@ export function SettingsPage({
       onNotify(result.caddy_applied === false ? (result.caddy || "Proxy changes were not applied") : t.common.save);
       onSaved();
     } catch (err) {
-      onNotify(err instanceof Error ? err.message : "Failed to save settings");
+      const message = err instanceof Error ? err.message : (lang === "fa" ? "ذخیرهٔ تنظیمات ناموفق بود." : "Failed to save settings.");
+      if (disableWarnings) setDialogError(message);
+      else onNotify(message);
     } finally {
       setSavingCfg(false);
     }
@@ -278,6 +284,7 @@ export function SettingsPage({
       );
     }
     if (warnings.length > 0) {
+      setDialogError("");
       setDisableWarnings(warnings);
       return;
     }
@@ -329,7 +336,9 @@ export function SettingsPage({
 
   const submitResetAdminPass = async (e: FormEvent) => {
     e.preventDefault();
-    if (!resetTarget) return;
+    if (!resetTarget || dialogBusy) return;
+    setDialogBusy(true);
+    setDialogError("");
     try {
       await apiFetch(`/api/auth/admins/${encodeURIComponent(resetTarget)}/password`, {
         method: "PUT",
@@ -337,28 +346,43 @@ export function SettingsPage({
       });
       setResetTarget(null);
       setResetPassVal("");
-      onNotify("Admin password updated");
+      onNotify(lang === "fa" ? "رمز مدیر تغییر کرد." : "Admin password updated.");
     } catch (err) {
-      onNotify(err instanceof Error ? err.message : "Password update failed");
+      setDialogError(err instanceof Error ? err.message : (lang === "fa" ? "تغییر رمز ناموفق بود." : "Password update failed."));
+    } finally {
+      setDialogBusy(false);
     }
   };
 
   const confirmRemoveAdmin = async () => {
-    if (!removeTarget) return;
+    if (!removeTarget || dialogBusy) return;
+    setDialogBusy(true);
+    setDialogError("");
     try {
       await apiFetch(`/api/auth/admins/${encodeURIComponent(removeTarget)}`, { method: "DELETE" });
       setRemoveTarget(null);
-      onNotify("Admin removed");
+      onNotify(lang === "fa" ? "دسترسی مدیر لغو شد." : "Admin access revoked.");
       await loadAll();
     } catch (err) {
-      onNotify(err instanceof Error ? err.message : "Failed to remove admin");
+      setDialogError(err instanceof Error ? err.message : (lang === "fa" ? "لغو دسترسی ناموفق بود." : "Could not revoke admin access."));
+    } finally {
+      setDialogBusy(false);
     }
   };
 
   const resetWizard = async () => {
-    await apiFetch("/api/settings/reset-wizard", { method: "POST" });
-    setWizardConfirm(false);
-    onRerunWizard();
+    if (dialogBusy) return;
+    setDialogBusy(true);
+    setDialogError("");
+    try {
+      await apiFetch("/api/settings/reset-wizard", { method: "POST" });
+      await onRerunWizard();
+      setWizardConfirm(false);
+    } catch (err) {
+      setDialogError(err instanceof Error ? err.message : (lang === "fa" ? "اجرای دوبارهٔ راه‌اندازی ناموفق بود." : "Could not restart setup."));
+    } finally {
+      setDialogBusy(false);
+    }
   };
 
   const tabs: { key: SettingsTab; label: string }[] = [
@@ -394,7 +418,10 @@ export function SettingsPage({
         </div>
         {owner && (
           <div className="topbar-group">
-            <button type="button" className="btn btn-sm" onClick={() => setWizardConfirm(true)}>
+            <button type="button" className="btn btn-sm" onClick={() => {
+              setDialogError("");
+              setWizardConfirm(true);
+            }}>
               <RotateCcw size={14} aria-hidden="true" /> {t.settings.rerunWizard}
             </button>
           </div>
@@ -497,10 +524,14 @@ export function SettingsPage({
         setNewAdminPass={setNewAdminPass}
         onAddAdmin={addAdmin}
         onStartResetAdmin={(u) => {
+          setDialogError("");
           setResetTarget(u);
           setResetPassVal("");
         }}
-        onRemoveAdmin={(u) => setRemoveTarget(u)}
+        onRemoveAdmin={(u) => {
+          setDialogError("");
+          setRemoveTarget(u);
+        }}
         curPass={curPass}
         setCurPass={setCurPass}
         newPass={newPass}
@@ -519,15 +550,23 @@ export function SettingsPage({
         size="sm"
         icon={<KeyRound size={18} />}
         title={`${t.settings.resetPassBtn}: ${resetTarget ?? ""}`}
-        onClose={() => setResetTarget(null)}
+        onClose={() => {
+          setResetTarget(null);
+          setResetPassVal("");
+        }}
+        busy={dialogBusy}
+        error={dialogError}
         closeLabel={t.common.close}
         footer={
           <>
-            <button type="button" className="btn" onClick={() => setResetTarget(null)}>
+            <button type="button" className="btn" disabled={dialogBusy} onClick={() => {
+              setResetTarget(null);
+              setResetPassVal("");
+            }}>
               {t.common.cancel}
             </button>
-            <button type="submit" form={resetFormId} className="btn btn-primary">
-              {t.common.save}
+            <button type="submit" form={resetFormId} className="btn btn-primary" disabled={dialogBusy}>
+              {dialogBusy ? t.common.loading : t.common.save}
             </button>
           </>
         }
@@ -538,6 +577,8 @@ export function SettingsPage({
             <input
               id="adm-reset-pw"
               type="password"
+              autoComplete="new-password"
+              disabled={dialogBusy}
               className="input"
               required
               minLength={12}
@@ -562,6 +603,7 @@ export function SettingsPage({
         danger
         requireSecondStep
         busy={savingCfg}
+        error={dialogError}
         onCancel={() => setDisableWarnings(null)}
         onConfirm={commitConfigSave}
       />
@@ -573,6 +615,8 @@ export function SettingsPage({
         confirmLabel={t.shares.revokeUserBtn}
         danger
         requireSecondStep
+        busy={dialogBusy}
+        error={dialogError}
         onCancel={() => setRemoveTarget(null)}
         onConfirm={confirmRemoveAdmin}
       />
@@ -583,6 +627,8 @@ export function SettingsPage({
         message={t.settings.rerunWizardConfirmMsg}
         confirmLabel={t.settings.rerunWizard}
         danger={false}
+        busy={dialogBusy}
+        error={dialogError}
         onCancel={() => setWizardConfirm(false)}
         onConfirm={resetWizard}
       />

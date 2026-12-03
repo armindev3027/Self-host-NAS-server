@@ -8,7 +8,7 @@ export function ThemeLangBar({ showThemeLabel = false }: { showThemeLabel?: bool
 
   return (
     <div className="topbar-group">
-      <div className="segmented" role="group" aria-label="Language">
+      <div className="segmented" role="group" aria-label={lang === "fa" ? "زبان" : "Language"}>
         <button type="button" aria-pressed={lang === "en"} onClick={() => setLang("en")}>
           EN
         </button>

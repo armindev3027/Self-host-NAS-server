@@ -1,5 +1,5 @@
 import { AlertTriangle, ShieldAlert } from "lucide-react";
-import { useLayoutEffect, useState } from "react";
+import { useId, useLayoutEffect, useState } from "react";
 import { useI18n } from "../i18n";
 import { DialogModal } from "./DialogModal";
 
@@ -13,6 +13,7 @@ export function ConfirmModal({
   requireSecondStep,
   secondStepLabel,
   busy = false,
+  error,
   onConfirm,
   onCancel,
 }: {
@@ -25,10 +26,12 @@ export function ConfirmModal({
   requireSecondStep?: boolean;
   secondStepLabel?: string;
   busy?: boolean;
+  error?: string;
   onConfirm: () => void;
   onCancel: () => void;
 }) {
   const { lang, t } = useI18n();
+  const messageId = useId();
   const [stepTwoChecked, setStepTwoChecked] = useState(false);
 
   const needsTwoStep = requireSecondStep ?? danger;
@@ -44,69 +47,52 @@ export function ConfirmModal({
   const checkLabel =
     secondStepLabel ??
     (lang === "fa"
-      ? "نکات بالا را خواندم و می‌خواهم انجام شود"
-      : "I understand the note above and confirm");
+      ? "پیامدهای این عملیات را می‌پذیرم."
+      : "I understand the consequences and wish to proceed.");
 
   return (
     <DialogModal
       open={open}
       size="sm"
+      tone={danger ? "danger" : "default"}
       icon={danger ? <ShieldAlert size={18} /> : <AlertTriangle size={18} />}
       title={title}
-      subtitle={
-        needsTwoStep
-          ? lang === "fa"
-            ? "تایید نهایی"
-            : "Confirm Action"
-          : undefined
-      }
+      descriptionId={messageId}
       onClose={onCancel}
       busy={busy}
+      error={error}
       closeLabel={t.common.close}
       footer={
         <>
-          <button type="button" className="btn" autoFocus onClick={onCancel} disabled={busy}>
+          <button type="button" className="btn" data-dialog-focus="" onClick={onCancel} disabled={busy}>
             {t.common.cancel}
           </button>
           <button
             type="button"
             className={danger ? "btn btn-danger" : "btn btn-primary"}
-            onClick={onConfirm}
+            onClick={() => {
+              if (!busy && (!needsTwoStep || stepTwoChecked)) onConfirm();
+            }}
             disabled={busy || (needsTwoStep && !stepTwoChecked)}
           >
-            {busy ? t.common.loading : confirmLabel}
+            <span role="status">{busy ? t.common.loading : confirmLabel}</span>
           </button>
         </>
       }
     >
-      <div style={{ display: "flex", flexDirection: "column", gap: "0.9rem" }}>
-        <div
-          className={danger ? "alert-item alert-warn" : "alert-item alert-info"}
-          style={{ flexDirection: "row", alignItems: "flex-start", gap: "0.65rem" }}
-        >
-          <AlertTriangle
-            size={18}
-            style={{ flexShrink: 0, marginBlockStart: "0.1rem", color: danger ? "var(--warn)" : "var(--info)" }}
-            aria-hidden="true"
-          />
-          <div style={{ display: "flex", flexDirection: "column", gap: "0.4rem" }}>
-            <p style={{ fontSize: "0.86rem", lineHeight: 1.55, color: "var(--text-primary)", fontWeight: 500 }}>
-              {message}
-            </p>
-            {bullets && bullets.length > 0 && (
-              <ul style={{ margin: 0, paddingInlineStart: "1.1rem", display: "flex", flexDirection: "column", gap: "0.25rem", fontSize: "0.8rem", color: "var(--text-secondary)" }}>
-                {bullets.map((b, i) => (
-                  <li key={i}>{b}</li>
-                ))}
-              </ul>
-            )}
-          </div>
+      <div className="confirm-content">
+        <div className="confirm-summary">
+          <p id={messageId}>{message}</p>
+          {bullets && bullets.length > 0 && (
+            <ul>
+              {bullets.map((bullet, i) => <li key={i}><bdi>{bullet}</bdi></li>)}
+            </ul>
+          )}
         </div>
 
         {needsTwoStep && (
           <label
-            className={`pill-check ${stepTwoChecked ? "active" : ""}`}
-            style={{ borderRadius: "var(--radius-md)", padding: "0.65rem 0.85rem", justifyContent: "flex-start" }}
+            className={`pill-check confirm-check ${stepTwoChecked ? "active" : ""}`}
           >
             <input
               type="checkbox"
@@ -114,7 +100,7 @@ export function ConfirmModal({
               onChange={(e) => setStepTwoChecked(e.target.checked)}
               disabled={busy}
             />
-            <span style={{ fontSize: "0.83rem", lineHeight: 1.4 }}>{checkLabel}</span>
+            <span>{checkLabel}</span>
           </label>
         )}
       </div>
