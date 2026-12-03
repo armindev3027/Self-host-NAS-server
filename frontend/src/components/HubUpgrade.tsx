@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { ApiError, apiFetch } from "../api/client";
 import { useI18n } from "../i18n";
 import { ConfirmModal } from "./ConfirmModal";
+import { ManagementNotice } from "./ManagementLayout";
 import { RELEASES_URL, UPGRADE_GUIDE } from "../utils/projectLinks";
 
 const endpoint = "/api/services/hub-upgrade";
@@ -37,8 +38,8 @@ const messages: Record<string, [string, string]> = {
   review_required: ["ابتدا عملیات نیمه‌تمام را در تاریخچهٔ عملیات بررسی کنید.", "Review the interrupted operation in the operation history first."],
   operation_busy: ["عملیات دیگری در جریان است. بعد از پایان آن دوباره بررسی کنید.", "Another operation is in progress. Check again when it finishes."],
   upgrade_running: ["ارتقای دیگری در جریان است.", "An upgrade is already in progress."],
-  package_sources_unavailable: ["دسترسی به مخازن APT یا امضای آن‌ها تأیید نشد. بررسی میزبان را باز کنید.", "APT could not verify the package repositories. Run the host readiness check for details."],
-  host_not_ready: ["موارد مسدودشده را در کارت آمادگی نصب و ارتقا بررسی کنید.", "Review the blockers in the installation and upgrade readiness card."],
+  package_sources_unavailable: ["مخازن نرم‌افزاری تأیید نشدند. بخش آمادگی سرور را باز کنید.", "Package repositories could not be verified. Open Host readiness."],
+  host_not_ready: ["سرور آمادهٔ ارتقا نیست. بخش آمادگی سرور را باز کنید.", "The server is not ready to upgrade. Open Host readiness."],
   custom_config: ["این نصب مسیر تنظیمات اختصاصی دارد. ارتقا را از خط فرمان انجام دهید.", "This installation uses a custom configuration path. Upgrade from the command line."],
   version_changed: ["نسخهٔ نصب‌شده تغییر کرده است. دوباره نسخه‌ها را بررسی کنید.", "The installed version changed. Check for updates again."],
   release_changed: ["بسته پس از پیش‌نمایش تغییر کرده است. نسخه را دوباره بررسی و تأیید کنید.", "The update changed after preview. Check and confirm the release again."],
@@ -177,8 +178,8 @@ export function HubUpgrade({ knownVersion }: { knownVersion?: string | null }) {
 
   return <section className="card">
     <div className="card-header">
-      <h2 className="card-title">{fa ? "ارتقای برنامهٔ NAS" : "NAS Hub upgrade"}</h2>
-      <button type="button" className="btn btn-sm" disabled={busy || running} onClick={() => void inspect()}>
+      <h2 className="card-title">{fa ? "به‌روزرسانی" : "Software updates"}</h2>
+      <button type="button" className="btn btn-primary" disabled={busy || running} onClick={() => void inspect()}>
         {busy && !confirm ? (fa ? "در حال بررسی…" : "Checking…")
           : (fa ? "بررسی نسخهٔ جدید" : "Check for update")}
       </button>
@@ -208,16 +209,17 @@ export function HubUpgrade({ knownVersion }: { knownVersion?: string | null }) {
     {disconnected && <p className="field-hint">{running
       ? (fa ? "داشبورد موقتاً در دسترس نیست. وضعیت دوباره بررسی می‌شود." : "The dashboard is temporarily unavailable. Checking again automatically.")
       : localize("status_unavailable")}</p>}
-    {error && <p role="alert">{error}</p>}
+    {error && <ManagementNotice title={fa ? "عملیات ارتقا نیاز به بررسی دارد" : "Update needs attention"} detail={error} />}
     {plan?.candidate && <p>
       {fa ? "نسخهٔ امضاشده" : "Signed release"}{" "}<span className="mono ltr">{plan.candidate.version}</span>
       {" · "}{fa ? "حداقل نسخهٔ مبدأ" : "Minimum installed version"}{" "}<span className="mono ltr">{plan.candidate.min_version}</span>
     </p>}
-    {plan?.blockers.map(code => <p key={code} role="status">
-      {localize(code)}{" "}
-      {(code === "trust_key_required" || code === "manual_install_required") &&
-        <a href={UPGRADE_GUIDE} target="_blank" rel="noopener noreferrer">{fa ? "راهنمای ارتقا" : "Upgrade guide"}</a>}
-    </p>)}
+    {plan?.blockers.map(code => <ManagementNotice key={code}
+      tone={code === "up_to_date" || code === "no_release" ? "info" : "warn"}
+      title={localize(code)}
+      action={(code === "trust_key_required" || code === "manual_install_required")
+        ? <a className="btn" href={UPGRADE_GUIDE} target="_blank" rel="noopener noreferrer">{fa ? "راهنمای ارتقا" : "Upgrade guide"}</a>
+        : undefined} />)}
     {plan?.candidate && <a className="quiet-link" href={RELEASES_URL + "/tag/v" + encodeURIComponent(plan.candidate.version)}
       target="_blank" rel="noopener noreferrer">{fa ? "یادداشت‌های این نسخه" : "Release notes for this version"}</a>}
     {plan?.candidate && !plan.blockers.length && <button type="button" className="btn btn-primary"

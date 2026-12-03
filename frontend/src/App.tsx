@@ -263,7 +263,6 @@ function HubRoot() {
           </button>
         </div>
       )}
-      <OperationStatus owner={auth.role === "owner"} />
       {page === "overview" && (
         overview ? (
           <OverviewPage owner={auth.role === "owner"} data={overview} stale={Boolean(connectionError)} refreshing={overviewRefreshing} onRefresh={loadOverview} onNavigate={navigate} onNotify={notify} />

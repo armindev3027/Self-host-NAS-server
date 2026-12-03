@@ -94,13 +94,16 @@ export function ExternalBackup({ owner }: { owner: boolean }) {
   if (!owner) return null;
   return <section className="card">
     <h2 className="card-title">{fa ? "بکاپ خارجی و بازیابی" : "External backup and recovery"}</h2>
-    <p>{fa ? "هارد مستقل را وصل و در صفحه ذخیره‌سازی متصل کنید. این نسخه از بکاپ به فضای لینوکسی ext4، XFS یا Btrfs نیاز دارد و هیچ دیسکی را فرمت نمی‌کند." : "Connect and mount an independent disk from Storage. This backup requires ext4, XFS or Btrfs storage and never formats disks."}</p>
-    {!restore && <p>{fa
-      ? "پیش از بکاپ، از صفحهٔ سرویس‌ها Samba، سرور Immich و FileBrowser را در صورت فعال بودن متوقف کنید. برای بکاپ کامل Immich، دیتابیس PostgreSQL آن را روشن بگذارید."
-      : "Before backup, use Services to stop Samba, the Immich server, and FileBrowser if active. For a full Immich backup, leave its PostgreSQL database running."}</p>}
+    <label className="management-option"><input type="checkbox" checked={restore} disabled={busy || active} onChange={e => { setRestore(e.target.checked); setFilesOnly(false); setPassword(""); setPasswordConfirm(""); setKeySaved(false); setName(freshName(e.target.checked ? "Recovered-NAS" : "NAS-Backup")); setPlan(null); }} /> {fa ? "بازیابی از بکاپ قبلی" : "Recover an existing backup"}</label>
+    {!restore && <p className="field-hint">{fa
+      ? "Samba، Immich و FileBrowser را متوقف کنید. برای بکاپ کامل Immich، دیتابیس آن روشن بماند."
+      : "Stop Samba, Immich and FileBrowser. Keep the Immich database running for a full backup."}</p>}
+    <details className="technical-detail">
+      <summary>{fa ? "دیسک مناسب" : "Supported drives"}</summary>
+      <p>{fa ? "یک دیسک مستقل با ext4، XFS یا Btrfs را در صفحهٔ ذخیره‌سازی متصل کنید." : "Mount an independent ext4, XFS or Btrfs drive in Storage."}</p>
+    </details>
     <label><input type="checkbox" checked={encrypted} disabled={busy || active} onChange={e => { setEncrypted(e.target.checked); setPassword(""); setPasswordConfirm(""); setKeySaved(false); setPlan(null); }} /> {fa ? "بکاپ رمزگذاری‌شده؛ برای بازیابی به رمز نیاز است" : "Encrypted backup; recovery requires the passphrase"}</label>
     {!encrypted && <p role="alert">{fa ? "این حالت رمزگذاری ندارد و تنظیمات محرمانه را هم ذخیره می‌کند؛ فقط برای نسخه‌های قدیمی یا خروجی آگاهانه استفاده کنید." : "This mode stores unencrypted private settings. Use it for legacy bundles or an intentional plaintext export."}</p>}
-    <label><input type="checkbox" checked={restore} disabled={busy || active} onChange={e => { setRestore(e.target.checked); setFilesOnly(false); setPassword(""); setPasswordConfirm(""); setKeySaved(false); setName(freshName(e.target.checked ? "Recovered-NAS" : "NAS-Backup")); setPlan(null); }} /> {fa ? "می‌خواهم از بکاپ قبلی بازیابی کنم" : "Recover an existing backup"}</label>
     {!restore && <label><input type="checkbox" checked={filesOnly} disabled={busy || active} onChange={e => { setFilesOnly(e.target.checked); setPlan(null); }} /> {fa ? "فقط فایل‌ها؛ خروجی دیتابیس Immich ذخیره نشود" : "Files only (skip the Immich database dump)"}</label>}
     {restore && <div className="field"><span className="mono ltr">{source || "—"}</span><button type="button" className="btn" disabled={busy || active} onClick={() => void browse("", "source")}>{fa ? "انتخاب پوشه بکاپ" : "Choose backup folder"}</button><p>{fa ? "بازیابی در پوشه تازه انجام می‌شود؛ دیتابیس و تنظیمات سرور فعلی بازنویسی نمی‌شوند." : "Recovery stages files into a fresh folder; the running database and host settings are not overwritten."}</p></div>}
     <div className="field"><span className="mono ltr">{parent || "—"}</span><button type="button" className="btn" disabled={busy || active} onClick={() => void browse("", "parent")}>{fa ? "انتخاب مقصد" : "Choose destination"}</button></div>

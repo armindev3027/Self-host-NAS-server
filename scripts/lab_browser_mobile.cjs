@@ -48,8 +48,9 @@ print(json.dumps({'url':'http://127.0.0.1:'+str(v['http_port']),'account':accoun
    }
    // A disconnected read is visible and actionable in the operations region.
    await page.route('**/api/operations',route=>route.abort('failed'));
+   await page.getByRole('button',{name:lang==='fa'?/^گزارش عملیات/:/^Activity log/}).click();
    const region=page.getByRole('region',{name:lang==='fa'?'وضعیت عملیات':'Operation status',exact:true});
-   await region.getByRole('alert').filter({hasText:lang==='fa'?'اتصال شبکه':'network connection'}).waitFor({timeout:15000});
+   await region.getByRole('alert').filter({hasText:lang==='fa'?'گزارش به‌روز نشد':'Could not refresh activity'}).waitFor({timeout:15000});
    await page.unroute('**/api/operations');
    const screenshots=path.join(repo,'.nas-lab/browser-proof');fs.mkdirSync(screenshots,{recursive:true});
    await page.screenshot({path:path.join(screenshots,'mobile-'+lang+'.png'),fullPage:true});

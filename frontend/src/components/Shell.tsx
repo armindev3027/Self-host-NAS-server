@@ -11,6 +11,7 @@ import {
   ServerCog,
   Settings,
   ShieldCheck,
+  SlidersHorizontal,
   User,
   Users,
 } from "lucide-react";
@@ -19,6 +20,7 @@ import type { PageKey, SystemAlert } from "../api/types";
 import { useI18n } from "../i18n";
 import { ConfirmModal } from "./ConfirmModal";
 import { DialogModal } from "./DialogModal";
+import { OperationStatus } from "./OperationStatus";
 import { ThemeLangBar } from "./ThemeLangBar";
 
 export function Shell({
@@ -58,6 +60,7 @@ export function Shell({
   const [logoutConfirmOpen, setLogoutConfirmOpen] = useState(false);
   const [logoutBusy, setLogoutBusy] = useState(false);
   const [logoutError, setLogoutError] = useState("");
+  const [preferencesOpen, setPreferencesOpen] = useState(false);
   const mainRef = useRef<HTMLElement>(null);
   const alertsButtonRef = useRef<HTMLButtonElement>(null);
   const alertCount = new Intl.NumberFormat(lang).format(alerts.length);
@@ -219,44 +222,46 @@ export function Shell({
           }}
         >{t.skipToContent}</a>
         <header className="topbar">
-          <div className="topbar-group">
+          <div className="topbar-group toolbar-controls">
             <button
               type="button"
-              className="btn btn-sm mobile-menu-btn"
+              className="btn toolbar-icon mobile-menu-btn"
               onClick={() => setMobileNav(true)}
               aria-expanded={mobileNav}
               aria-controls="hub-navigation"
               aria-haspopup="dialog"
               aria-label={t.common.menu}
             >
-              <Menu size={16} aria-hidden="true" />
+              <Menu size={18} aria-hidden="true" />
             </button>
-            <button type="button" className="btn btn-sm topbar-search-btn" onClick={onOpenPalette} aria-label={t.common.quickJump} aria-haspopup="dialog" aria-keyshortcuts="Control+K Meta+K">
-              <Search size={14} aria-hidden="true" />
+            <button type="button" className="btn toolbar-search topbar-search-btn" onClick={onOpenPalette} aria-label={t.common.quickJump} aria-haspopup="dialog" aria-keyshortcuts="Control+K Meta+K">
+              <Search size={18} aria-hidden="true" />
               <span className="hide-mobile">{t.common.quickJump}</span>
               <kbd className="mono ltr hide-mobile" aria-hidden="true">Ctrl K</kbd>
             </button>
           </div>
 
-          <div className="topbar-group">
+          <div className="topbar-group toolbar-controls">
             <button
               type="button"
-              className="btn btn-sm"
-              aria-label={t.nav.notifications}
+              className="btn toolbar-icon"
+              aria-label={unreadNotifs > 0 ? `${t.nav.notifications} · ${unreadNotifs}` : t.nav.notifications}
+              title={t.nav.notifications}
               onClick={() => onNavigate("notifications")}
               style={{ color: unreadNotifs > 0 ? "var(--accent)" : undefined }}
             >
-              <Bell size={14} aria-hidden="true" />
+              <Bell size={18} aria-hidden="true" />
               {unreadNotifs > 0 && (
-                <span className="badge badge-danger" style={{ padding: "0.05rem 0.4rem", fontSize: "0.7rem" }}>
-                  {unreadNotifs}
+                <span className="toolbar-count" aria-hidden="true">
+                  {unreadNotifs > 9 ? "9+" : unreadNotifs}
                 </span>
               )}
             </button>
+            <OperationStatus owner={userRole === "owner"} toolbar />
             {alerts.length > 0 && (
               <button
                 type="button"
-                className="btn btn-sm"
+                className="btn toolbar-icon"
                 ref={alertsButtonRef}
                 aria-expanded={alertsOpen}
                 aria-controls={alertsOpen ? "hub-alerts" : undefined}
@@ -265,11 +270,16 @@ export function Shell({
                 onClick={() => setAlertsOpen((v) => !v)}
                 style={{ color: alerts.some((a) => a.severity === "error") ? "var(--danger)" : "var(--warn)" }}
               >
-                <AlertTriangle size={14} aria-hidden="true" />
-                <span aria-hidden="true">{alertCount}<span className="hide-mobile"> {lang === "en" && alerts.length === 1 ? "alert" : t.alerts.issuesBadge}</span></span>
+                <AlertTriangle size={18} aria-hidden="true" />
+                <span className="toolbar-dot is-warning" aria-hidden="true" />
               </button>
             )}
-            <ThemeLangBar />
+            <div className="hide-mobile"><ThemeLangBar /></div>
+            <button type="button" className="btn toolbar-icon toolbar-preferences" aria-haspopup="dialog"
+              aria-expanded={preferencesOpen} aria-label={lang === "fa" ? "زبان و ظاهر" : "Language and appearance"}
+              onClick={() => setPreferencesOpen(true)}>
+              <SlidersHorizontal size={18} aria-hidden="true" />
+            </button>
           </div>
         </header>
 
@@ -311,6 +321,12 @@ export function Shell({
           {children}
         </main>
       </div>
+
+      <DialogModal open={preferencesOpen} title={lang === "fa" ? "زبان و ظاهر" : "Language and appearance"}
+        size="sm" icon={<SlidersHorizontal size={18} />} closeLabel={t.common.close}
+        dismissOnBackdrop onClose={() => setPreferencesOpen(false)}>
+        <div className="management-actions"><ThemeLangBar showThemeLabel /></div>
+      </DialogModal>
 
       <ConfirmModal
         open={logoutConfirmOpen}

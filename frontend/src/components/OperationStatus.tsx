@@ -1,7 +1,11 @@
+import { Activity } from "lucide-react";
 import { useEffect, useState } from "react";
 import { apiFetch } from "../api/client";
 import { useI18n } from "../i18n";
 import { ConfirmModal } from "./ConfirmModal";
+import { DialogModal } from "./DialogModal";
+import { ManagementNotice } from "./ManagementLayout";
+import { StatusBadge, type BadgeKind } from "./StatusBadge";
 
 interface Operation {
   id: string;
@@ -45,10 +49,11 @@ const names: Record<string, [string, string]> = {
   power: ["خاموش کردن یا ریستارت", "Shutdown or restart"],
 };
 
-export function OperationStatus({ owner }: { owner: boolean }) {
+export function OperationStatus({ owner, toolbar = false }: { owner: boolean; toolbar?: boolean }) {
   const { lang } = useI18n();
   const fa = lang === "fa";
   const [history, setHistory] = useState<History | null>(null);
+  const [open, setOpen] = useState(false);
   const [error, setError] = useState("");
   const [review, setReview] = useState<Operation | null>(null);
   const [saving, setSaving] = useState(false);
@@ -58,10 +63,11 @@ export function OperationStatus({ owner }: { owner: boolean }) {
     running: fa ? "در حال انجام" : "In progress",
     succeeded: fa ? "کامل شد" : "Completed",
     failed: fa ? "ناموفق" : "Failed",
-    interrupted: fa ? "نیمه‌تمام؛ موفقیت تأیید نشده" : "Interrupted; completion unconfirmed",
+    interrupted: fa ? "نیمه‌تمام" : "Interrupted",
   };
+  const kinds: Record<Operation["status"], BadgeKind> = { running: "info", succeeded: "ok", failed: "danger", interrupted: "warn" };
   const statusLabel = (item: Operation) => item.kind === "backup_request" && item.status === "succeeded"
-    ? (fa ? "درخواست ارسال شد؛ نتیجه بکاپ جداگانه ثبت می‌شود" : "Request submitted; backup completion is recorded separately")
+    ? (fa ? "درخواست ثبت شد" : "Request submitted")
     : statuses[item.status];
 
   const load = async () => {
@@ -107,47 +113,65 @@ export function OperationStatus({ owner }: { owner: boolean }) {
   };
 
   const recovery = history?.storage_recovery;
-  if (!history && !error) return null;
-  if (history && !history.busy && !history.items.length && !recovery?.needs_recovery && !error) return null;
+  const attention = Boolean(error || recovery?.needs_recovery || history?.needs_review.length || history?.items[0]?.status === "failed");
+  const title = fa ? "گزارش عملیات" : "Activity log";
+  const indicator = attention ? (fa ? "نیاز به بررسی" : "Needs attention") : history?.busy ? statuses.running : "";
+  const items = history?.items ?? [];
+  if (!toolbar && !history?.busy && !items.length && !attention) return null;
 
-  return <section className="card" aria-label={fa ? "وضعیت عملیات" : "Operation status"}>
+  const content = <div className="activity-content" role="region" aria-label={fa ? "وضعیت عملیات" : "Operation status"}>
     {recovery?.needs_recovery && (
-      <div role="alert" className="alert-item alert-error" style={{ marginBlockEnd: "0.5rem" }}>
-        <strong>
-          {fa ? "عملیات ذخیره‌سازی نیاز به بازیابی با دسترسی مدیر سیستم (root) دارد" : "Storage configuration requires OS-root recovery"}
-        </strong>
-        <p className="field-hint" style={{ color: "var(--text-primary)" }}>
-          {fa
-            ? "تا پیش از بررسی و تکمیل بازیابی در سرور (scripts/storage_recovery.py review یا install.sh --recover)، تغییرات و سرویس‌های داده مسدود هستند."
-            : "Data services and storage changes are blocked until interrupted storage changes are reviewed as root (scripts/storage_recovery.py review or install.sh --recover)."}
-        </p>
-        {(recovery.operation || recovery.phase || recovery.reason) && (
-          <div className="mono ltr stat-meta">
-            {[recovery.operation, recovery.phase, recovery.reason].filter(Boolean).join(" · ")}
-          </div>
-        )}
-      </div>
+      <ManagementNotice
+        tone="error"
+        title={fa ? "ذخیره‌سازی نیاز به بازیابی دارد" : "Storage recovery required"}
+        message={fa ? "تغییرات و سرویس‌های داده تا پایان بازیابی با دسترسی root مسدودند." : "Data services and changes are blocked until an administrator completes recovery as root."}
+        detail={["scripts/storage_recovery.py review / install.sh --recover", recovery.operation, recovery.phase, recovery.reason, recovery.details].filter(Boolean).join("\n")}
+      />
     )}
-    {error && <p role="alert">{fa ? "وضعیت عملیات قابل دریافت نیست؛ اطلاعات قبلی ممکن است قدیمی باشد. " : "Operation status is unavailable; previous information may be stale. "}{error}</p>}
-    {history?.busy && <p role="status" aria-live="polite">
-      {history.current ? `${name(history.current.kind)} — ${statuses.running}` : (fa ? "نصب یا نگهداری سیستم در حال انجام است." : "System installation or maintenance is in progress.")}
-      {fa ? " تغییرات ناسازگار تا پایان این کار مسدود هستند." : " Conflicting changes are blocked until this finishes."}
-    </p>}
-    {history?.needs_review.map((item) => <div key={item.id} role="alert">
-      <p>{name(item.kind)}: {statuses.interrupted}. {fa ? "برای محافظت از اطلاعات، تغییرات جدید موقتاً متوقف شده‌اند." : "New changes are temporarily blocked to protect your data."}</p>
-      {owner ? <button type="button" className="btn" onClick={() => {
+    {error && <ManagementNotice title={fa ? "گزارش به‌روز نشد" : "Could not refresh activity"}
+      message={history ? (fa ? "آخرین اطلاعات دریافت‌شده نمایش داده می‌شود." : "Showing the last available information.") : undefined}
+      detail={error} action={<button type="button" className="btn" onClick={() => void load()}>{fa ? "تلاش دوباره" : "Try again"}</button>} />}
+    {history?.busy && <ManagementNotice tone="info"
+      title={history.current ? `${name(history.current.kind)} · ${statuses.running}` : (fa ? "سیستم مشغول است" : "System busy")}
+      message={fa ? "تغییرات وابسته تا پایان این عملیات در دسترس نیستند." : "Related changes are unavailable until this operation finishes."} />}
+    {history?.needs_review.map((item) => <ManagementNotice key={item.id} title={`${name(item.kind)} · ${statuses.interrupted}`}
+      message={owner ? (fa ? "برای ادامه، نتیجهٔ عملیات قبلی را بررسی کنید." : "Review the previous outcome to continue.") : (fa ? "مالک باید نتیجهٔ عملیات را بررسی کند." : "The owner must review the operation.")}
+      detail={item.error ?? undefined} action={owner ? <button type="button" className="btn" onClick={() => {
         setReviewError("");
         setReview(item);
-      }}>{fa ? "بررسی عملیات نیمه‌تمام" : "Review interrupted operation"}</button> : <p>{fa ? "مالک اصلی باید وضعیت را بررسی کند." : "The owner must review this operation."}</p>}
-    </div>)}
-    {history?.items[0]?.status === "failed" && <p role="alert">{fa ? "آخرین عملیات ناموفق بود؛ جزئیات در گزارش ثبت شده است." : "The latest operation failed; details are recorded in the history."}</p>}
-    {!!history?.items.length && <details>
-      <summary>{fa ? "گزارش عملیات" : "Operation history"}</summary>
-      <ul>{history.items.slice(0, 10).map((item) => <li key={item.id}>
-        {name(item.kind)} — {statusLabel(item)} — {new Date(item.started_at * 1000).toLocaleString(fa ? "fa-IR" : "en")}
-        {item.error && <p>{item.error}</p>}
-      </li>)}</ul>
-    </details>}
+      }}>{fa ? "بررسی عملیات نیمه‌تمام" : "Review interrupted operation"}</button> : undefined} />)}
+    {items.length > 0 ? <ul className="activity-list">
+      {items.slice(0, 10).map(item => (
+        <li key={item.id}>
+          <div className="activity-row">
+            <strong>{name(item.kind)}</strong>
+            <StatusBadge kind={kinds[item.status]} label={statusLabel(item)} />
+          </div>
+          <time className="field-hint" dateTime={new Date(item.started_at * 1000).toISOString()}>
+            {new Date(item.started_at * 1000).toLocaleString(fa ? "fa-IR" : "en", { dateStyle: "medium", timeStyle: "short" })}
+          </time>
+          {item.error && <details className="technical-detail">
+            <summary>{fa ? "جزئیات خطا" : "Error details"}</summary>
+            <p dir="auto">{item.error}</p>
+          </details>}
+        </li>
+      ))}
+    </ul> : !error && !history?.busy && <p className="field-hint" role="status">
+      {!history ? (fa ? "در حال دریافت گزارش…" : "Loading activity…")
+        : (fa ? "هنوز عملیاتی ثبت نشده است." : "No recorded operations yet.")}
+    </p>}
+  </div>;
+
+  return <>
+    {toolbar ? <>
+      <button type="button" className="btn toolbar-icon" aria-haspopup="dialog" aria-expanded={open}
+        aria-label={indicator ? `${title}، ${indicator}` : title} title={title} onClick={() => setOpen(true)}>
+        <Activity size={18} aria-hidden="true" />
+        {indicator && <span className={`toolbar-dot ${attention ? "is-warning" : ""}`} aria-hidden="true" />}
+      </button>
+      <DialogModal open={open} title={title} icon={<Activity size={19} />} closeLabel={fa ? "بستن" : "Close"}
+        onClose={() => setOpen(false)} dismissOnBackdrop>{content}</DialogModal>
+    </> : <section className="card">{content}</section>}
     <ConfirmModal open={review !== null} danger={false} requireSecondStep busy={saving} error={reviewError}
       title={fa ? "بررسی عملیات نیمه‌تمام" : "Review interrupted operation"}
       message={fa ? "اتصال دیسک‌ها و نتیجه عملیات قبلی را بررسی کنید. این تأیید فقط اجازه شروع کارهای جدید را می‌دهد؛ عملیات قبلی تکرار نمی‌شود و موفق اعلام نمی‌شود." : "Check disk connections and the previous operation's outcome. This acknowledgement only allows new work; it does not retry the old operation or mark it successful."}
@@ -155,5 +179,5 @@ export function OperationStatus({ owner }: { owner: boolean }) {
       secondStepLabel={fa ? "اتصال دیسک‌ها و نتیجه عملیات قبلی را بررسی کردم" : "I checked the disks and the previous operation's outcome"}
       confirmLabel={fa ? "ثبت بررسی و اجازه ادامه" : "Record review and allow new work"}
       onConfirm={acknowledge} onCancel={() => { if (!saving) setReview(null); }} />
-  </section>;
+  </>;
 }

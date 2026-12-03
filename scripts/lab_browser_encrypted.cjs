@@ -31,6 +31,7 @@ print(json.dumps({'url':'http://127.0.0.1:'+str(v['http_port']),'account':accoun
   await page.locator('#auth-pass').fill(fixture.account.password);
   await page.locator('form button[type=submit]').click();
   await page.locator('nav[aria-label=Primary]').getByRole('button',{name:'Backups',exact:true}).click();
+  await page.locator('summary').filter({hasText:'External backup and recovery'}).click();
   const section=page.locator('section').filter({has:page.getByRole('heading',{name:'External backup and recovery',exact:true})});
   await section.getByText('Encrypted backup; recovery requires the passphrase',{exact:true}).waitFor();
   if(!await section.getByLabel('Encrypted backup; recovery requires the passphrase',{exact:true}).isChecked())throw Error('Encrypted backup is not the default');

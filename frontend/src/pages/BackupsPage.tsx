@@ -1,20 +1,22 @@
-import { ArchiveRestore, BookOpen, Download, Play, RefreshCw, ShieldCheck, Trash2 } from "lucide-react";
-import { useEffect, useId, useRef, useState } from "react";
+import { ArchiveRestore, BookOpen, Download, HardDrive, Play, RefreshCw, Settings2, ShieldCheck, Trash2 } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
 import { apiFetch } from "../api/client";
 import type { ArchiveFileItem, BackupSummary } from "../api/types";
 import { ConfirmModal } from "../components/ConfirmModal";
 import { DialogModal } from "../components/DialogModal";
-import { ProDisclosure } from "../components/ProDisclosure";
+import { ManagementHeader, ManagementNotice, ManagementSection } from "../components/ManagementLayout";
 import { PageSkeleton } from "../components/Skeleton";
-import { SquircleIcon } from "../components/SquircleIcon";
 import { StatusBadge } from "../components/StatusBadge";
 import { useI18n } from "../i18n";
 import { ExternalBackup } from "../components/ExternalBackup";
 
 export function BackupsPage({ onNotify, owner = false }: { onNotify: (msg: string) => void; owner?: boolean }) {
   const { lang, t } = useI18n();
+  const fa = lang === "fa";
   const [data, setData] = useState<BackupSummary | null>(null);
   const [loadError, setLoadError] = useState("");
+  const [actionError, setActionError] = useState("");
+  const [actionPending, setActionPending] = useState(false);
   const [mode, setMode] = useState<"5x" | "1x">("5x");
   const [timesStr, setTimesStr] = useState("02:00, 07:00, 12:00, 17:00, 22:00");
   const [singleTime, setSingleTime] = useState("02:00");
@@ -32,7 +34,6 @@ export function BackupsPage({ onNotify, owner = false }: { onNotify: (msg: strin
   const [restoreStatus, setRestoreStatus] = useState("");
   const archiveRequest = useRef(0);
   const scheduleDirtyRef = useRef(false);
-  const capId = useId();
 
   const load = () => {
     apiFetch<BackupSummary>("/api/backups/summary")
@@ -58,18 +59,29 @@ export function BackupsPage({ onNotify, owner = false }: { onNotify: (msg: strin
     return () => window.clearInterval(id);
   }, []);
 
-  const postAction = async (url: string, body?: unknown, reportError = onNotify): Promise<boolean> => {
+  const postAction = async (url: string, body?: unknown, reportError = setActionError): Promise<boolean> => {
+    if (actionPending) return false;
+    setActionPending(true);
+    setActionError("");
     try {
       const r = await apiFetch<{ message: string }>(url, {
         method: "POST",
         body: body !== undefined ? JSON.stringify(body) : undefined,
       });
-      onNotify(r.message);
+      const feedback: Record<string, string> = {
+        "/api/backups/run-now": fa ? "درخواست بکاپ ثبت شد. نتیجه در گزارش عملیات می‌آید." : "Backup requested. Follow the outcome in the activity log.",
+        "/api/backups/verify": fa ? "درخواست بررسی ثبت شد." : "Verification requested.",
+        "/api/backups/schedule": fa ? "زمان‌بندی ذخیره شد." : "Schedule saved.",
+        "/api/backups/local-snapshot": fa ? "نسخهٔ محلی ساخته شد." : "Local snapshot created.",
+      };
+      onNotify(feedback[url] ?? r.message);
       load();
       return true;
     } catch (e) {
       reportError(e instanceof Error ? e.message : (lang === "fa" ? "عملیات ناموفق بود." : "Operation failed."));
       return false;
+    } finally {
+      setActionPending(false);
     }
   };
 
@@ -128,48 +140,61 @@ export function BackupsPage({ onNotify, owner = false }: { onNotify: (msg: strin
   };
 
   if (!data) return loadError ? <div role="alert" className="card">{loadError} <button type="button" className="btn" onClick={load}>{t.common.refresh}</button></div> : <PageSkeleton cards={2} rows={4} />;
+  const scheduled = Boolean(data.timer?.enabled && data.timer.active);
+  const running = Boolean(data.timer?.running_now || data.last_operation?.status === "running");
+  const lastSuccess = data.last_success_at ? new Date(data.last_success_at * 1000) : null;
+  const sourceNames: Record<string, string> = {
+    immich: fa ? "عکس‌های Immich" : "Immich photos",
+    clouddata: fa ? "فایل‌های ابری" : "Cloud files",
+    appdata: fa ? "داده‌های برنامه‌ها" : "Application data",
+    pc_data: fa ? "فایل‌های کامپیوتر" : "PC files",
+  };
+  const header = <ManagementHeader title={fa ? "بکاپ و بازیابی" : "Backup and recovery"} icon={HardDrive}
+    description={fa ? "وضعیت نسخه‌های پشتیبان و روش‌های بازیابی" : "Backup status and recovery options"}
+    actions={<>
+      {owner && <button type="button" className="btn btn-primary" disabled={actionPending || running}
+        onClick={() => void postAction(data.enabled ? "/api/backups/run-now" : "/api/backups/local-snapshot")}>
+        <Play size={16} aria-hidden="true" />
+        {actionPending ? t.common.loading : data.enabled ? (fa ? "اجرای بکاپ" : "Run backup") : (fa ? "بکاپ محلی" : "Local snapshot")}
+      </button>}
+      <button type="button" className="btn" onClick={load}><RefreshCw size={16} aria-hidden="true" />{t.common.refresh}</button>
+    </>} />;
+  const notices = <>
+    {loadError && <ManagementNotice title={fa ? "وضعیت بکاپ به‌روز نشد" : "Could not refresh backups"}
+      message={fa ? "آخرین اطلاعات دریافت‌شده نمایش داده می‌شود." : "Showing the last available information."} detail={loadError} />}
+    {actionError && <ManagementNotice tone="error" title={fa ? "درخواست بکاپ نیاز به بررسی دارد" : "Backup request needs attention"}
+      detail={actionError} />}
+    {!owner && <p className="field-hint">{fa ? "اجرای بکاپ و بازیابی با حساب مالک انجام می‌شود." : "Only the owner can run backups and restore files."}</p>}
+  </>;
+  const external = owner && <ManagementSection title={fa ? "بکاپ و بازیابی با دیسک خارجی" : "External backup and recovery"} icon={HardDrive}>
+    <ExternalBackup owner={owner} />
+  </ManagementSection>;
+  const summary = <section className="card">
+    <div className="card-header">
+      <h2 className="card-title">{fa ? "بکاپ خودکار" : "Automatic backup"}</h2>
+      <StatusBadge kind={running ? "info" : scheduled ? "ok" : "warn"} label={running ? t.overview.backupRunning : scheduled ? t.common.enabled : t.common.disabled} />
+    </div>
+    {!data.enabled ? <p className="field-hint">{fa ? "مقصد بکاپ خودکار تنظیم نشده است." : "No automatic backup destination is configured."}</p> : <>
+      {!scheduled && <p className="field-hint">{fa ? "زمان‌بندی فعال نیست. اتصال دیسک و زمان‌بندی را بررسی کنید." : "The schedule is inactive. Check the drive connection and schedule."}</p>}
+      <dl className="management-facts">
+        <div><dt>{fa ? "آخرین بکاپ موفق" : "Last successful backup"}</dt><dd>{lastSuccess
+          ? <time dateTime={lastSuccess.toISOString()}>{lastSuccess.toLocaleString(fa ? "fa-IR" : "en", { dateStyle: "medium", timeStyle: "short" })}</time>
+          : t.overview.noRecord}</dd></div>
+        {scheduled && data.timer?.next_run && <div><dt>{fa ? "اجرای بعدی" : "Next backup"}</dt><dd><bdi>{data.timer.next_run}</bdi></dd></div>}
+      </dl>
+    </>}
+  </section>;
   if (!data.enabled) {
     return (
-      <>
-        <div className="page-head">
-          <div>
-            <h1 className="page-title">{t.backups.title}</h1>
-            <p className="page-sub">{t.backups.sub}</p>
-          </div>
-          <div className="topbar-group">
-            {owner && (
-              <button type="button" className="btn btn-primary btn-sm" onClick={() => postAction("/api/backups/local-snapshot")}>
-                <Play size={14} aria-hidden="true" /> {t.backups.createLocalSnapshot}
-              </button>
-            )}
-            <button type="button" className="btn btn-sm" onClick={load} aria-label={t.common.refresh}>
-              <RefreshCw size={14} aria-hidden="true" />
-            </button>
-          </div>
-        </div>
-        {!owner && (
-          <p role="status" className="field-hint">
-            {lang === "fa"
-              ? "بکاپ، زمان‌بندی، بازیابی و دانلود آرشیوها فقط با حساب مالک اصلی امکان‌پذیر است."
-              : "Running backups, editing schedules, restoring files, and downloading archives require the owner account."}
-          </p>
-        )}
-        <ExternalBackup owner={owner} />
-        <section className="hero-banner">
-          <div style={{ display: "flex", alignItems: "center", gap: "0.85rem" }}>
-            <SquircleIcon kind="backup" size={20} />
-            <div style={{ display: "flex", flexDirection: "column", gap: "0.25rem" }}>
-              <strong style={{ fontSize: "1rem" }}>{t.backups.singleDiskDisabledTitle}</strong>
-              <p className="field-hint" style={{ color: "var(--text-primary)" }}>{t.backups.singleDiskDisabledDesc}</p>
-            </div>
-          </div>
-          <StatusBadge kind="info" label={t.common.singleDiskBadge} />
-        </section>
-
+      <div className="management-page">
+        {header}
+        {notices}
+        {summary}
+        {external}
         {(Boolean(data.db_dumps?.length) || Boolean(data.sys_tarballs?.length)) && (
           <section className="card">
             <h2 className="card-title">{t.backups.downloadsTitle}</h2>
-            <div className="card-grid" style={{ gridTemplateColumns: "repeat(auto-fit, minmax(310px, 1fr))" }}>
+            <div className="management-grid">
               {data.db_dumps?.slice(0, 4).map((f) => (
                 <div key={f.name} className="vol-item" style={{ flexWrap: "nowrap" }}>
                   <div style={{ minWidth: 0, flex: 1 }}>
@@ -199,111 +224,72 @@ export function BackupsPage({ onNotify, owner = false }: { onNotify: (msg: strin
             </div>
           </section>
         )}
-      </>
+      </div>
     );
   }
 
-  const vRes = data.verify?.result as Record<string, unknown> | null | undefined;
+  const vRes = data.verify?.result;
+  const verificationLabel = vRes?.status === "verified" ? (fa ? "محتوا بررسی شد" : "Contents verified")
+    : vRes?.status === "metadata_matched" ? (fa ? "مشخصات فایل‌ها مطابق است" : "File metadata matched")
+      : (fa ? "نیاز به بررسی" : "Needs review");
 
   return (
-    <>
-      <ExternalBackup owner={owner} />
-      {loadError && <div role="alert" className="card">{lang === "fa" ? "دریافت وضعیت ناموفق بود؛ اطلاعات زیر ممکن است قدیمی باشد: " : "Status refresh failed; data below may be stale: "}{loadError}</div>}
-      <div className="page-head">
-        <div>
-          <h1 className="page-title">{t.backups.title}</h1>
-          <p className="page-sub">{t.backups.sub}</p>
-        </div>
-        <div className="topbar-group">
-          {owner && (
-            <button type="button" className="btn btn-primary btn-sm" disabled={data.timer?.running_now} onClick={() => postAction("/api/backups/run-now")}>
-              <Play size={14} aria-hidden="true" /> {t.backups.runNow}
-            </button>
-          )}
-          <button type="button" className="btn btn-sm" onClick={openReadme}>
-            <BookOpen size={14} aria-hidden="true" /> {t.backups.restoreGuide}
-          </button>
-          <button type="button" className="btn btn-sm" onClick={load} aria-label={t.common.refresh}>
-            <RefreshCw size={14} aria-hidden="true" />
-          </button>
-        </div>
-      </div>
-
-      {!owner && (
-        <p role="status" className="field-hint">
-          {lang === "fa"
-            ? "بخش بکاپ برای شما فقط قابل مشاهده است؛ اجرای بکاپ، بررسی صحت، پاک‌سازی سطل بازیافت، بازیابی فایل و تغییر زمان‌بندی فقط با مالک اصلی است."
-            : "Backups are read-only for this account. Running backups, verifying, pruning, restoring, downloading, and editing schedules require the owner account."}
-        </p>
-      )}
+    <div className="management-page">
+      {header}
+      {notices}
+      {summary}
+      {external}
 
       {data.verify?.running && (
         <div className="card">
-          <StatusBadge kind="warn" label={`${t.backups.verifyRunning} (${data.verify.phase || "sync"})…`} />
+          <StatusBadge kind="info" label={t.backups.verifyRunning} />
         </div>
       )}
 
-      {data.verify?.error && <div role="alert" className="card">{lang === "fa" ? "بررسی صحت ناموفق بود: " : "Verification failed: "}{data.verify.error}</div>}
+      {data.verify?.error && <ManagementNotice tone="error" title={fa ? "بررسی صحت کامل نشد" : "Verification failed"} detail={data.verify.error} />}
 
       {vRes && !data.verify?.running && !data.verify?.error && (
         <div className="card">
           <div className="card-header">
-            <span className="card-title">{t.backups.verifyResultTitle} ({String(vRes.checked_at ?? "")})</span>
-            <StatusBadge
-              kind={vRes.status === "verified" ? "ok" : "warn"}
-              label={`${t.backups.verifySummaryDiff}: Immich ${String(vRes.immich_diff_count ?? 0)} · Cloud ${String(vRes.cloud_diff_count ?? 0)} · ${lang === "fa" ? "سایر" : "Other"} ${String(vRes.additional_diff_count ?? 0)}`}
-            />
+            <h2 className="card-title">{t.backups.verifyResultTitle}</h2>
+            <StatusBadge kind={vRes.status === "verified" ? "ok" : vRes.status === "metadata_matched" ? "info" : "warn"} label={verificationLabel} />
           </div>
           {vRes.status === "incomplete" && <p role="alert">{lang === "fa" ? "بررسی کامل نیست؛ اسنپ‌شات تنظیمات یا دیتابیس موجود نیست یا معتبر نیست." : "Verification is incomplete: the config or database snapshot is missing or invalid."}</p>}
-          {vRes.status === "metadata_matched" && <p>{lang === "fa" ? "بررسی سریع فقط مشخصات فایل‌ها را مقایسه کرده؛ محتوای فایل‌ها بررسی نشده است." : "Fast verification compared file metadata; file contents were not checked."}</p>}
+          {vRes.status === "metadata_matched" && <p className="field-hint">{fa ? "برای بررسی محتوای فایل‌ها، بررسی کامل را اجرا کنید." : "Run a full verification to check file contents."}</p>}
+          <details className="technical-detail">
+            <summary>{fa ? "زمان بررسی و اختلاف‌ها" : "Check time and differences"}</summary>
+            <p><bdi>{String(vRes.checked_at ?? "—")}</bdi></p>
+            <p>Immich {String(vRes.immich_diff_count ?? 0)} · Cloud {String(vRes.cloud_diff_count ?? 0)} · {fa ? "سایر" : "Other"} {String(vRes.additional_diff_count ?? 0)}</p>
+          </details>
         </div>
       )}
 
-      {data.enabled && !data.timer?.active && <div role="alert" className="card">{lang === "fa" ? "بکاپ خودکار در حال اجرا نیست؛ وضعیت دیسک و زمان‌بندی را بررسی کنید. انتخاب فضای بکاپ به‌تنهایی به معنی فعال‌بودن بکاپ خودکار نیست." : "Automatic backup is not running. Check the disk and schedule; choosing backup storage alone does not enable automatic protection."}</div>}
       <section className="card">
-        <div className="card-header">
-          <div style={{ display: "flex", alignItems: "center", gap: "0.65rem" }}>
-            <SquircleIcon kind="backup" size={18} />
-            <h2 id={capId} className="card-title">{t.backups.mirrorMatrix}</h2>
-          </div>
-          {data.timer && (
-            <StatusBadge
-              kind={data.timer.enabled && data.timer.active ? "ok" : "warn"}
-              label={`${t.backups.schedule}: ${data.timer.mode === "5x" ? t.backups.mode5x : t.backups.mode1x}`}
-              pulse={data.timer.enabled && data.timer.active}
-            />
-          )}
-        </div>
-        <div tabIndex={0} role="region" aria-labelledby={capId} className="table-wrapper">
-          <table className="data-table">
-            <thead>
-              <tr>
-                <th scope="col">{t.backups.colDataset}</th>
-                <th scope="col">{t.backups.colSource}</th>
-                <th scope="col">{t.backups.colMirror}</th>
-                <th scope="col">{t.backups.colStatus}</th>
-              </tr>
-            </thead>
-            <tbody>
-              {data.pairs?.map((p) => (
-                <tr key={p.key}>
-                  <th scope="row" className="mono">{p.key}</th>
-                  <td className="num"><span className="ltr">{p.src.human} ({p.src.files})</span></td>
-                  <td className="num"><span className="ltr">{p.dst.human} ({p.dst.files})</span></td>
-                  <td><StatusBadge kind={p.synced ? "ok" : "warn"} label={p.synced ? t.backups.synced : t.backups.diff} /></td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
+        <h2 className="card-title">{fa ? "داده‌های بکاپ آینه‌ای" : "Mirrored data"}</h2>
+        {!data.pairs?.length && <p className="overview-empty">{fa ? "هنوز داده‌ای برای بکاپ آینه‌ای ثبت نشده است." : "No datasets are configured for mirroring."}</p>}
+        <div className="management-grid">
+          {data.pairs?.map(pair => (
+            <article key={pair.key} className="drive-box management-tile">
+              <div className="card-header">
+                <h3><bdi>{sourceNames[pair.key] ?? pair.key}</bdi></h3>
+                <StatusBadge kind={pair.synced ? "ok" : "warn"} label={pair.synced ? t.backups.synced : t.backups.diff} />
+              </div>
+              <dl className="management-facts">
+                <div><dt>{t.backups.colSource}</dt><dd><bdi>{pair.src.human}</bdi> · {pair.src.files}</dd></div>
+                <div><dt>{t.backups.colMirror}</dt><dd><bdi>{pair.dst.human}</bdi> · {pair.dst.files}</dd></div>
+              </dl>
+            </article>
+          ))}
         </div>
       </section>
-
-      <section className="card">
-        <div className="card-header">
-          <h2 className="card-title">{t.backups.deletedBin}</h2>
+      <ManagementSection title={fa ? "بازیابی فایل‌های حذف‌شده" : "Recover deleted files"} icon={ArchiveRestore}>
+        <div className="management-actions">
+          <button type="button" className="btn" onClick={openReadme}>
+            <BookOpen size={16} aria-hidden="true" />{t.backups.restoreGuide}
+          </button>
           {owner && (
-            <button type="button" className="btn btn-sm" onClick={() => setPruneConfirmOpen(true)}>
-              <Trash2 size={13} aria-hidden="true" /> {t.backups.pruneBtn}
+            <button type="button" className="btn btn-danger" onClick={() => setPruneConfirmOpen(true)}>
+              <Trash2 size={16} aria-hidden="true" />{t.backups.pruneBtn}
             </button>
           )}
         </div>
@@ -332,15 +318,15 @@ export function BackupsPage({ onNotify, owner = false }: { onNotify: (msg: strin
             ))}
           </div>
         )}
-      </section>
+      </ManagementSection>
 
-      <ProDisclosure title={t.backups.advancedBackupTitle}>
+      <ManagementSection title={fa ? "زمان‌بندی و بررسی صحت" : "Schedule and verification"} icon={Settings2}>
         {owner && (
-          <div className="topbar-group">
-            <button type="button" className="btn btn-sm" disabled={data.verify?.running} onClick={() => postAction("/api/backups/verify", { deep: false })}>
+          <div className="management-actions">
+            <button type="button" className="btn" disabled={actionPending || data.verify?.running} onClick={() => postAction("/api/backups/verify", { deep: false })}>
               <ShieldCheck size={14} aria-hidden="true" /> {t.backups.fastVerify}
             </button>
-            <button type="button" className="btn btn-sm" disabled={data.verify?.running} onClick={() => postAction("/api/backups/verify", { deep: true })}>
+            <button type="button" className="btn" disabled={actionPending || data.verify?.running} onClick={() => postAction("/api/backups/verify", { deep: true })}>
               {t.backups.deepVerify}
             </button>
           </div>
@@ -371,6 +357,7 @@ export function BackupsPage({ onNotify, owner = false }: { onNotify: (msg: strin
               <button
                 type="button"
                 className="btn btn-primary btn-sm"
+                disabled={actionPending}
                 style={{ alignSelf: "flex-start" }}
                 onClick={async () => {
                   const ok = await postAction("/api/backups/schedule", {
@@ -409,7 +396,7 @@ export function BackupsPage({ onNotify, owner = false }: { onNotify: (msg: strin
         {(Boolean(data.db_dumps?.length) || Boolean(data.sys_tarballs?.length)) && (
           <section className="card" style={{ boxShadow: "none" }}>
             <h2 className="card-title">{t.backups.downloadsTitle}</h2>
-            <div className="card-grid" style={{ gridTemplateColumns: "repeat(auto-fit, minmax(310px, 1fr))" }}>
+            <div className="management-grid">
               {data.db_dumps?.slice(0, 4).map((f) => (
                 <div key={f.name} className="vol-item" style={{ flexWrap: "nowrap" }}>
                   <div style={{ minWidth: 0, flex: 1 }}>
@@ -444,13 +431,13 @@ export function BackupsPage({ onNotify, owner = false }: { onNotify: (msg: strin
           <h2 className="card-title">{t.backups.mirrorLog}</h2>
           <pre className="log-box">{data.logs?.length ? data.logs.join("\n") : "(empty)"}</pre>
         </section>
-      </ProDisclosure>
+      </ManagementSection>
 
       <DialogModal
         open={readmeOpen}
         size="lg"
         icon={<BookOpen size={18} />}
-        title="README_RESTORE.txt"
+        title={t.backups.restoreGuide}
         dismissOnBackdrop
         onClose={() => setReadmeOpen(false)}
         closeLabel={t.common.close}
@@ -529,6 +516,6 @@ export function BackupsPage({ onNotify, owner = false }: { onNotify: (msg: strin
           }
         }}
       />
-    </>
+    </div>
   );
 }

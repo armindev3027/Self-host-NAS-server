@@ -94,8 +94,11 @@ export function VerifiedTransfer({ owner }: { owner: boolean }) {
   if (!owner) return null;
   return <section className="card">
     <h2 className="card-title">{fa ? "کپی امن اطلاعات قبلی" : "Verified copy of previous files"}</h2>
-    <p>{fa ? "فایل‌ها به یک پوشه تازه کپی و محتوای آن‌ها بررسی می‌شود. اصل فایل‌ها حذف نمی‌شوند و محل اصلی برنامه تغییر نمی‌کند. برای این کار، فایل‌ها نباید توسط برنامه یا کاربر دیگری تغییر کنند؛ Samba باید متوقف باشد." : "Files are copied to a fresh folder and their contents are verified. Originals are retained and application storage is not switched. Keep the source idle and stop Samba before copying."}</p>
-    <p className="field-hint">{fa ? "این ابزار برای فایل‌های شخصی است؛ دیتابیس فعال، لینک‌ها و پارتیشن‌بندی به روش جداگانه نیاز دارند." : "This tool copies personal files. Live databases, symbolic links and partition changes need separate handling."}</p>
+    <p>{fa ? "فایل‌ها به پوشه‌ای تازه کپی و بررسی می‌شوند. پیش از شروع، Samba را متوقف کنید و فایل‌های مبدأ را تغییر ندهید." : "Files are copied to a new folder and verified. Stop Samba and keep the source idle before starting."}</p>
+    <details className="technical-detail">
+      <summary>{fa ? "مناسب چه فایل‌هایی است؟" : "What can I copy?"}</summary>
+      <p>{fa ? "این ابزار برای فایل‌های شخصی است. دیتابیس فعال و لینک‌ها به روش جداگانه نیاز دارند." : "Use this for personal files. Live databases and symbolic links need separate handling."}</p>
+    </details>
     {error && <p role="alert">{error}</p>}
     <div className="field"><span>{fa ? "مبدأ" : "Source"}</span><span className="mono ltr">{source || "—"}</span><button type="button" className="btn" disabled={busy || active} onClick={() => void browse("", "source")}>{fa ? "انتخاب فایل یا پوشه" : "Choose file or folder"}</button></div>
     <div className="field"><span>{fa ? "پوشه مقصد" : "Destination parent"}</span><span className="mono ltr">{parent || "—"}</span><button type="button" className="btn" disabled={busy || active} onClick={() => void browse("", "destination")}>{fa ? "انتخاب پوشه مقصد" : "Choose destination folder"}</button></div>

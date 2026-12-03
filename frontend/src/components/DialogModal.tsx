@@ -1,5 +1,6 @@
 import { X } from "lucide-react";
 import { useId, useLayoutEffect, useRef, type PointerEvent, type ReactNode } from "react";
+import { createPortal } from "react-dom";
 
 export function DialogModal({
   open,
@@ -58,7 +59,7 @@ export function DialogModal({
     return event.clientX < left || event.clientX >= right || event.clientY < top || event.clientY >= bottom;
   };
 
-  return (
+  return createPortal(
     <dialog
       ref={ref}
       className={`hub-dialog hub-dialog-${size}`}
@@ -100,6 +101,7 @@ export function DialogModal({
           {footer}
         </div>
       )}
-    </dialog>
+    </dialog>,
+    document.body,
   );
 }

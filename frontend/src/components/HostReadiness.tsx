@@ -2,6 +2,7 @@ import { useState } from "react";
 import { apiFetch } from "../api/client";
 import { useI18n } from "../i18n";
 import { StatusBadge } from "./StatusBadge";
+import { ManagementNotice } from "./ManagementLayout";
 
 type Status = "ready" | "installable" | "optional" | "blocked" | "incompatible";
 
@@ -44,7 +45,7 @@ const persianLabels: Record<string, string> = {
   backup_isolation: "استقلال فیزیکی دیسک بکاپ",
 };
 
-export function HostReadiness() {
+export function HostReadiness({ compact = false }: { compact?: boolean }) {
   const { lang } = useI18n();
   const fa = lang === "fa";
   const [report, setReport] = useState<ReadinessReport | null>(null);
@@ -70,14 +71,14 @@ export function HostReadiness() {
   const serviceLabels = { dashboard: fa ? "داشبورد" : "Dashboard", filebrowser: "FileBrowser", samba: "Samba", immich: "Immich" };
 
   return (
-    <section className="card">
+    <section className={compact ? "activity-content" : "card"}>
       <div className="card-header">
-        <h2 className="card-title">{fa ? "آمادگی نصب و ارتقا" : "Installation and upgrade readiness"}</h2>
-        <button type="button" className="btn btn-sm" disabled={busy} onClick={() => void inspect()}>
-          {busy ? (fa ? "در حال بررسی…" : "Checking…") : (fa ? "بررسی میزبان" : "Check host")}
+        {!compact && <h2 className="card-title">{fa ? "آمادگی نصب و ارتقا" : "Installation and upgrade readiness"}</h2>}
+        <button type="button" className="btn" disabled={busy} onClick={() => void inspect()}>
+          {busy ? (fa ? "در حال بررسی…" : "Checking…") : (fa ? "بررسی سرور" : "Check server")}
         </button>
       </div>
-      {error && <p role="alert">{error}</p>}
+      {error && <ManagementNotice title={fa ? "آمادگی سرور بررسی نشد" : "Could not check the server"} detail={error} />}
       {report && <>
         <p role="status">
           {report.ready ? (fa ? "وابستگی‌های نصب پایه آماده‌اند." : "Base installation checks passed.")
@@ -87,6 +88,8 @@ export function HostReadiness() {
           {report.upgrade_ready ? (fa ? "بررسی اولیهٔ ارتقا نیز گذشت." : "The upgrade preflight also passed.")
             : (fa ? "آمادگی ارتقا هنوز تأیید نشده است." : "Upgrade readiness has not been confirmed.")}
         </p>
+        <details className="technical-detail">
+        <summary>{fa ? "نتیجهٔ تک‌تک بررسی‌ها" : "All check results"}</summary>
         <ul className="readiness-list">
           {[...report.checks].sort((a, b) => Number(a.status !== "blocked") - Number(b.status !== "blocked")).map(check => {
             const status = statusLabels[check.status];
@@ -114,6 +117,7 @@ export function HostReadiness() {
             </li>)}
           </ul>
         </>}
+        </details>
       </>}
     </section>
   );
