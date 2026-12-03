@@ -33,20 +33,38 @@ export function BackupsPage({ onNotify, owner = false }: { onNotify: (msg: strin
   const [archiveError, setArchiveError] = useState("");
   const [restoreStatus, setRestoreStatus] = useState("");
   const archiveRequest = useRef(0);
+  const summaryRequest = useRef<AbortController | null>(null);
   const scheduleDirtyRef = useRef(false);
 
   const load = () => {
-    apiFetch<BackupSummary>("/api/backups/summary")
+    if (summaryRequest.current) return;
+    const controller = new AbortController();
+    summaryRequest.current = controller;
+    apiFetch<BackupSummary>("/api/backups/summary", {
+      signal: AbortSignal.any([controller.signal, AbortSignal.timeout(15000)]),
+    })
       .then((d) => {
+        if (controller.signal.aborted) return;
+        if (typeof d?.enabled !== "boolean") {
+          throw new Error(fa ? "پاسخ وضعیت بکاپ قابل خواندن نیست." : "The backup status response could not be read.");
+        }
         setLoadError("");
         setData(d);
         if (d.timer && !scheduleDirtyRef.current) {
           setMode(d.timer.mode);
-          setTimesStr(d.timer.times.join(", "));
+          if (Array.isArray(d.timer.times)) setTimesStr(d.timer.times.join(", "));
           setSingleTime(d.timer.single_time);
         }
       })
-      .catch((e) => setLoadError(e instanceof Error ? e.message : "Backup status unavailable"));
+      .catch((e: unknown) => {
+        if (controller.signal.aborted) return;
+        setLoadError(e instanceof DOMException && e.name === "TimeoutError"
+          ? (fa ? "دریافت وضعیت بیش از حد طول کشید." : "The status request timed out.")
+          : e instanceof Error ? e.message : (fa ? "وضعیت بکاپ در دسترس نیست." : "Backup status unavailable."));
+      })
+      .finally(() => {
+        if (summaryRequest.current === controller) summaryRequest.current = null;
+      });
   };
 
   useEffect(() => {
@@ -56,7 +74,11 @@ export function BackupsPage({ onNotify, owner = false }: { onNotify: (msg: strin
         load();
       }
     }, 8000);
-    return () => window.clearInterval(id);
+    return () => {
+      window.clearInterval(id);
+      summaryRequest.current?.abort();
+      summaryRequest.current = null;
+    };
   }, []);
 
   const postAction = async (url: string, body?: unknown, reportError = setActionError): Promise<boolean> => {
@@ -139,17 +161,24 @@ export function BackupsPage({ onNotify, owner = false }: { onNotify: (msg: strin
     }
   };
 
-  if (!data) return loadError ? <div role="alert" className="card">{loadError} <button type="button" className="btn" onClick={load}>{t.common.refresh}</button></div> : <PageSkeleton cards={2} rows={4} />;
+  const title = fa ? "بکاپ و بازیابی" : "Backup and recovery";
+  if (!data) return <div className="management-page">
+    <ManagementHeader title={title} icon={HardDrive} />
+    {loadError ? <ManagementNotice tone="error" title={fa ? "وضعیت بکاپ در دسترس نیست" : "Backup status unavailable"}
+      message={loadError} action={<button type="button" className="btn" onClick={load}>{t.common.refresh}</button>} />
+      : <><p className="field-hint" role="status">{t.common.loading}</p><PageSkeleton cards={2} rows={4} /></>}
+  </div>;
   const scheduled = Boolean(data.timer?.enabled && data.timer.active);
   const running = Boolean(data.timer?.running_now || data.last_operation?.status === "running");
-  const lastSuccess = data.last_success_at ? new Date(data.last_success_at * 1000) : null;
+  const lastSuccess = typeof data.last_success_at === "number" && Number.isFinite(data.last_success_at) && data.last_success_at > 0
+    ? new Date(data.last_success_at * 1000) : null;
   const sourceNames: Record<string, string> = {
     immich: fa ? "عکس‌های Immich" : "Immich photos",
     clouddata: fa ? "فایل‌های ابری" : "Cloud files",
     appdata: fa ? "داده‌های برنامه‌ها" : "Application data",
     pc_data: fa ? "فایل‌های کامپیوتر" : "PC files",
   };
-  const header = <ManagementHeader title={fa ? "بکاپ و بازیابی" : "Backup and recovery"} icon={HardDrive}
+  const header = <ManagementHeader title={title} icon={HardDrive}
     description={fa ? "وضعیت نسخه‌های پشتیبان و روش‌های بازیابی" : "Backup status and recovery options"}
     actions={<>
       {owner && <button type="button" className="btn btn-primary" disabled={actionPending || running}
@@ -177,7 +206,7 @@ export function BackupsPage({ onNotify, owner = false }: { onNotify: (msg: strin
     {!data.enabled ? <p className="field-hint">{fa ? "مقصد بکاپ خودکار تنظیم نشده است." : "No automatic backup destination is configured."}</p> : <>
       {!scheduled && <p className="field-hint">{fa ? "زمان‌بندی فعال نیست. اتصال دیسک و زمان‌بندی را بررسی کنید." : "The schedule is inactive. Check the drive connection and schedule."}</p>}
       <dl className="management-facts">
-        <div><dt>{fa ? "آخرین بکاپ موفق" : "Last successful backup"}</dt><dd>{lastSuccess
+        <div><dt>{fa ? "آخرین بکاپ موفق" : "Last successful backup"}</dt><dd>{lastSuccess && Number.isFinite(lastSuccess.getTime())
           ? <time dateTime={lastSuccess.toISOString()}>{lastSuccess.toLocaleString(fa ? "fa-IR" : "en", { dateStyle: "medium", timeStyle: "short" })}</time>
           : t.overview.noRecord}</dd></div>
         {scheduled && data.timer?.next_run && <div><dt>{fa ? "اجرای بعدی" : "Next backup"}</dt><dd><bdi>{data.timer.next_run}</bdi></dd></div>}

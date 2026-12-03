@@ -14,9 +14,10 @@ interface Operation {
   phase: string;
   started_at: number;
   error: string | null;
+  result?: { paused_writers?: Record<string, string> } | null;
 }
 
-interface History {
+export interface OperationHistory {
   busy: boolean;
   current: Operation | null;
   needs_review: Operation[];
@@ -49,10 +50,14 @@ const names: Record<string, [string, string]> = {
   power: ["خاموش کردن یا ریستارت", "Shutdown or restart"],
 };
 
-export function OperationStatus({ owner, toolbar = false }: { owner: boolean; toolbar?: boolean }) {
+export function OperationStatus({ owner, toolbar = false, onChange }: {
+  owner: boolean;
+  toolbar?: boolean;
+  onChange?: (history: OperationHistory | null) => void;
+}) {
   const { lang } = useI18n();
   const fa = lang === "fa";
-  const [history, setHistory] = useState<History | null>(null);
+  const [history, setHistory] = useState<OperationHistory | null>(null);
   const [open, setOpen] = useState(false);
   const [error, setError] = useState("");
   const [review, setReview] = useState<Operation | null>(null);
@@ -72,7 +77,7 @@ export function OperationStatus({ owner, toolbar = false }: { owner: boolean; to
 
   const load = async () => {
     try {
-      setHistory(await apiFetch<History>("/api/operations"));
+      setHistory(await apiFetch<OperationHistory>("/api/operations", { signal: AbortSignal.timeout(10000) }));
       setError("");
     } catch (e) {
       setError(e instanceof Error ? e.message : "Operation status unavailable");
@@ -84,7 +89,7 @@ export function OperationStatus({ owner, toolbar = false }: { owner: boolean; to
     const controller = new AbortController();
     const refresh = async () => {
       try {
-        const value = await apiFetch<History>("/api/operations", { signal: controller.signal });
+        const value = await apiFetch<OperationHistory>("/api/operations", { signal: AbortSignal.any([controller.signal, AbortSignal.timeout(10000)]) });
         if (!disposed) { setHistory(value); setError(""); }
       } catch (e) {
         if (!disposed) setError(e instanceof Error ? e.message : "Operation status unavailable");
@@ -96,6 +101,10 @@ export function OperationStatus({ owner, toolbar = false }: { owner: boolean; to
     }, 5000);
     return () => { disposed = true; controller.abort(); window.clearInterval(timer); };
   }, []);
+
+  useEffect(() => {
+    onChange?.(error ? null : history);
+  }, [error, history, onChange]);
 
   const acknowledge = async () => {
     if (!review || saving) return;

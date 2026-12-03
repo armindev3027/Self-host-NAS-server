@@ -4,7 +4,7 @@ import { apiFetch, ApiError } from "./api/client";
 import type { AuthState, OverviewResponse, PageKey } from "./api/types";
 import { CommandPalette, type PaletteItem } from "./components/CommandPalette";
 import { Shell } from "./components/Shell";
-import { OperationStatus } from "./components/OperationStatus";
+import { OperationStatus, type OperationHistory } from "./components/OperationStatus";
 import { I18nProvider, useI18n } from "./i18n";
 import { BackupsPage } from "./pages/BackupsPage";
 import { LoginPage } from "./pages/LoginPage";
@@ -16,6 +16,7 @@ import { SharesPage } from "./pages/SharesPage";
 import { StoragePage } from "./pages/StoragePage";
 import { WizardPage } from "./pages/WizardPage";
 import { PageSkeleton } from "./components/Skeleton";
+import { PageErrorBoundary } from "./components/PageErrorBoundary";
 import { applyDefaultServerAccent, applyDefaultServerTheme, useAccentColor } from "./utils/theme";
 
 const AboutPage = lazy(() => import("./pages/AboutPage").then(module => ({ default: module.AboutPage })));
@@ -41,6 +42,7 @@ function HubRoot() {
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [toast, setToast] = useState("");
   const [unreadNotifs, setUnreadNotifs] = useState(0);
+  const [operations, setOperations] = useState<OperationHistory | null>(null);
   const [overviewRefreshing, setOverviewRefreshing] = useState(false);
   const overviewRequest = useRef<AbortController | null>(null);
   const toastTimer = useRef<number | undefined>(undefined);
@@ -229,6 +231,7 @@ function HubRoot() {
     setOverview(null);
     setConnectionError("");
     setUnreadNotifs(0);
+    setOperations(null);
     setPaletteOpen(false);
     setAuth((current) => current && { ...current, authenticated: false, username: "", role: "" });
   };
@@ -251,6 +254,7 @@ function HubRoot() {
       showShares={true}
       alerts={overview?.alerts ?? []}
       unreadNotifs={unreadNotifs}
+      onOperationChange={setOperations}
     >
       {connectionError && (
         <div className="alert-item alert-warn overview-connection">
@@ -263,34 +267,36 @@ function HubRoot() {
           </button>
         </div>
       )}
-      {page === "overview" && (
-        overview ? (
-          <OverviewPage owner={auth.role === "owner"} data={overview} stale={Boolean(connectionError)} refreshing={overviewRefreshing} onRefresh={loadOverview} onNavigate={navigate} onNotify={notify} />
-        ) : connectionError ? null : (
-          <PageSkeleton cards={4} rows={3} />
-        )
-      )}
-      {page === "storage" && <StoragePage onNotify={notify} owner={auth.role === "owner"} />}
-      {page === "services" && <ServicesPage onNotify={notify} owner={auth.role === "owner"} onOpenUpdates={() => navigate("about")} />}
-      {page === "about" && <Suspense fallback={<PageSkeleton cards={2} rows={1} />}>
-        <AboutPage appName={auth.app_name} version={overview?.installed_version} owner={auth.role === "owner"} />
-      </Suspense>}
-      {page === "backups" && <BackupsPage onNotify={notify} owner={auth.role === "owner"} />}
-      {page === "shares" && <SharesPage onNotify={notify} owner={auth.role === "owner"} />}
-      {page === "notifications" && <NotificationsPage onUnreadChange={setUnreadNotifs} onNotify={notify} />}
-      {page === "settings" && (
-        <SettingsPage
-          owner={auth.role === "owner"}
-          hubUsername={auth.username}
-          requestedTab={settingsTabReq}
-          onSaved={() => {
-            void refreshAuth().catch((error: unknown) => notify(error instanceof Error ? error.message : t.common.refresh));
-            void loadOverview();
-          }}
-          onRerunWizard={() => refreshAuth()}
-          onNotify={notify}
-        />
-      )}
+      <PageErrorBoundary key={page} fa={lang === "fa"}>
+        {page === "overview" && (
+          overview ? (
+            <OverviewPage owner={auth.role === "owner"} data={overview} stale={Boolean(connectionError)} refreshing={overviewRefreshing} onRefresh={loadOverview} onNavigate={navigate} onNotify={notify} />
+          ) : connectionError ? null : (
+            <PageSkeleton cards={4} rows={3} />
+          )
+        )}
+        {page === "storage" && <StoragePage onNotify={notify} owner={auth.role === "owner"} />}
+        {page === "services" && <ServicesPage onNotify={notify} owner={auth.role === "owner"} operations={operations} onOpenUpdates={() => navigate("about")} />}
+        {page === "about" && <Suspense fallback={<PageSkeleton cards={2} rows={1} />}>
+          <AboutPage appName={auth.app_name} version={overview?.installed_version} owner={auth.role === "owner"} />
+        </Suspense>}
+        {page === "backups" && <BackupsPage onNotify={notify} owner={auth.role === "owner"} />}
+        {page === "shares" && <SharesPage onNotify={notify} owner={auth.role === "owner"} />}
+        {page === "notifications" && <NotificationsPage onUnreadChange={setUnreadNotifs} onNotify={notify} />}
+        {page === "settings" && (
+          <SettingsPage
+            owner={auth.role === "owner"}
+            hubUsername={auth.username}
+            requestedTab={settingsTabReq}
+            onSaved={() => {
+              void refreshAuth().catch((error: unknown) => notify(error instanceof Error ? error.message : t.common.refresh));
+              void loadOverview();
+            }}
+            onRerunWizard={() => refreshAuth()}
+            onNotify={notify}
+          />
+        )}
+      </PageErrorBoundary>
 
       <CommandPalette open={paletteOpen} onClose={() => setPaletteOpen(false)} items={paletteItems} onSelectPage={navigate} />
       {toast && <div role="status" aria-live="polite" className="toast-region">{toast}</div>}

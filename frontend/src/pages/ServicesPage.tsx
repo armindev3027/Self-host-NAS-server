@@ -4,6 +4,8 @@ import { apiFetch } from "../api/client";
 import type { ContainerInfo, DeployStatus, SystemUnit } from "../api/types";
 import { ConfirmModal } from "../components/ConfirmModal";
 import { DialogModal } from "../components/DialogModal";
+import { ManagementNotice } from "../components/ManagementLayout";
+import type { OperationHistory } from "../components/OperationStatus";
 import { ProDisclosure } from "../components/ProDisclosure";
 import { PageSkeleton } from "../components/Skeleton";
 import { SquircleIcon } from "../components/SquircleIcon";
@@ -50,13 +52,16 @@ const UNIT_ROLES: Record<string, { fa: string; en: string }> = {
 };
 
 const PROTECTED_UNITS = new Set(["selfhost-nas-proxy.service", "selfhost-nas.service", "selfhost-nas-core.service"]);
+const BACKUP_CONTAINERS = new Set(["immich-server", "immich-postgres", "immich-redis", "filebrowser"]);
 
-export function ServicesPage({ onNotify, owner = false, onOpenUpdates }: {
+export function ServicesPage({ onNotify, owner = false, operations, onOpenUpdates }: {
   onNotify: (msg: string) => void;
   owner?: boolean;
+  operations: OperationHistory | null;
   onOpenUpdates: () => void;
 }) {
   const { lang, t } = useI18n();
+  const fa = lang === "fa";
   const [containers, setContainers] = useState<ContainerInfo[]>([]);
   const [units, setUnits] = useState<SystemUnit[]>([]);
   const [loaded, setLoaded] = useState(false);
@@ -87,7 +92,6 @@ export function ServicesPage({ onNotify, owner = false, onOpenUpdates }: {
       })
       .catch((e) => {
         setLoadError(e instanceof Error ? e.message : "Failed to load services");
-        setLoaded(true);
       });
   };
 
@@ -206,6 +210,18 @@ export function ServicesPage({ onNotify, owner = false, onOpenUpdates }: {
   const fbC = containers.find((c) => c.name === "filebrowser");
   const smbU = units.find((u) => u.unit === "smbd.service");
   const mirrorU = units.find((u) => u.unit === "nas-mirror.timer");
+  const backup = operations?.busy && operations.current?.status === "running" && operations.current.kind === "backup"
+    ? operations.current : null;
+  const pausedWriters = backup?.result?.paused_writers;
+  const pausedByBackup = (container: ContainerInfo | undefined) => {
+    const observedId = container?.id;
+    return Boolean(container?.state === "exited" && observedId && observedId.length >= 12
+      && pausedWriters?.[container.name]?.startsWith(observedId)
+      && /^Exited \((?:0|143)\)/.test(container.status));
+  };
+  const backupPauseLabel = fa ? "مکث برای بکاپ" : "Paused for backup";
+  const backupOfflineLabel = fa ? "موقتاً در دسترس نیست" : "Temporarily unavailable";
+  const sambaWaitingForBackup = smbU?.state === "inactive" && Boolean(pausedWriters && Object.keys(pausedWriters).length);
 
   const coreCards = [
     {
@@ -216,6 +232,8 @@ export function ServicesPage({ onNotify, owner = false, onOpenUpdates }: {
       present: Boolean(immichC),
       running: immichC?.state === "running",
       healthy: Boolean(immichC?.healthy),
+      paused: pausedByBackup(immichC),
+      writer: true,
       onAction: () => immichC && actService("container", immichC.name, immichC.state === "running" ? "restart" : "start"),
       onStop: () => immichC && setPendingStop({ kind: "container", name: immichC.name }),
     },
@@ -227,6 +245,8 @@ export function ServicesPage({ onNotify, owner = false, onOpenUpdates }: {
       present: Boolean(fbC),
       running: fbC?.state === "running",
       healthy: Boolean(fbC?.healthy),
+      paused: pausedByBackup(fbC),
+      writer: true,
       onAction: () => fbC && actService("container", fbC.name, fbC.state === "running" ? "restart" : "start"),
       onStop: () => fbC && setPendingStop({ kind: "container", name: fbC.name }),
     },
@@ -238,6 +258,7 @@ export function ServicesPage({ onNotify, owner = false, onOpenUpdates }: {
       present: Boolean(smbU),
       running: Boolean(smbU?.active),
       healthy: Boolean(smbU?.active),
+      writer: true,
       onAction: () => smbU && actService("unit", smbU.unit, smbU.active ? "restart" : "start"),
       onStop: () => smbU && setPendingStop({ kind: "unit", name: smbU.unit }),
     },
@@ -270,7 +291,10 @@ export function ServicesPage({ onNotify, owner = false, onOpenUpdates }: {
       : []),
   ];
 
-  if (!loaded) return <PageSkeleton cards={2} rows={5} />;
+  if (!loaded) return loadError ? <ManagementNotice tone="error"
+    title={fa ? "وضعیت سرویس‌ها در دسترس نیست" : "Service status unavailable"}
+    detail={loadError} action={<button type="button" className="btn" onClick={load}>{t.common.refresh}</button>} />
+    : <PageSkeleton cards={2} rows={5} />;
 
   return (
     <>
@@ -342,19 +366,28 @@ export function ServicesPage({ onNotify, owner = false, onOpenUpdates }: {
         </section>
       )}
 
+      {backup && <ManagementNotice tone="info" title={fa ? "بکاپ آینه‌ای در حال اجراست" : "Mirror backup in progress"}
+        message={fa
+          ? "سرویس‌هایی که بکاپ متوقف کرده، پس از پایان کار خودکار برمی‌گردند."
+          : "Services paused by the backup resume automatically afterwards."} />}
       <section className="card">
         <div className="card-header">
           <div style={{ display: "flex", alignItems: "center", gap: "0.65rem" }}>
             <SquircleIcon kind="os" size={18} />
             <h2 className="card-title">{t.services.overviewCardsTitle}</h2>
           </div>
-          <span className="badge badge-info num ltr">
-            {coreCards.filter((s) => s.present && s.running).length}/{coreCards.length}
+          <span className="badge badge-info">
+            {new Intl.NumberFormat(fa ? "fa-IR" : "en").format(coreCards.filter(svc => svc.running).length)}
+            {" "}{fa ? "سرویس فعال" : "active"}
           </span>
         </div>
 
         <div className="card-grid" style={{ gridTemplateColumns: "repeat(auto-fit, minmax(250px, 1fr))" }}>
-          {coreCards.map((svc) => (
+          {coreCards.map((svc) => {
+            const paused = "paused" in svc && svc.paused;
+            const writerLocked = Boolean(backup && "writer" in svc && svc.writer);
+            const waitingForBackup = svc.key === "samba" && sambaWaitingForBackup;
+            return (
             <article key={svc.key} className="service-pill-card">
               <div style={{ display: "flex", flexDirection: "column", gap: "0.45rem" }}>
                 <div className="card-header">
@@ -363,8 +396,9 @@ export function ServicesPage({ onNotify, owner = false, onOpenUpdates }: {
                     <strong style={{ fontSize: "0.94rem" }}>{svc.title}</strong>
                   </div>
                   <StatusBadge
-                    kind={!svc.present ? "neutral" : svc.healthy ? "ok" : svc.running ? "warn" : "danger"}
-                    label={!svc.present ? t.common.disabled : svc.healthy ? t.common.healthy : svc.running ? t.common.warning : t.common.offline}
+                    kind={!svc.present ? "neutral" : paused || waitingForBackup ? "info" : svc.healthy ? "ok" : svc.running ? "warn" : "danger"}
+                    label={!svc.present ? t.common.disabled : paused ? backupPauseLabel : waitingForBackup ? backupOfflineLabel
+                      : svc.healthy ? t.common.healthy : svc.running ? t.common.warning : t.common.offline}
                     pulse={svc.present && svc.healthy}
                   />
                 </div>
@@ -372,12 +406,12 @@ export function ServicesPage({ onNotify, owner = false, onOpenUpdates }: {
               </div>
               {owner && svc.present && (
                 <div className="topbar-group">
-                  <button type="button" className="btn btn-sm" onClick={svc.onAction}>
+                  <button type="button" className="btn" disabled={writerLocked} onClick={svc.onAction}>
                     {svc.running ? <RotateCw size={13} aria-hidden="true" /> : <Play size={13} aria-hidden="true" />}
                     <span>{svc.running ? t.services.restart : t.services.start}</span>
                   </button>
                   {svc.running && "onStop" in svc && (
-                    <button type="button" className="btn btn-sm" onClick={svc.onStop}>
+                    <button type="button" className="btn" disabled={writerLocked} onClick={svc.onStop}>
                       <Square size={13} aria-hidden="true" />
                       <span>{t.services.stop}</span>
                     </button>
@@ -385,7 +419,8 @@ export function ServicesPage({ onNotify, owner = false, onOpenUpdates }: {
                 </div>
               )}
             </article>
-          ))}
+            );
+          })}
         </div>
       </section>
 
@@ -445,6 +480,8 @@ export function ServicesPage({ onNotify, owner = false, onOpenUpdates }: {
               <tbody>
                 {containers.map((c) => {
                   const role = CONTAINER_ROLES[c.name]?.[lang];
+                  const paused = pausedByBackup(c);
+                  const locked = Boolean(backup && BACKUP_CONTAINERS.has(c.name));
                   return (
                   <tr key={c.name}>
                     <th scope="row">
@@ -453,8 +490,8 @@ export function ServicesPage({ onNotify, owner = false, onOpenUpdates }: {
                     </th>
                     <td>
                       <StatusBadge
-                        kind={c.state === "running" ? (c.healthy ? "ok" : "warn") : "danger"}
-                        label={c.status || c.state}
+                        kind={paused ? "info" : c.state === "running" ? (c.healthy ? "ok" : "warn") : "danger"}
+                        label={paused ? backupPauseLabel : c.status || c.state}
                       />
                     </td>
                     <td className="mono num">{c.cpu}</td>
@@ -471,15 +508,15 @@ export function ServicesPage({ onNotify, owner = false, onOpenUpdates }: {
                                 <span>{lang === "fa" ? "محافظت‌شده" : "Protected"}</span>
                               </span>
                             ) : c.state !== "running" ? (
-                              <button type="button" className="btn btn-sm" onClick={() => actService("container", c.name, "start")}>
+                              <button type="button" className="btn btn-sm" disabled={locked} onClick={() => actService("container", c.name, "start")}>
                                 <Play size={13} aria-hidden="true" /> {t.services.start}
                               </button>
                             ) : (
-                              <button type="button" className="btn btn-sm btn-danger" onClick={() => setPendingStop({ kind: "container", name: c.name })}>
+                              <button type="button" className="btn btn-sm btn-danger" disabled={locked} onClick={() => setPendingStop({ kind: "container", name: c.name })}>
                                 <Square size={13} aria-hidden="true" /> {t.services.stop}
                               </button>
                             )}
-                            <button type="button" className="btn btn-sm" onClick={() => actService("container", c.name, "restart")}>
+                            <button type="button" className="btn btn-sm" disabled={locked} onClick={() => actService("container", c.name, "restart")}>
                               <RotateCw size={13} aria-hidden="true" /> {t.services.restart}
                             </button>
                             <button type="button" className="btn btn-sm" onClick={() => void openLogs("container", c.name)}>
@@ -512,13 +549,16 @@ export function ServicesPage({ onNotify, owner = false, onOpenUpdates }: {
               <tbody>
                 {units.map((u) => {
                   const uRole = UNIT_ROLES[u.unit]?.[lang];
+                  const samba = u.unit === "smbd.service";
+                  const waiting = samba && sambaWaitingForBackup;
+                  const locked = Boolean(backup && (samba || u.unit === "docker.service"));
                   return (
                   <tr key={u.unit}>
                     <th scope="row">
                       <div className="mono ltr">{u.unit}</div>
                       {uRole && <div className="field-hint" style={{ fontWeight: 400, whiteSpace: "normal" }}>{uRole}</div>}
                     </th>
-                    <td><StatusBadge kind={u.active ? "ok" : "warn"} label={u.state} /></td>
+                    <td><StatusBadge kind={waiting ? "info" : u.active ? "ok" : "warn"} label={waiting ? backupOfflineLabel : u.state} /></td>
                     <td>{u.enabled ? t.common.enabled : t.common.disabled}</td>
                     <td>
                       <div className="topbar-group">
@@ -532,15 +572,15 @@ export function ServicesPage({ onNotify, owner = false, onOpenUpdates }: {
                                 <span>{lang === "fa" ? "محافظت‌شده" : "Protected"}</span>
                               </span>
                             ) : !u.active ? (
-                              <button type="button" className="btn btn-sm" onClick={() => actService("unit", u.unit, "start")}>
+                              <button type="button" className="btn btn-sm" disabled={locked} onClick={() => actService("unit", u.unit, "start")}>
                                 <Play size={13} aria-hidden="true" /> {t.services.start}
                               </button>
                             ) : (
-                              <button type="button" className="btn btn-sm btn-danger" onClick={() => setPendingStop({ kind: "unit", name: u.unit })}>
+                              <button type="button" className="btn btn-sm btn-danger" disabled={locked} onClick={() => setPendingStop({ kind: "unit", name: u.unit })}>
                                 <Square size={13} aria-hidden="true" /> {t.services.stop}
                               </button>
                             )}
-                            <button type="button" className="btn btn-sm" onClick={() => actService("unit", u.unit, "restart")}>
+                            <button type="button" className="btn btn-sm" disabled={locked} onClick={() => actService("unit", u.unit, "restart")}>
                               <RotateCw size={13} aria-hidden="true" /> {t.services.restart}
                             </button>
                             <button type="button" className="btn btn-sm" onClick={() => void openLogs("unit", u.unit)}>

@@ -173,7 +173,7 @@ export function HubUpgrade({ knownVersion }: { knownVersion?: string | null }) {
     checking: fa ? "در حال بررسی میزبان و امضا" : "Checking the host and signature",
     downloading: fa ? "در حال دریافت و اعتبارسنجی بسته" : "Downloading and verifying the bundle",
     installing: fa ? "در حال نصب و بررسی سلامت سرویس" : "Installing and checking service health",
-    done: fa ? "پایان ارتقا" : "Upgrade finished",
+    done: fa ? "در حال تکمیل نصب…" : "Finishing installation…",
   };
 
   return <section className="card">
@@ -190,15 +190,12 @@ export function HubUpgrade({ knownVersion }: { knownVersion?: string | null }) {
         {checkedAt.toLocaleString(fa ? "fa-IR" : "en")}
       </time>
     </p>}
-    {job && <p role="status">
-      <span className="mono ltr">{job.installed_version} → {job.target_version}</span>{" · "}
-      {running ? (job.cancel_requested
-        ? (fa ? "درخواست لغو ثبت شد. منتظر توقف آماده‌سازی هستیم." : "Cancellation requested. Waiting for preparation to stop.")
-        : phases[job.phase]) : job.status === "succeeded"
-        ? (fa ? "نسخهٔ جدید نصب شد و بررسی سلامت گذشت." : "The new release is installed and healthy.")
-        : job.status === "cancelled" ? (fa ? "ارتقا پیش از نصب لغو شد." : "Upgrade cancelled before installation.")
-          : localize(job.error ?? "interrupted")}
+    {running && <p role="status">
+      {job.cancel_requested ? (fa ? "در حال لغو به‌روزرسانی…" : "Cancelling the update…") : phases[job.phase]}
     </p>}
+    {job && (job.status === "failed" || job.status === "interrupted") &&
+      <ManagementNotice title={fa ? "آخرین به‌روزرسانی کامل نشد" : "The last update did not finish"}
+        message={localize(job.error ?? "interrupted")} />}
     {canCancel && <button type="button" className="btn btn-sm" disabled={cancelling || job.cancel_requested} onClick={() => void cancel()}>
       {fa ? "لغو ارتقا" : "Cancel upgrade"}
     </button>}

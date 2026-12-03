@@ -20,7 +20,7 @@ import type { PageKey, SystemAlert } from "../api/types";
 import { useI18n } from "../i18n";
 import { ConfirmModal } from "./ConfirmModal";
 import { DialogModal } from "./DialogModal";
-import { OperationStatus } from "./OperationStatus";
+import { OperationStatus, type OperationHistory } from "./OperationStatus";
 import { ThemeLangBar } from "./ThemeLangBar";
 
 export function Shell({
@@ -37,6 +37,7 @@ export function Shell({
   showShares,
   alerts = [],
   unreadNotifs = 0,
+  onOperationChange,
   children,
 }: {
   appName: string;
@@ -52,6 +53,7 @@ export function Shell({
   showShares: boolean;
   alerts?: SystemAlert[];
   unreadNotifs?: number;
+  onOperationChange: (history: OperationHistory | null) => void;
   children: ReactNode;
 }) {
   const { lang, t } = useI18n();
@@ -257,7 +259,7 @@ export function Shell({
                 </span>
               )}
             </button>
-            <OperationStatus owner={userRole === "owner"} toolbar />
+            <OperationStatus owner={userRole === "owner"} toolbar onChange={onOperationChange} />
             {alerts.length > 0 && (
               <button
                 type="button"
