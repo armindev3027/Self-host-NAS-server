@@ -11,7 +11,7 @@ export function StatCard({
 }: {
   title: string;
   value: string;
-  meta: string;
+  meta: ReactNode;
   badge?: ReactNode;
   visual?: ReactNode;
   progressPct?: number;
@@ -26,7 +26,7 @@ export function StatCard({
       <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "0.75rem", inlineSize: "100%" }}>
         <div style={{ minWidth: 0 }}>
           <div className="stat-val num"><span className="ltr">{value}</span></div>
-          <div className="stat-meta num" style={{ marginBlockStart: "0.25rem" }}><span className="ltr">{meta}</span></div>
+          <div className="stat-meta num" style={{ marginBlockStart: "0.25rem" }}>{typeof meta === "string" ? <span className="ltr">{meta}</span> : meta}</div>
         </div>
         {visual}
       </div>

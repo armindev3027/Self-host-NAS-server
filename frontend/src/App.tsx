@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { lazy, Suspense, useEffect, useState } from "react";
 import { apiFetch, ApiError } from "./api/client";
 import type { AuthState, OverviewResponse, PageKey } from "./api/types";
 import { CommandPalette, type PaletteItem } from "./components/CommandPalette";
@@ -17,7 +17,9 @@ import { WizardPage } from "./pages/WizardPage";
 import { PageSkeleton } from "./components/Skeleton";
 import { applyDefaultServerAccent, applyDefaultServerTheme, useAccentColor } from "./utils/theme";
 
-const VALID_PAGES: PageKey[] = ["overview", "storage", "services", "backups", "shares", "notifications", "settings"];
+const AboutPage = lazy(() => import("./pages/AboutPage").then(module => ({ default: module.AboutPage })));
+
+const VALID_PAGES: PageKey[] = ["overview", "storage", "services", "backups", "shares", "notifications", "settings", "about"];
 
 function readPageFromHash(): PageKey {
   const h = window.location.hash.replace(/^#/, "") as PageKey;
@@ -186,6 +188,7 @@ function HubRoot() {
     { id: "p-sh", label: t.nav.shares, page: "shares" },
     { id: "p-nf", label: t.nav.notifications, page: "notifications" },
     { id: "p-cf", label: t.nav.settings, page: "settings" },
+    { id: "p-ab", label: t.nav.about, page: "about" },
     ...(overview?.apps.map((a) => ({ id: a.id, label: `${t.common.open}: ${a.name}`, href: a.url })) ?? []),
   ];
 
@@ -198,6 +201,7 @@ function HubRoot() {
   return (
     <Shell
       appName={auth.app_name}
+      version={overview?.installed_version}
       username={auth.username}
       userRole={auth.role}
       page={page}
@@ -217,7 +221,7 @@ function HubRoot() {
       <OperationStatus owner={auth.role === "owner"} />
       {page === "overview" && (
         overview ? (
-          <OverviewPage owner={auth.role === "owner"} data={overview} onRefresh={loadOverview} onNavigate={navigate} onNotify={notify} />
+          <OverviewPage owner={auth.role === "owner"} data={overview} stale={Boolean(connectionError)} onRefresh={loadOverview} onNavigate={navigate} onNotify={notify} />
         ) : connectionError ? (
           <div role="alert" className="card">
             <p>{connectionError}</p>
@@ -228,7 +232,10 @@ function HubRoot() {
         )
       )}
       {page === "storage" && <StoragePage onNotify={notify} owner={auth.role === "owner"} />}
-      {page === "services" && <ServicesPage onNotify={notify} owner={auth.role === "owner"} />}
+      {page === "services" && <ServicesPage onNotify={notify} owner={auth.role === "owner"} onOpenUpdates={() => navigate("about")} />}
+      {page === "about" && <Suspense fallback={<PageSkeleton cards={2} rows={1} />}>
+        <AboutPage appName={auth.app_name} version={overview?.installed_version} owner={auth.role === "owner"} />
+      </Suspense>}
       {page === "backups" && <BackupsPage onNotify={notify} owner={auth.role === "owner"} />}
       {page === "shares" && <SharesPage onNotify={notify} owner={auth.role === "owner"} />}
       {page === "notifications" && <NotificationsPage onUnreadChange={setUnreadNotifs} onNotify={notify} />}

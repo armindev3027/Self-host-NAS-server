@@ -1,12 +1,14 @@
 import { AlertTriangle, CheckCircle2, Info, MinusCircle } from "lucide-react";
 import type { ReactNode } from "react";
 
+export type BadgeKind = "ok" | "warn" | "danger" | "info" | "os" | "neutral";
+
 export function StatusBadge({
   kind,
   label,
   pulse = false,
 }: {
-  kind: "ok" | "warn" | "danger" | "info" | "os" | "neutral";
+  kind: BadgeKind;
   label: ReactNode;
   pulse?: boolean;
 }) {

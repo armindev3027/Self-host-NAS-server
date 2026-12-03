@@ -209,6 +209,8 @@ def test_review_requires_explicit_owner_confirmation(client):
 
 def test_latest_backup_failure_survives_many_other_operations():
     from app.operations import latest_operation
+    successful_backup = Operation("backup")
+    successful_backup.finish()
     backup = Operation("backup")
     backup.finish(error="injected backup failure")
     for _ in range(30):
@@ -216,6 +218,7 @@ def test_latest_backup_failure_survives_many_other_operations():
         other.finish()
     assert all(item["kind"] == "settings" for item in operation_history()["items"])
     assert latest_operation("backup")["error"] == "injected backup failure"
+    assert latest_operation("backup", status="succeeded")["id"] == successful_backup.id
 
 
 def test_damaged_journal_blocks_mutation_with_clear_error(client):

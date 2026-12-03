@@ -12,6 +12,7 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
 from pathlib import Path, PurePosixPath
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -352,8 +353,56 @@ def collect_checks():
     return checks, _network_paths(cfg, not config_issue)
 
 
-def readiness():
+def check_package_sources():
+    """Verify APT's signed release metadata without changing its live indexes or running hooks."""
+    apt = shutil.which("apt-get")
+    if not apt:
+        return "blocked", "APT is unavailable on this host."
+    try:
+        with tempfile.TemporaryDirectory(prefix="nas-apt-readiness-") as directory:
+            root = Path(directory)
+            # Let APT's sandbox access temporary downloads.
+            root.chmod(0o755)
+            lists = root / "lists"
+            (lists / "partial").mkdir(parents=True)
+            policy = root / "probe.conf"
+            policy.write_text(
+                "#clear APT::Update::Pre-Invoke;\n"
+                "#clear APT::Update::Post-Invoke;\n"
+                "#clear APT::Update::Post-Invoke-Success;\n"
+                "#clear Acquire::IndexTargets;\n",
+                encoding="ascii",
+            )
+            result = subprocess.run(
+                [apt, "-c", str(policy), "-o", f"Dir::State::lists={lists}",
+                 "-o", "Dir::Cache::pkgcache=", "-o", "Dir::Cache::srcpkgcache=",
+                 "-o", "APT::Update::Error-Mode=any", "-o", "Acquire::Retries=0",
+                 "-o", "Acquire::http::Timeout=6", "-o", "Acquire::https::Timeout=6",
+                 "update"],
+                capture_output=True, text=True, timeout=24,
+                env={**os.environ, "LC_ALL": "C"}, check=False,
+            )
+            if result.returncode == 0 and any(
+                path.name.endswith(("_InRelease", "_Release.gpg")) for path in lists.iterdir()
+            ):
+                return "ready", "APT verified release metadata from the configured package sources."
+            # APT output can include credentials or internal repository paths.
+            failure = re.search(r"(?m)^(?:E: Failed to fetch|Err:).*?\s([45][0-9]{2})\s+[A-Za-z]", result.stderr + "\n" + result.stdout)
+            detail = f" Repository returned HTTP {failure[1]}." if failure else ""
+            return "blocked", "APT could not verify the configured package sources." + detail
+    except (OSError, subprocess.TimeoutExpired):
+        return "blocked", "APT package sources could not be checked within the time limit."
+
+
+def readiness(*, check_apt=False):
     checks, paths = collect_checks()
+    if check_apt:
+        status, detail = check_package_sources()
+        checks.append({
+            "code": "apt_sources", "label": "APT package sources", "status": status, "detail": detail,
+            "scope": "configured", "ok": status == "ready", "severity": "info" if status == "ready" else "warn",
+            "version": None,
+        })
     base = [item for item in checks if item["scope"] == "base"]
     ready = all(item["ok"] for item in base)
     can_install = all(item["status"] in ("ready", "installable") for item in base)
@@ -378,7 +427,7 @@ def main():
         return 0 if host_build()[0] else 1
     if args.compose:
         return 0 if compose_version() else 1
-    result = readiness()
+    result = readiness(check_apt=args.json or args.upgrade_ready)
     if args.json:
         print(json.dumps(result))
     else:

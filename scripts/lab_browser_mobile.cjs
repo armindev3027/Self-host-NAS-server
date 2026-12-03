@@ -28,11 +28,11 @@ print(json.dumps({'url':'http://127.0.0.1:'+str(v['http_port']),'account':accoun
    await page.locator('#auth-user').fill(fixture.account.username);
    await page.locator('#auth-pass').fill(fixture.account.password);
    await page.locator('form button[type=submit]').click();
-   const menu=page.getByRole('button',{name:'Menu',exact:true});
+   const menu=page.getByRole('button',{name:lang==='fa'?'منوی اصلی':'Navigation menu',exact:true});
    await menu.waitFor();
    const pages=lang==='fa'
-    ? [['ذخیره‌سازی و SMART','/api/storage/overview'],['سرویس‌ها','/api/services/list'],['کاربران و اشتراک شبکه','/api/shares/overview'],['بکاپ و بازیابی','/api/backups/summary'],['تنظیمات','/api/settings/config']]
-    : [['Storage & SMART','/api/storage/overview'],['Services','/api/services/list'],['Users & Shares','/api/shares/overview'],['Backups','/api/backups/summary'],['Settings','/api/settings/config']];
+    ? [['ذخیره‌سازی و SMART','/api/storage/overview'],['سرویس‌ها','/api/services/list'],['کاربران و اشتراک شبکه','/api/shares/overview'],['بکاپ و بازیابی','/api/backups/summary'],['تنظیمات','/api/settings/config'],['درباره و به‌روزرسانی','/api/services/hub-upgrade']]
+    : [['Storage & SMART','/api/storage/overview'],['Services','/api/services/list'],['Users & Shares','/api/shares/overview'],['Backups','/api/backups/summary'],['Settings','/api/settings/config'],['About & updates','/api/services/hub-upgrade']];
    const visited=[];
    for(const [name,endpoint] of pages){
     await menu.click();

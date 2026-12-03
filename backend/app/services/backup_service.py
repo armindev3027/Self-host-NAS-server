@@ -1,4 +1,4 @@
-"""Backup mirror monitoring, scheduling, pruning, and MD5 verification."""
+"""Backup mirror monitoring, scheduling, pruning, and content verification."""
 
 from __future__ import annotations
 
@@ -283,6 +283,7 @@ def get_backup_summary(cfg: HubConfig, *, include_dir_walk: bool = True) -> dict
             "sys_tarballs": list_files_meta(str(snap_root / "System_Configs"), "system-configs-*.tar.gz") if include_dir_walk else [],
         }
 
+    succeeded = latest_backup if latest_backup and latest_backup["status"] == "succeeded" else latest_operation("backup", status="succeeded")
     live = Path(cfg.storage.live_path)
     bk_root = Path(mb.backup_root)
     stale = not include_dir_walk
@@ -341,6 +342,7 @@ def get_backup_summary(cfg: HubConfig, *, include_dir_walk: bool = True) -> dict
     return {
         "enabled": True,
         "last_operation": latest_backup,
+        "last_success_at": succeeded["finished_at"] if succeeded else None,
         "backup_root": str(bk_root),
         "timer": get_timer_status(cfg),
         "pairs": pairs,

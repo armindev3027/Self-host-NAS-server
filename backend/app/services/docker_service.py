@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import json
+import os
 import re
+from pathlib import Path
 from typing import Any
 
 from ..config import HubConfig, load_config
@@ -12,6 +14,27 @@ from .runner import run_cmd
 from .capacity_guard import require_configured_capacity
 
 _NAME_RE = re.compile(r"^[a-zA-Z0-9_.-]+$")
+
+
+def uses_native_proxy() -> bool:
+    systemd = Path(os.environ.get("SELFHOST_NAS_SYSTEMD_DIR", "/etc/systemd/system"))
+    return (systemd / "selfhost-nas-proxy.service").is_file()
+
+
+def expected_container_names(cfg: HubConfig, *, native_proxy: bool) -> set[str]:
+    """Container health tracks the enabled NAS services and their managed dependencies."""
+    modules = cfg.modules
+    names = set() if native_proxy else {"selfhost-nas-caddy"}
+    if modules.filebrowser.enabled:
+        names.add(modules.filebrowser.container)
+    if modules.immich.enabled:
+        immich = modules.immich
+        if immich.managed_by_hub:
+            names.update(immich.containers)
+            if not immich.ml_enabled:
+                names.discard("immich-machine-learning")
+        names.update((immich.server_container, immich.postgres_container))
+    return names
 
 
 def list_containers(cfg: HubConfig) -> list[dict[str, Any]]:

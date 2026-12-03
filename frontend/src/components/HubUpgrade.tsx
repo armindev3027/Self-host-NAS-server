@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { ApiError, apiFetch } from "../api/client";
 import { useI18n } from "../i18n";
 import { ConfirmModal } from "./ConfirmModal";
+import { RELEASES_URL, UPGRADE_GUIDE } from "../utils/projectLinks";
 
 const endpoint = "/api/services/hub-upgrade";
 
@@ -36,6 +37,7 @@ const messages: Record<string, [string, string]> = {
   review_required: ["ابتدا عملیات نیمه‌تمام را در تاریخچهٔ عملیات بررسی کنید.", "Review the interrupted operation in the operation history first."],
   operation_busy: ["عملیات دیگری در جریان است. بعد از پایان آن دوباره بررسی کنید.", "Another operation is in progress. Check again when it finishes."],
   upgrade_running: ["ارتقای دیگری در جریان است.", "An upgrade is already in progress."],
+  package_sources_unavailable: ["دسترسی به مخازن APT یا امضای آن‌ها تأیید نشد. بررسی میزبان را باز کنید.", "APT could not verify the package repositories. Run the host readiness check for details."],
   host_not_ready: ["موارد مسدودشده را در کارت آمادگی نصب و ارتقا بررسی کنید.", "Review the blockers in the installation and upgrade readiness card."],
   custom_config: ["این نصب مسیر تنظیمات اختصاصی دارد. ارتقا را از خط فرمان انجام دهید.", "This installation uses a custom configuration path. Upgrade from the command line."],
   version_changed: ["نسخهٔ نصب‌شده تغییر کرده است. دوباره نسخه‌ها را بررسی کنید.", "The installed version changed. Check for updates again."],
@@ -54,7 +56,7 @@ const messages: Record<string, [string, string]> = {
   no_matching_upgrade: ["وضعیت این درخواست تغییر کرده است. نتیجهٔ ارتقا را بررسی کنید.", "This request has changed. Check the upgrade status."],
 };
 
-export function HubUpgrade() {
+export function HubUpgrade({ knownVersion }: { knownVersion?: string | null }) {
   const { lang } = useI18n();
   const fa = lang === "fa";
   const localize = (code: string) => messages[code]?.[fa ? 0 : 1]
@@ -62,6 +64,7 @@ export function HubUpgrade() {
   const [state, setState] = useState<UpgradeStatus | null>(null);
   const [plan, setPlan] = useState<Plan | null>(null);
   const [busy, setBusy] = useState(false);
+  const [checkedAt, setCheckedAt] = useState<Date | null>(null);
   const [confirm, setConfirm] = useState(false);
   const [error, setError] = useState("");
   const [disconnected, setDisconnected] = useState(false);
@@ -105,7 +108,8 @@ export function HubUpgrade() {
     setPlan(null);
     setError("");
     try {
-      setPlan(await apiFetch<Plan>(`${endpoint}/plan`, { signal: AbortSignal.timeout(95000) }));
+      setPlan(await apiFetch<Plan>(endpoint + "/plan", { signal: AbortSignal.timeout(95000) }));
+      setCheckedAt(new Date());
     } catch (failure) {
       setError(failure instanceof Error ? failure.message : String(failure));
     } finally {
@@ -175,10 +179,16 @@ export function HubUpgrade() {
     <div className="card-header">
       <h2 className="card-title">{fa ? "ارتقای برنامهٔ NAS" : "NAS Hub upgrade"}</h2>
       <button type="button" className="btn btn-sm" disabled={busy || running} onClick={() => void inspect()}>
-        {fa ? "بررسی نسخهٔ جدید" : "Check for update"}
+        {busy && !confirm ? (fa ? "در حال بررسی…" : "Checking…")
+          : (fa ? "بررسی نسخهٔ جدید" : "Check for update")}
       </button>
     </div>
-    {version && <p>{fa ? "نسخهٔ نصب‌شده" : "Installed version"}{" "}<span className="mono ltr">{version}</span></p>}
+    {version && !knownVersion && <p>{fa ? "نسخهٔ نصب‌شده" : "Installed version"}{" "}<span className="mono ltr">{version}</span></p>}
+    {checkedAt && <p className="field-hint">
+      {fa ? "آخرین بررسی" : "Last checked"}{" · "}<time dateTime={checkedAt.toISOString()}>
+        {checkedAt.toLocaleString(fa ? "fa-IR" : "en")}
+      </time>
+    </p>}
     {job && <p role="status">
       <span className="mono ltr">{job.installed_version} → {job.target_version}</span>{" · "}
       {running ? (job.cancel_requested
@@ -203,7 +213,13 @@ export function HubUpgrade() {
       {fa ? "نسخهٔ امضاشده" : "Signed release"}{" "}<span className="mono ltr">{plan.candidate.version}</span>
       {" · "}{fa ? "حداقل نسخهٔ مبدأ" : "Minimum installed version"}{" "}<span className="mono ltr">{plan.candidate.min_version}</span>
     </p>}
-    {plan?.blockers.map(code => <p key={code} role="status">{localize(code)}</p>)}
+    {plan?.blockers.map(code => <p key={code} role="status">
+      {localize(code)}{" "}
+      {(code === "trust_key_required" || code === "manual_install_required") &&
+        <a href={UPGRADE_GUIDE} target="_blank" rel="noopener noreferrer">{fa ? "راهنمای ارتقا" : "Upgrade guide"}</a>}
+    </p>)}
+    {plan?.candidate && <a className="quiet-link" href={RELEASES_URL + "/tag/v" + encodeURIComponent(plan.candidate.version)}
+      target="_blank" rel="noopener noreferrer">{fa ? "یادداشت‌های این نسخه" : "Release notes for this version"}</a>}
     {plan?.candidate && !plan.blockers.length && <button type="button" className="btn btn-primary"
       disabled={busy || running || disconnected} onClick={() => setConfirm(true)}>
       {fa ? "بازبینی و تأیید ارتقا" : "Review and confirm upgrade"}

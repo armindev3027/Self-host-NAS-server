@@ -15,9 +15,8 @@ import {
   Server,
   ShieldCheck,
   Thermometer,
-  Users,
 } from "lucide-react";
-import { useState } from "react";
+import { lazy, Suspense, useState } from "react";
 import { apiFetch } from "../api/client";
 import type { OverviewResponse, PageKey } from "../api/types";
 import { ConfirmModal } from "../components/ConfirmModal";
@@ -26,7 +25,7 @@ import { QuickConnectModal } from "../components/QuickConnectModal";
 import { RingGauge } from "../components/RingGauge";
 import { SquircleIcon } from "../components/SquircleIcon";
 import { StatCard } from "../components/StatCard";
-import { StatusBadge } from "../components/StatusBadge";
+import { StatusBadge, type BadgeKind } from "../components/StatusBadge";
 import { TelemetryChartRibbon } from "../components/TelemetryChartRibbon";
 import { useI18n } from "../i18n";
 import { copyTextToClipboard } from "../utils/clipboard";
@@ -38,14 +37,18 @@ const POOL_COLORS: Record<string, string> = {
   os: "#64748b",
 };
 
+const Glass = lazy(() => import("glisse").then(module => ({ default: module.Glass })));
+
 export function OverviewPage({
   data,
+  stale = false,
   onRefresh,
   onNavigate,
   onNotify,
   owner = false,
 }: {
   data: OverviewResponse;
+  stale?: boolean;
   onRefresh: () => void;
   onNavigate: (p: PageKey) => void;
   onNotify?: (msg: string) => void;
@@ -93,9 +96,31 @@ export function OverviewPage({
   }
   const conicBg = conicStops.length ? `conic-gradient(${conicStops.join(", ")})` : "conic-gradient(var(--bg-subtle) 0 100%)";
 
-  const containerPct = data.containers_summary.total
-    ? Math.round((data.containers_summary.running / data.containers_summary.total) * 100)
-    : 0;
+  const containers = data.containers_summary;
+  const containerPct = containers.total ? Math.round((containers.healthy / containers.total) * 100) : 0;
+  const containerStatus: { label: string; kind: BadgeKind } = containers.unavailable ? { label: t.common.warning, kind: "warn" }
+    : containers.paused ? { label: t.overview.pausedForBackup, kind: "info" }
+      : containers.total ? { label: t.common.healthy, kind: "ok" }
+        : { label: t.overview.notConfigured, kind: "neutral" };
+  const backup = data.backup;
+  const lastBackupStatus = backup.last_operation?.status;
+  const timerResponding = Boolean(backup.timer?.enabled && backup.timer.active);
+  const backupStatus: { label: string; kind: BadgeKind } = !backup.enabled ? { label: t.overview.mirrorOff, kind: "neutral" }
+    : backup.timer?.running_now || lastBackupStatus === "running" ? { label: t.overview.backupRunning, kind: "info" }
+      : lastBackupStatus === "failed" || lastBackupStatus === "interrupted" ? { label: t.overview.backupFailed, kind: "danger" }
+        : !timerResponding ? { label: t.common.disabled, kind: "warn" }
+          : !backup.last_success_at ? { label: t.overview.backupNotRun, kind: "info" }
+            : { label: t.overview.backupOk, kind: "ok" };
+  const verificationStatus = backup.verify?.result?.status;
+  const checkLabel = backup.verify?.error ? t.overview.verifyAttention
+    : verificationStatus === "verified" ? t.overview.contentCheck
+      : verificationStatus === "metadata_matched" ? t.overview.metadataCheck
+        : verificationStatus ? t.overview.verifyAttention : "";
+  const eventTime = (ts?: number | null) => ts && ts > 0
+    ? <time dateTime={new Date(ts * 1000).toISOString()}>
+      {new Date(ts * 1000).toLocaleString(lang === "fa" ? "fa-IR" : "en", { dateStyle: "medium", timeStyle: "short" })}
+    </time>
+    : t.overview.noRecord;
 
   const copyIp = () => {
     copyTextToClipboard(data.host_ip).then((ok) => {
@@ -105,6 +130,39 @@ export function OverviewPage({
     });
   };
 
+  const hostIdentity = <>
+    <div className="hero-identity">
+      <span className="hero-symbol" aria-hidden="true"><Server size={26} /></span>
+      <div className="hero-host">
+        <div className="hero-heading">
+          <strong className="hero-hostname"><bdi>{data.host.hostname}</bdi></strong>
+          <StatusBadge kind={stale ? "warn" : "ok"} label={stale ? t.overview.stale : t.overview.online} pulse={!stale} />
+        </div>
+        <div className="hero-facts">
+          <button type="button" className="btn btn-sm" onClick={copyIp} aria-label={t.common.copy + " IP"} title={t.common.copy}>
+            <span className="mono ltr">{data.host_ip}</span>
+            {copiedIp ? <Check size={12} aria-hidden="true" /> : <Copy size={12} aria-hidden="true" />}
+          </button>
+          {data.host.mdns_host && <span className="badge badge-neutral mono ltr">{data.host.mdns_host}</span>}
+          {data.hardware && <span className="badge badge-neutral ltr">
+            <Cpu size={12} aria-hidden="true" /> {data.hardware.ram_total_h} · {data.hardware.cpu_cores}C
+          </span>}
+          {data.host.battery?.present && <StatusBadge
+            kind={data.host.battery.on_battery ? "warn" : "neutral"}
+            label={t.overview.batteryLabel + " " + (data.host.battery.percent ?? "?") + "%"} />}
+        </div>
+      </div>
+    </div>
+    <div className="hero-actions">
+      {data.installed_version && <button type="button" className="version-pill mono ltr"
+        aria-label={t.about.installedVersion + " " + data.installed_version + " · " + t.nav.about}
+        onClick={() => onNavigate("about")}>v{data.installed_version}</button>}
+      <button type="button" className="btn btn-sm" onClick={() => onNavigate(data.backup.enabled ? "backups" : "storage")}>
+        <ShieldCheck size={15} aria-hidden="true" /> {data.backup.enabled ? t.nav.backups : t.nav.storage}
+      </button>
+    </div>
+  </>;
+
   return (
     <>
       <div className="page-head">
@@ -113,26 +171,10 @@ export function OverviewPage({
           <p className="page-sub">{t.overview.sub}</p>
         </div>
         <div className="topbar-group">
-          <span className="badge badge-ok" title={lang === "fa" ? "داده‌ها هر ۵ ثانیه به‌صورت خودکار تازه می‌شوند" : "Metrics auto-refresh every 5 seconds"}>
-            <span className="pulse-dot" aria-hidden="true" />
-            <span className="hide-mobile">{lang === "fa" ? "پایش زنده (۵ ثانیه)" : "Auto-Refresh (5s)"}</span>
-          </span>
           <button type="button" className="btn btn-sm btn-primary" onClick={() => setQrOpen(true)}>
             <QrCode size={14} aria-hidden="true" />
             <span>{t.common.quickConnect}</span>
           </button>
-          {owner && (
-            <>
-              <button type="button" className="btn btn-sm" onClick={() => setPowerModal("reboot")}>
-                <RotateCcw size={14} aria-hidden="true" />
-                <span className="hide-mobile">{t.common.rebootServer}</span>
-              </button>
-              <button type="button" className="btn btn-sm btn-danger" onClick={() => setPowerModal("poweroff")}>
-                <Power size={14} aria-hidden="true" />
-                <span className="hide-mobile">{t.common.poweroffServer}</span>
-              </button>
-            </>
-          )}
           <button type="button" className="btn btn-sm" onClick={onRefresh}>
             <RefreshCw size={14} aria-hidden="true" />
             <span>{t.common.refresh}</span>
@@ -140,91 +182,11 @@ export function OverviewPage({
         </div>
       </div>
 
-      {/* Hero Cockpit Banner */}
-      <section className="hero-banner" aria-label={data.host.hostname}>
-        <div style={{ display: "flex", alignItems: "center", gap: "0.95rem", flex: "1 1 320px" }}>
-          <SquircleIcon kind="files" size={22} />
-          <div style={{ display: "flex", flexDirection: "column", gap: "0.3rem" }}>
-            <div style={{ display: "flex", alignItems: "center", gap: "0.45rem", flexWrap: "wrap" }}>
-              <strong style={{ fontSize: "1.1rem" }} className="mono ltr">{data.host.hostname}</strong>
-              <StatusBadge kind="ok" label={lang === "fa" ? "سرور آنلاین" : "Online"} pulse />
-              <button
-                type="button"
-                className="btn btn-sm"
-                onClick={copyIp}
-                title={t.common.copy}
-                style={{ minBlockSize: 26, padding: "0.15rem 0.55rem", borderRadius: "var(--radius-pill)" }}
-              >
-                <span className="mono ltr">{data.host_ip}</span>
-                {copiedIp ? <Check size={12} aria-hidden="true" /> : <Copy size={12} aria-hidden="true" />}
-              </button>
-              {data.host.mdns_host && (
-                <span className="badge badge-info mono ltr">{data.host.mdns_host}</span>
-              )}
-              {data.hardware && (
-                <span className="badge badge-neutral ltr">
-                  <Cpu size={12} aria-hidden="true" />
-                  {data.hardware.ram_total_h} · {data.hardware.cpu_cores}C
-                </span>
-              )}
-              {data.host.battery?.present && (
-                <StatusBadge
-                  kind={data.host.battery.on_battery ? "warn" : "ok"}
-                  label={`${t.overview.batteryLabel}: ${data.host.battery.percent ?? "?"}%`}
-                />
-              )}
-            </div>
-            <div className="stat-meta">
-              {lang === "fa"
-                ? "تمامی سرویس‌های شبکه، گالری موبایل و پشتیبان‌گیری از یک درگاه یکپارچه مدیریت می‌شوند."
-                : "Storage pools, media cloud, LAN shares, and automated backups active."}
-            </div>
-          </div>
-        </div>
-
-        <div className="topbar-group">
-          {data.backup.enabled && data.backup.timer ? (
-            <StatusBadge
-              kind={data.backup.timer.enabled ? "ok" : "neutral"}
-              label={`${t.overview.backupStatus}: ${data.backup.timer.mode === "5x" ? t.backups.mode5x : t.backups.mode1x}`}
-              pulse={data.backup.timer.enabled}
-            />
-          ) : (
-            <StatusBadge kind="info" label={t.common.singleDiskBadge} />
-          )}
-          <button type="button" className="btn btn-sm" onClick={() => onNavigate("shares")}>
-            <Users size={13} aria-hidden="true" /> {t.nav.shares}
-          </button>
-          <button type="button" className="btn btn-sm btn-primary" onClick={() => onNavigate(data.backup.enabled ? "backups" : "storage")}>
-            <ShieldCheck size={13} aria-hidden="true" /> {data.backup.enabled ? t.nav.backups : t.nav.storage}
-          </button>
-        </div>
-      </section>
-
-      {Boolean(data.alerts?.length) && (
-        <section style={{ display: "flex", flexDirection: "column", gap: "0.5rem" }} aria-label={t.alerts.centerTitle}>
-          {data.alerts!.map((al) => (
-            <button
-              key={al.code}
-              type="button"
-              className={`alert-item alert-${al.severity}`}
-              style={{ textAlign: "start", cursor: "pointer" }}
-              onClick={() => onNavigate(al.page)}
-            >
-              <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "0.5rem", width: "100%" }}>
-                <span style={{ display: "inline-flex", alignItems: "center", gap: "0.45rem", fontWeight: 600, fontSize: "0.86rem" }}>
-                  <AlertTriangle size={15} aria-hidden="true" />
-                  <span>{lang === "fa" ? al.title_fa : al.title_en}</span>
-                </span>
-                <span className="badge badge-neutral">{t.common.open}</span>
-              </div>
-              <span className="field-hint" style={{ color: "var(--text-primary)" }}>
-                {lang === "fa" ? al.detail_fa : al.detail_en}
-              </span>
-            </button>
-          ))}
-        </section>
-      )}
+      <div className="hero-atmosphere" role="region" aria-label={data.host.hostname}>
+        <Suspense fallback={<div className="hero-banner">{hostIdentity}</div>}>
+          <Glass className="hero-banner" variant="regular">{hostIdentity}</Glass>
+        </Suspense>
+      </div>
 
       <section className="bento-grid" aria-label={t.overview.title}>
         <StatCard
@@ -285,56 +247,52 @@ export function OverviewPage({
         />
         <StatCard
           title={t.overview.containers}
-          value={`${data.containers_summary.running}/${data.containers_summary.total}`}
-          meta={data.host_ip}
-          progressPct={containerPct}
+          value={containers.total ? containers.healthy + "/" + containers.total : "—"}
+          meta={containers.paused ? t.overview.pausedForBackup : data.host_ip}
+          progressPct={containers.total ? containerPct : undefined}
           onClick={() => onNavigate("services")}
-          badge={
-            <StatusBadge
-              kind={data.containers_summary.running === data.containers_summary.total ? "ok" : "warn"}
-              label={data.containers_summary.running === data.containers_summary.total ? t.common.healthy : t.common.warning}
-              pulse
-            />
-          }
-          visual={<RingGauge pct={containerPct} color="var(--ok)" label={`${containerPct}%`} />}
+          badge={<StatusBadge kind={containerStatus.kind} label={containerStatus.label} />}
+          visual={<RingGauge pct={containerPct} color={containers.unavailable ? "var(--warn)" : "var(--ok)"} label={containerPct + "%"} />}
         />
         <StatCard
           title={t.overview.backupStatus}
-          value={
-            data.backup.enabled
-              ? data.backup.timer?.mode === "5x"
-                ? t.backups.mode5x
-                : t.backups.mode1x
-              : lang === "fa"
-                ? "تک‌دیسک"
-                : "Single-Disk"
-          }
-          meta={
-            data.backup.enabled
-              ? data.backup.timer?.next_run
-                ? `${lang === "fa" ? "اجرای بعدی:" : "Next:"} ${data.backup.timer.next_run}`
-                : t.backups.schedule
-              : lang === "fa"
-                ? "اسنپ‌شات محلی و کانفیگ آماده است"
-                : "Local snapshots ready"
-          }
+          value={backup.enabled ? (backup.timer?.mode === "5x" ? t.backups.mode5x : t.backups.mode1x) : t.common.disabled}
+          meta={backup.enabled ? <span className="backup-meta">
+            <span>{t.overview.lastBackup} <strong>{eventTime(backup.last_success_at)}</strong></span>
+            <span>{t.overview.lastVerification} <strong>{eventTime(backup.verify?.running ? null : backup.verify?.ts)}</strong>
+              {backup.verify?.running ? " · " + t.overview.backupRunning : checkLabel && " · " + checkLabel}
+            </span>
+          </span> : t.overview.mirrorOff}
           onClick={() => onNavigate("backups")}
-          badge={
-            <StatusBadge
-              kind={data.backup.enabled ? (data.backup.timer?.enabled ? "ok" : "warn") : "info"}
-              label={
-                data.backup.enabled
-                  ? data.backup.timer?.enabled
-                    ? t.common.enabled
-                    : t.common.disabled
-                  : t.common.singleDiskBadge
-              }
-              pulse={Boolean(data.backup.enabled && data.backup.timer?.enabled)}
-            />
-          }
+          badge={<StatusBadge kind={backupStatus.kind} label={backupStatus.label} />}
           visual={<SquircleIcon kind="backup" size={20} />}
         />
       </section>
+
+      {Boolean(data.alerts?.length) && (
+        <section style={{ display: "flex", flexDirection: "column", gap: "0.5rem" }} aria-label={t.alerts.centerTitle}>
+          {data.alerts!.map((al) => (
+            <button
+              key={al.code}
+              type="button"
+              className={`alert-item alert-${al.severity}`}
+              style={{ textAlign: "start", cursor: "pointer" }}
+              onClick={() => onNavigate(al.page)}
+            >
+              <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "0.5rem", width: "100%" }}>
+                <span style={{ display: "inline-flex", alignItems: "center", gap: "0.45rem", fontWeight: 600, fontSize: "0.86rem" }}>
+                  <AlertTriangle size={15} aria-hidden="true" />
+                  <span>{lang === "fa" ? al.title_fa : al.title_en}</span>
+                </span>
+                <span className="badge badge-neutral">{t.common.open}</span>
+              </div>
+              <span className="field-hint" style={{ color: "var(--text-primary)" }}>
+                {lang === "fa" ? al.detail_fa : al.detail_en}
+              </span>
+            </button>
+          ))}
+        </section>
+      )}
 
       <TelemetryChartRibbon
         history={data.telemetry_history}
@@ -495,6 +453,18 @@ export function OverviewPage({
           </div>
         </div>
       </section>
+
+      {owner && <details className="card power-tools">
+        <summary>{t.overview.powerActions}</summary>
+        <div className="topbar-group">
+          <button type="button" className="btn btn-sm" onClick={() => setPowerModal("reboot")}>
+            <RotateCcw size={15} aria-hidden="true" /> {t.common.rebootServer}
+          </button>
+          <button type="button" className="btn btn-sm btn-danger" onClick={() => setPowerModal("poweroff")}>
+            <Power size={15} aria-hidden="true" /> {t.common.poweroffServer}
+          </button>
+        </div>
+      </details>}
 
       <QuickConnectModal
         open={qrOpen}

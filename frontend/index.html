@@ -9,6 +9,7 @@
         var s = localStorage.getItem("color-scheme");
         if (s === "light" || s === "dark") {
           document.querySelector('meta[name="color-scheme"]').content = s;
+          document.documentElement.dataset.theme = s;
         }
       } catch (e) {}
     </script>

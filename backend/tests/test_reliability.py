@@ -371,3 +371,22 @@ def test_failed_timer_activation_restores_previous_config_and_reports_failure(cf
     assert not ok and "injected timer failure" in message
     assert timer.read_text() == "previous timer"
     assert load_config().modules.mirror_backup.enabled is True
+
+
+def test_dashboard_container_health_ignores_retired_proxy_and_unrelated_services(monkeypatch):
+    from app.config import HubConfig
+    from app.routers import system
+
+    monkeypatch.setattr(system, "uses_native_proxy", lambda: True)
+    cfg = HubConfig()
+    cfg.modules.immich.enabled = False
+    cfg.modules.filebrowser.enabled = True
+    listed = [
+        {"name": "selfhost-nas-caddy", "state": "exited", "healthy": False},
+        {"name": "other-app", "state": "exited", "healthy": False},
+        {"name": cfg.modules.filebrowser.container, "state": "running", "healthy": True},
+    ]
+    assert system._container_summary(cfg, listed, []) == {
+        "total": 1, "running": 1, "healthy": 1, "unavailable": 0, "paused": 0,
+    }
+    assert system._container_summary(cfg, [], [{"code": f"container_down_{cfg.modules.filebrowser.container}"}])["unavailable"] == 1

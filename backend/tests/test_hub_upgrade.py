@@ -224,3 +224,16 @@ def test_cancellation_route_checks_session_and_csrf(client, monkeypatch):
     assert not called
     assert client.post(path, headers=CSRF_HEADERS).status_code == 202
     assert called == [job]
+
+
+def test_package_source_failure_blocks_candidate_before_install(monkeypatch):
+    monkeypatch.setattr(upgrade, "installed_version", lambda: "1.0.2")
+    monkeypatch.setattr(upgrade, "_trust_key", lambda: b"public key")
+    monkeypatch.setattr(upgrade, "_release", lambda *_: {
+        "version": "1.0.3", "min_version": "1.0.1", "manifest_sha256": "a" * 64,
+    })
+    monkeypatch.setattr(upgrade, "_local_blockers", lambda _: [])
+    monkeypatch.setattr(upgrade, "host_readiness", lambda: {
+        "upgrade_ready": False, "checks": [{"code": "apt_sources", "ok": False}],
+    })
+    assert upgrade.upgrade_plan()["blockers"] == ["package_sources_unavailable"]

@@ -1,18 +1,23 @@
 @layer components {
   .app-shell {
     display: grid;
-    grid-template-columns: 244px minmax(0, 1fr);
+    grid-template-columns: 254px minmax(0, 1fr);
     min-block-size: 100dvh;
   }
 
   .sidebar {
     position: sticky;
-    inset-block-start: 0;
-    block-size: 100dvh;
-    padding: 1.25rem 0.85rem;
+    inset-block-start: 0.9rem;
+    margin-block: 0.9rem;
+    margin-inline-start: 0.9rem;
+    block-size: calc(100dvh - 1.8rem);
+    padding: 1.15rem 0.85rem;
     background: var(--bg-chrome);
-    backdrop-filter: blur(18px) saturate(160%);
-    border-inline-end: 1px solid var(--border-hairline);
+    -webkit-backdrop-filter: blur(22px) saturate(145%);
+    backdrop-filter: blur(22px) saturate(145%);
+    border: 1px solid var(--border-hairline);
+    border-radius: 24px;
+    box-shadow: var(--shadow-card);
     display: flex;
     flex-direction: column;
     gap: 1.25rem;
@@ -30,8 +35,8 @@
   .brand-mark {
     inline-size: 34px;
     block-size: 34px;
-    border-radius: 10px;
-    background: var(--accent);
+    border-radius: 12px;
+    background: linear-gradient(150deg, var(--accent-hover), var(--accent));
     color: var(--accent-text);
     display: grid;
     place-items: center;
@@ -83,15 +88,15 @@
   }
 
   .nav-btn[aria-current="page"] {
-    background: linear-gradient(135deg, var(--accent), var(--accent-hover));
-    color: var(--accent-text);
-    font-weight: 600;
-    box-shadow: 0 6px 16px -4px color-mix(in oklab, var(--accent) 45%, transparent);
+    background: color-mix(in srgb, var(--accent-soft) 85%, var(--bg-surface));
+    color: var(--text-primary);
+    font-weight: 700;
+    box-shadow: var(--border-specular), inset 0 0 0 1px var(--border-hairline);
   }
 
   .nav-btn[aria-current="page"] .badge {
-    background: rgba(255, 255, 255, 0.24);
-    color: #ffffff;
+    background: var(--danger-soft);
+    color: var(--danger);
   }
 
   .main-pane {
@@ -102,13 +107,17 @@
 
   .topbar {
     position: sticky;
-    inset-block-start: 0;
+    inset-block-start: 0.9rem;
     z-index: 20;
-    min-block-size: 58px;
-    padding: 0.65rem 1.5rem;
+    min-block-size: 54px;
+    margin: 0.9rem 1.5rem 0;
+    padding: 0.6rem 0.85rem;
     background: var(--bg-chrome);
-    backdrop-filter: blur(18px) saturate(160%);
-    border-block-end: 1px solid var(--border-hairline);
+    -webkit-backdrop-filter: blur(20px) saturate(145%);
+    backdrop-filter: blur(20px) saturate(145%);
+    border: 1px solid var(--border-hairline);
+    border-radius: 20px;
+    box-shadow: var(--shadow-card);
     display: flex;
     align-items: safe center;
     justify-content: space-between;
@@ -141,7 +150,7 @@
   }
 
   .page-title {
-    font-size: clamp(1.25rem, 1rem + 0.9vw, 1.55rem);
+    font-size: clamp(1.55rem, 1.15rem + 1.2vw, 2rem);
     font-weight: 700;
   }
 
@@ -165,7 +174,6 @@
       color-mix(in oklab, var(--bg-surface) 95%, white 5%),
       var(--bg-surface)
     );
-    backdrop-filter: blur(20px) saturate(165%);
     border: 1px solid var(--border-hairline);
     border-radius: var(--radius-lg);
     padding: 1.2rem 1.3rem;
@@ -978,20 +986,113 @@
     gap: 1.15rem;
   }
 
-  .hero-banner {
-    background: light-dark(
-      linear-gradient(135deg, rgba(0, 113, 227, 0.08), rgba(99, 102, 241, 0.06)),
-      linear-gradient(135deg, rgba(10, 132, 255, 0.16), rgba(99, 102, 241, 0.10) 55%, rgba(48, 209, 88, 0.06))
-    );
-    border: 1px solid color-mix(in srgb, var(--accent) 26%, var(--border-hairline));
-    border-radius: 20px;
-    padding: 1.2rem 1.4rem;
+  .brand-caption, .hero-heading, .hero-facts, .hero-actions, .about-release, .about-links {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 0.55rem;
+  }
+
+  .brand-caption { margin-block-start: 0.25rem; }
+
+  .version-pill {
+    display: inline-flex;
+    align-items: center;
+    min-block-size: 28px;
+    padding: 0.2rem 0.55rem;
+    background: var(--bg-surface);
+    border: 1px solid var(--border-hairline);
+    box-shadow: var(--border-specular);
+    border-radius: var(--radius-pill);
+    color: var(--text-primary);
+    cursor: pointer;
+    font-size: 0.74rem;
+  }
+
+  .version-pill:hover { border-color: var(--border-strong); }
+
+  .hero-atmosphere {
+    background:
+      radial-gradient(ellipse at 80% 6%, light-dark(#b6dafe, #243e68), transparent 62%),
+      radial-gradient(ellipse at 12% 90%, light-dark(#d4f1ef, #154148), transparent 59%),
+      var(--bg-surface);
+    border-radius: 26px;
     box-shadow: var(--shadow-card);
+  }
+
+  .hero-banner {
     display: flex;
     align-items: center;
     justify-content: space-between;
     flex-wrap: wrap;
+    gap: 1.2rem;
+    min-block-size: 124px;
+    padding: 1.25rem 1.4rem;
+    border-radius: 26px;
+    color: var(--text-primary);
+    --lg-glass: light-dark(rgb(255 255 255 / 0.62), rgb(11 22 40 / 0.75));
+  }
+
+  .hero-identity {
+    display: flex;
+    align-items: center;
+    min-inline-size: 0;
     gap: 1rem;
+  }
+
+  .hero-host { min-inline-size: 0; }
+  .hero-facts { margin-block-start: 0.38rem; }
+  .hero-hostname {
+    font-size: clamp(1.12rem, 1rem + 0.8vw, 1.67rem);
+    font-weight: 700;
+    overflow-wrap: anywhere;
+  }
+
+  .hero-symbol {
+    inline-size: 54px;
+    block-size: 54px;
+    display: grid;
+    place-items: center;
+    flex: none;
+    color: var(--text-primary);
+    background: var(--bg-surface);
+    border: 1px solid var(--border-hairline);
+    border-radius: 18px;
+    box-shadow: var(--shadow-card);
+  }
+
+  .backup-meta { display: grid; gap: 0.28rem; white-space: normal; }
+  .backup-meta strong { color: var(--text-primary); font-weight: 600; }
+
+  .about-hero {
+    min-block-size: 100px;
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+  }
+
+  .about-version { font-size: clamp(1.4rem, 1rem + 0.8vw, 1.85rem); }
+  .about-checks { display: grid; align-items: start; gap: 1rem; }
+  .service-updates-link { display: flex; justify-content: flex-end; }
+  .quiet-link { align-self: flex-start; color: var(--accent); }
+  .power-tools summary { cursor: pointer; color: var(--text-secondary); font-weight: 600; }
+  .power-tools[open] .topbar-group { margin-block-start: 0.7rem; }
+  .readiness-list { margin: 0; padding-inline-start: 1.1rem; }
+  .readiness-list li + li { margin-block-start: 0.55rem; }
+  .readiness-list li { overflow-wrap: anywhere; }
+
+  @media (min-width: 1080px) {
+    .about-checks { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  }
+
+  @media (prefers-reduced-transparency: reduce) {
+    .sidebar, .topbar, .card, .hero-atmosphere {
+      background: var(--bg-elevated);
+      -webkit-backdrop-filter: none;
+      backdrop-filter: none;
+    }
   }
 
   .app-tile {
@@ -1073,6 +1174,9 @@
       position: fixed;
       inset-block: 0;
       inset-inline-start: 0;
+      margin: 0;
+      block-size: 100dvh;
+      border-radius: 0;
       inline-size: min(272px, 84dvw);
       z-index: 60;
       box-shadow: var(--shadow-modal);
@@ -1090,17 +1194,17 @@
       display: inline-flex;
     }
     .topbar {
-      padding: 0.55rem 0.9rem;
-      gap: 0.5rem;
+      inset-block-start: 0.45rem;
+      margin: 0.45rem 0.9rem 0;
+      padding: 0.5rem;
+      gap: 0.4rem;
     }
     .content-wrap {
       padding: 0.9rem;
       gap: 0.95rem;
     }
-    .hero-banner {
-      padding: 1rem;
-      border-radius: var(--radius-md);
-    }
+    .hero-banner { min-block-size: 0; padding: 1rem; }
+    .hero-symbol { inline-size: 42px; block-size: 42px; border-radius: 14px; }
   }
 
   @media (max-width: 640px) {

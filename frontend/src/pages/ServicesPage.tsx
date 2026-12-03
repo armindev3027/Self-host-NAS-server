@@ -4,8 +4,6 @@ import { apiFetch } from "../api/client";
 import type { ContainerInfo, DeployStatus, SystemUnit } from "../api/types";
 import { ConfirmModal } from "../components/ConfirmModal";
 import { DialogModal } from "../components/DialogModal";
-import { HostReadiness } from "../components/HostReadiness";
-import { HubUpgrade } from "../components/HubUpgrade";
 import { ProDisclosure } from "../components/ProDisclosure";
 import { PageSkeleton } from "../components/Skeleton";
 import { SquircleIcon } from "../components/SquircleIcon";
@@ -53,7 +51,11 @@ const UNIT_ROLES: Record<string, { fa: string; en: string }> = {
 
 const PROTECTED_UNITS = new Set(["selfhost-nas-proxy.service", "selfhost-nas.service", "selfhost-nas-core.service"]);
 
-export function ServicesPage({ onNotify, owner = false }: { onNotify: (msg: string) => void; owner?: boolean }) {
+export function ServicesPage({ onNotify, owner = false, onOpenUpdates }: {
+  onNotify: (msg: string) => void;
+  owner?: boolean;
+  onOpenUpdates: () => void;
+}) {
   const { lang, t } = useI18n();
   const [containers, setContainers] = useState<ContainerInfo[]>([]);
   const [units, setUnits] = useState<SystemUnit[]>([]);
@@ -302,8 +304,9 @@ export function ServicesPage({ onNotify, owner = false }: { onNotify: (msg: stri
         </p>
       )}
       {deploy?.error && <div className="alert-item alert-error">{deploy.error}</div>}
-      {owner && <HostReadiness />}
-      {owner && <HubUpgrade />}
+      <div className="service-updates-link">
+        <button type="button" className="btn btn-sm" onClick={onOpenUpdates}>{t.nav.about}</button>
+      </div>
 
       {proxyPresent && !proxyRunning && (
         <section className="alert-item alert-warn">

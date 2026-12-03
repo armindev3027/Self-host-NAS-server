@@ -1,8 +1,8 @@
 # Dashboard upgrades
 
-An owner can check for a signed stable Hub update in **Services → NAS Hub upgrade**. The preview shows the installed, target and minimum supported source versions. Review any host blockers in the readiness card. Starting an upgrade requires explicit confirmation. The owner can close the dashboard during installation and return later to see the outcome.
+An owner can check for a signed stable Hub update in **About & updates → NAS Hub upgrade**. The preview shows the installed, target and minimum supported source versions. Review any host blockers in the readiness card. Starting an upgrade requires explicit confirmation. The owner can close the dashboard during installation and return later to see the outcome.
 
-Use **Cancel upgrade** while the host is checking or downloading a release. The dashboard shows when the server has accepted the cancellation and when preparation has stopped. Once the local installer begins, follow the installation or rollback result. Closing the browser leaves server-side work running.
+Use **Cancel upgrade** while the host is checking or downloading a release. The dashboard shows when the server has accepted the cancellation and when preparation has stopped. Once the local installer begins, follow the installation or rollback result. Closing the browser leaves server-side work running. An upgrade preserves the installed mirror backup schedule.
 
 The updater reads the latest published stable release from the project's fixed GitHub repository. It verifies the manifest signature against a key trusted by the host, then compares the manifest to the preview and verifies the source archive checksum before extraction. The local installer rechecks readiness and the installed version under the shared NAS lock. Background backups, storage changes and competing upgrades use that lock during installation. The download phase can overlap another NAS operation. If that operation still holds the lock when installation starts, check for the update and confirm it again after the operation ends.
 

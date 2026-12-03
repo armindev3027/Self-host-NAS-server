@@ -299,11 +299,16 @@ def start_background(kind: str, target: Callable, args: tuple = (), outcome: Cal
     return True, operation.id
 
 
-def latest_operation(kind: str) -> dict[str, Any] | None:
+def latest_operation(kind: str, *, status: str | None = None) -> dict[str, Any] | None:
     with _database() as db:
         # Wall-clock time is for display. This append-only rowid table records
         # creation order even after NTP corrections or equal timestamps.
-        row = db.execute("SELECT * FROM operations WHERE kind=? ORDER BY rowid DESC LIMIT 1", (kind,)).fetchone()
+        query = "SELECT * FROM operations WHERE kind=?"
+        parameters = (kind,)
+        if status is not None:
+            query += " AND status=?"
+            parameters += (status,)
+        row = db.execute(query + " ORDER BY rowid DESC LIMIT 1", parameters).fetchone()
         return _row(row) if row else None
 
 

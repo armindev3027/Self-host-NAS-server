@@ -33,6 +33,7 @@ const statusLabels: Record<Status, { fa: string; en: string; kind: "ok" | "warn"
 };
 
 const persianLabels: Record<string, string> = {
+  apt_sources: "مخازن بسته‌های APT",
   platform: "سیستم‌عامل", architecture: "معماری پردازنده", systemd: "مدیریت سرویس‌ها",
   base_tools: "ابزارهای نصب پایه", staging_space: "فضای آماده‌سازی و بازگشت",
   application_path: "مسیر نصب برنامه", web_build: "ساخت رابط وب",
@@ -86,14 +87,19 @@ export function HostReadiness() {
           {report.upgrade_ready ? (fa ? "بررسی اولیهٔ ارتقا نیز گذشت." : "The upgrade preflight also passed.")
             : (fa ? "آمادگی ارتقا هنوز تأیید نشده است." : "Upgrade readiness has not been confirmed.")}
         </p>
-        <ul>
-          {report.checks.map(check => {
+        <ul className="readiness-list">
+          {[...report.checks].sort((a, b) => Number(a.status !== "blocked") - Number(b.status !== "blocked")).map(check => {
             const status = statusLabels[check.status];
+            const httpError = check.detail.match(/HTTP [45]\d{2}/)?.[0];
+            const aptDetail = check.status === "ready" ? "فرادادهٔ امضاشدهٔ مخازن تنظیم‌شده تأیید شد."
+              : "دسترسی یا امضای مخازن APT تأیید نشد." + (httpError ? " " + httpError : "");
             return <li key={check.code}>
               <strong>{fa ? persianLabels[check.code] ?? check.label : check.label}</strong>{" · "}<StatusBadge kind={status.kind} label={status[lang]} />
               {" · "}{scopeLabels[check.scope]}
               {check.version && <>{" · "}<span className="mono ltr">{check.version}</span></>}
-              <p className="field-hint" dir="ltr">{check.detail}</p>
+              {fa && check.code === "apt_sources"
+                ? <p className="field-hint">{aptDetail}</p>
+                : <p className="field-hint" dir="ltr">{check.detail}</p>}
             </li>;
           })}
         </ul>

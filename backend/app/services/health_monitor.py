@@ -9,6 +9,7 @@ from typing import Any
 from ..config import HubConfig
 from ..operations import latest_operation, operation_history
 from .backup_service import read_log_tail
+from .docker_service import expected_container_names, uses_native_proxy
 from .hardware_profiler import read_power_and_thermal
 from .runner import run_cmd
 from .capacity_guard import configured_capacity
@@ -178,14 +179,8 @@ def collect_system_alerts(
             })
 
     c_map = {c["name"]: c for c in containers}
-    sys_dir = Path(os.environ.get("SELFHOST_NAS_SYSTEMD_DIR", "/etc/systemd/system"))
-    native_proxy = (sys_dir / "selfhost-nas-proxy.service").is_file()
-    expected: list[str] = [] if native_proxy else ["selfhost-nas-caddy"]
-    if cfg.modules.filebrowser.enabled:
-        expected.append(cfg.modules.filebrowser.container)
-    if cfg.modules.immich.enabled:
-        expected.append(cfg.modules.immich.server_container)
-        expected.append(cfg.modules.immich.postgres_container)
+    native_proxy = uses_native_proxy()
+    expected = expected_container_names(cfg, native_proxy=native_proxy)
     if native_proxy:
         proxy_res = run_cmd(["systemctl", "is-active", "selfhost-nas-proxy.service"], timeout=4)
         proxy_state = proxy_res.stdout.strip() or "unknown"
@@ -200,7 +195,7 @@ def collect_system_alerts(
                 "detail_fa": f"وضعیت فعلی: {proxy_state}",
             })
     quiesced_writers = _backup_quiescing_writers()
-    for cname in expected:
+    for cname in sorted(expected):
         c = c_map.get(cname)
         recorded_id = quiesced_writers.get(cname)
         observed_id = c.get("id", "") if c else ""

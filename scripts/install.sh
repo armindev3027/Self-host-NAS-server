@@ -385,6 +385,10 @@ NEW_UNITS=$(mktemp -d /opt/selfhost-nas-new-units.XXXXXX)
 for unit in selfhost-nas.service selfhost-nas-core.service selfhost-nas-proxy.service nas-mirror.service nas-mirror.timer; do
   cp "${STAGING}/deploy/systemd/${unit}" "${NEW_UNITS}/${unit}"
 done
+# The dashboard writes the owner's chosen schedule to the installed timer.
+if [ -f "${UNITS_SNAPSHOT}/nas-mirror.timer" ]; then
+  cp "${UNITS_SNAPSHOT}/nas-mirror.timer" "${NEW_UNITS}/nas-mirror.timer"
+fi
 SELFHOST_NAS_SYSTEMD_DIR="$NEW_UNITS" SELFHOST_NAS_CONFIG="${CFG_DIR}/config.yaml" "${STAGING}/.venv/bin/python" -c 'import sys; sys.path.insert(0,sys.argv[1]); from app.config import load_config; from app.services.stack_generator import ensure_mount_guards; ensure_mount_guards(load_config())' "${STAGING}/backend"
 getent group nas-web >/dev/null 2>&1 || groupadd --system nas-web
 id -u nas-web >/dev/null 2>&1 || useradd --system --gid nas-web --home-dir /nonexistent --shell /usr/sbin/nologin nas-web

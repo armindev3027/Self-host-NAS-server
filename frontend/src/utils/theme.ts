@@ -24,6 +24,8 @@ export function applyMetaTheme(mode: ThemeMode, persist = true): void {
   if (meta) {
     meta.setAttribute("content", mode === "system" ? "light dark" : mode);
   }
+  if (mode === "system") delete document.documentElement.dataset.theme;
+  else document.documentElement.dataset.theme = mode;
   if (!persist) return;
   try {
     if (mode === "system") localStorage.removeItem("color-scheme");

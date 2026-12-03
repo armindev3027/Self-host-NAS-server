@@ -1,7 +1,7 @@
 export type Lang = "en" | "fa";
 export type ThemeMode = "system" | "dark" | "light";
 export type AccentColor = "blue" | "red" | "emerald" | "violet" | "amber" | "rose";
-export type PageKey = "overview" | "storage" | "services" | "backups" | "shares" | "notifications" | "settings";
+export type PageKey = "overview" | "storage" | "services" | "backups" | "shares" | "notifications" | "settings" | "about";
 
 export interface AuthState {
   initialized: boolean;
@@ -170,7 +170,8 @@ export interface OverviewResponse {
   host_ip: string;
   mounts: MountUsage[];
   smart_summary: { count: number; all_passed: boolean; max_temp: number | null };
-  containers_summary: { total: number; running: number };
+  installed_version?: string | null;
+  containers_summary: { total: number; running: number; healthy: number; unavailable: number; paused: number };
   immich: {
     enabled: boolean;
     url?: string;
@@ -219,6 +220,8 @@ export interface BackupPair {
 
 export interface BackupSummary {
   enabled: boolean;
+  last_success_at?: number | null;
+  last_operation?: { status: "running" | "succeeded" | "failed" | "interrupted" } | null;
   backup_root?: string;
   timer?: {
     enabled: boolean;

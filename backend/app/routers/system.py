@@ -21,9 +21,10 @@ from ..deps import require_auth, require_csrf, require_owner
 from ..operations import serialized, start_background
 from ..services.backup_service import get_backup_summary
 from ..services.disk_service import fmt_bytes, get_mount_usage, get_smart_disks
-from ..services.docker_service import get_journal_tail, list_containers
+from ..services.docker_service import expected_container_names, get_journal_tail, list_containers, uses_native_proxy
 from ..services.hardware_profiler import get_hardware_profile, read_power_and_thermal
 from ..services.health_monitor import collect_system_alerts
+from ..services.hub_upgrade import installed_version
 from ..services.immich_service import get_immich_stats
 from ..services.notification_center import add_notification, get_unread_count
 from ..services.runner import run_cmd
@@ -206,6 +207,20 @@ def stop_telemetry_sampler() -> None:
     _SAMPLER_THREAD = None
 
 
+def _container_summary(cfg: HubConfig, containers: list[dict[str, Any]], alerts: list[dict[str, Any]]) -> dict[str, int]:
+    expected = expected_container_names(cfg, native_proxy=uses_native_proxy())
+    observed = [item for item in containers if item["name"] in expected]
+    healthy = sum(item["state"] == "running" and item["healthy"] for item in observed)
+    unavailable = sum(any(alert["code"] == f"container_down_{name}" for alert in alerts) for name in expected)
+    return {
+        "total": len(expected),
+        "running": sum(item["state"] == "running" for item in observed),
+        "healthy": healthy,
+        "unavailable": unavailable,
+        "paused": max(0, len(expected) - healthy - unavailable),
+    }
+
+
 @router.get("/overview")
 def get_overview(request: Request) -> dict[str, Any]:
     cfg = load_config()
@@ -277,10 +292,8 @@ def get_overview(request: Request) -> dict[str, Any]:
             "all_passed": bool(smart) and all(d["passed"] is True for d in smart),
             "max_temp": max_disk_temp,
         },
-        "containers_summary": {
-            "total": len(containers),
-            "running": sum(1 for c in containers if c["state"] == "running"),
-        },
+        "installed_version": installed_version(),
+        "containers_summary": _container_summary(cfg, containers, alerts),
         "immich": immich,
         "backup": backup,
         "apps": apps,

@@ -3,6 +3,7 @@ import {
   AlertTriangle,
   Bell,
   HardDrive,
+  Info,
   LayoutGrid,
   LogOut,
   Menu,
@@ -21,6 +22,7 @@ import { ThemeLangBar } from "./ThemeLangBar";
 
 export function Shell({
   appName,
+  version,
   username,
   userRole,
   page,
@@ -35,6 +37,7 @@ export function Shell({
   children,
 }: {
   appName: string;
+  version?: string | null;
   username?: string;
   userRole?: "owner" | "admin" | "";
   page: PageKey;
@@ -70,6 +73,7 @@ export function Shell({
     { key: "shares", label: t.nav.shares, icon: Users, show: showShares },
     { key: "notifications", label: t.nav.notifications, icon: Bell, show: true, badge: unreadNotifs },
     { key: "settings", label: t.nav.settings, icon: Settings, show: true },
+    { key: "about", label: t.nav.about, icon: Info, show: true },
   ];
 
   return (
@@ -91,7 +95,12 @@ export function Shell({
           </div>
           <div>
             <div className="brand-title">{appName}</div>
-            <div className="brand-sub">{t.brandSub}</div>
+            <div className="brand-caption">
+              <span className="brand-sub">{t.brandSub}</span>
+              {version && <button type="button" className="version-pill mono ltr"
+                aria-label={`${t.about.installedVersion} ${version} · ${t.nav.about}`}
+                onClick={() => { onNavigate("about"); setMobileNav(false); }}>v{version}</button>}
+            </div>
           </div>
         </div>
 
@@ -170,7 +179,7 @@ export function Shell({
               className="btn btn-sm mobile-menu-btn"
               onClick={() => setMobileNav((v) => !v)}
               aria-expanded={mobileNav}
-              aria-label="Menu"
+              aria-label={t.common.menu}
             >
               <Menu size={16} aria-hidden="true" />
             </button>

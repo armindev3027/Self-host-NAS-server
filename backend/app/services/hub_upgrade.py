@@ -260,6 +260,15 @@ def host_readiness():
     return report
 
 
+def _host_blocker():
+    report = host_readiness()
+    if any(check["code"] == "apt_sources" and not check["ok"] for check in report.get("checks", [])):
+        return "package_sources_unavailable"
+    if not report["upgrade_ready"]:
+        return "host_not_ready"
+    return None
+
+
 def _local_blockers(current):
     if not current:
         return ["manual_install_required"]
@@ -297,8 +306,10 @@ def upgrade_plan():
         plan["candidate"] = {name: release[name] for name in ("version", "min_version", "manifest_sha256")}
         _compatibility(current, release)
         plan["blockers"] = _local_blockers(current)
-        if not plan["blockers"] and not host_readiness()["upgrade_ready"]:
-            plan["blockers"] = ["host_not_ready"]
+        if not plan["blockers"]:
+            blocker = _host_blocker()
+            if blocker:
+                plan["blockers"] = [blocker]
     except UpgradeError as exc:
         plan["blockers"] = [str(exc)]
     except (ValueError, KeyError, TypeError, AttributeError, OSError):
@@ -366,8 +377,9 @@ def _execute(job, current, version, fingerprint):
     try:
         if installed_version() != current:
             raise UpgradeError("version_changed")
-        if not host_readiness()["upgrade_ready"]:
-            raise UpgradeError("host_not_ready")
+        blocker = _host_blocker()
+        if blocker:
+            raise UpgradeError(blocker)
         check_cancelled()
         key = _trust_key()
         with tempfile.TemporaryDirectory(dir=APP_DIR.parent, prefix="selfhost-nas-update.") as directory:

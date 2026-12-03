@@ -135,3 +135,30 @@ def test_dashboard_serves_the_same_owner_only_report(client, monkeypatch):
     assert client.post("/api/auth/setup", json=owner, headers=CSRF_HEADERS).status_code == 200
     assert client.get("/api/services/readiness").json() == report
     assert len(calls) == 1 and calls[0][-1] == "--json" and calls[0][-2].endswith("install_check.py")
+
+
+@pytest.mark.parametrize("http_status", [None, 403])
+def test_apt_probe_has_private_indexes_and_reports_sanitized_errors(checker, monkeypatch, http_status):
+    monkeypatch.setattr(checker.shutil, "which", lambda _: "/usr/bin/apt-get")
+
+    def run(argv, **kwargs):
+        config = Path(argv[argv.index("-c") + 1])
+        lists = Path(next(arg.partition("=")[2] for arg in argv if arg.startswith("Dir::State::lists=")))
+        assert lists.parent == config.parent
+        assert (lists / "partial").is_dir()
+        assert "#clear Acquire::IndexTargets;" in config.read_text()
+        assert "#clear APT::Update::Post-Invoke-Success;" in config.read_text()
+        assert "APT::Update::Error-Mode=any" in argv and argv[-1] == "update"
+        assert kwargs["timeout"] <= 30
+        if http_status:
+            return SimpleNamespace(returncode=100, stdout="",
+                                   stderr="E: Failed to fetch https://user:secret@example.invalid/InRelease  403  Forbidden")
+        (lists / "example_InRelease").touch()
+        return SimpleNamespace(returncode=0, stdout="", stderr="")
+
+    monkeypatch.setattr(checker.subprocess, "run", run)
+    status, detail = checker.check_package_sources()
+    assert status == ("blocked" if http_status else "ready")
+    assert "secret" not in detail and "example.invalid" not in detail
+    if http_status:
+        assert "HTTP 403" in detail
