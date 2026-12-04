@@ -5,6 +5,7 @@ from __future__ import annotations
 import datetime
 import logging
 import os
+import re
 import threading
 import time
 from pathlib import Path
@@ -13,11 +14,12 @@ from typing import Any
 from ..config import HubConfig, load_config
 from .backup_service import get_backup_summary, trigger_backup_run
 from .disk_service import fmt_bytes, get_mount_usage, get_smart_disks
-from .docker_service import list_containers
+from .docker_service import expected_container_names, list_containers, uses_native_proxy
 from .health_monitor import collect_system_alerts
 from .immich_service import get_immich_stats
 from .notification_center import add_notification, list_notifications, reconcile_health_transitions
 from .notifications import _build_client, send_telegram_text
+from .runner import run_cmd
 
 _STOP_EVENT = threading.Event()
 _BG_THREAD: threading.Thread | None = None
@@ -25,17 +27,90 @@ _TG_THREAD: threading.Thread | None = None
 _BOT_STARTED_AT: float = time.time()
 _LOGGER = logging.getLogger(__name__)
 
+_HEALTH_CHECK_INTERVAL_SECONDS = 600.0
+_BOOT_HEALTH_GRACE_SECONDS = 180.0
+_BOOT_STARTING_MAX_SECONDS = 300.0
+_BOOT_STARTING_RETRY_SECONDS = 15.0
+
+
+def _read_host_uptime_seconds() -> float | None:
+    try:
+        return float(Path("/proc/uptime").read_text().split()[0])
+    except (OSError, ValueError, IndexError):
+        return None
+
+
+def _boot_grace_seconds() -> float:
+    raw = os.environ.get("SELFHOST_NAS_BOOT_HEALTH_GRACE_SECONDS")
+    if raw is not None:
+        try:
+            return max(0.0, float(raw))
+        except ValueError:
+            pass
+    return _BOOT_HEALTH_GRACE_SECONDS
+
+
+def _boot_containers_still_starting(
+    cfg: HubConfig,
+    containers: list[dict[str, Any]],
+    *,
+    uptime: float | None,
+    grace: float,
+) -> bool:
+    if uptime is None or grace <= 0:
+        return False
+    if uptime >= max(grace, _BOOT_STARTING_MAX_SECONDS):
+        return False
+    expected = expected_container_names(cfg, native_proxy=uses_native_proxy())
+    if not expected:
+        return False
+    if not containers:
+        docker_state = run_cmd(["systemctl", "is-active", "docker.service"], timeout=4)
+        return docker_state.stdout.strip() == "activating"
+    c_map = {c.get("name"): c for c in containers}
+    for cname in expected:
+        c = c_map.get(cname)
+        if not c:
+            continue
+        status_txt = str(c.get("status") or "").lower()
+        if c.get("state") == "running" and re.search(r"\bstarting\b", status_txt):
+            return True
+    return False
+
+
+def _run_guardian_health_step(cfg: HubConfig, *, initial: bool) -> tuple[bool, float]:
+    """Run one background health check, deferring during early host boot startup.
+
+    Returns ``(completed, next_delay_seconds)``. While boot startup settles,
+    ``completed`` stays ``False`` so the initial reconciliation runs promptly
+    once Docker and managed containers finish booting instead of firing
+    transient ``container_down_*`` notifications.
+    """
+    uptime = _read_host_uptime_seconds() if initial else None
+    grace = _boot_grace_seconds() if initial else 0.0
+    if initial and uptime is not None and uptime < grace:
+        return False, min(_BOOT_STARTING_RETRY_SECONDS, max(1.0, grace - uptime))
+
+    containers = list_containers(cfg)
+    if initial and _boot_containers_still_starting(cfg, containers, uptime=uptime, grace=grace):
+        return False, _BOOT_STARTING_RETRY_SECONDS
+
+    mounts = _collect_mounts(cfg)
+    smart = get_smart_disks()
+    alerts = collect_system_alerts(cfg, mounts, smart, containers)
+    reconcile_health_transitions(cfg, alerts, dispatch_external=True)
+    return True, _HEALTH_CHECK_INTERVAL_SECONDS
+
 
 def _read_quick_metrics() -> dict[str, Any]:
     load_1 = os.getloadavg()[0] if hasattr(os, "getloadavg") else 0.0
     uptime_h = "N/A"
-    try:
-        sec = int(float(Path("/proc/uptime").read_text().split()[0]))
+    uptime_sec = _read_host_uptime_seconds()
+    if uptime_sec is not None:
+        sec = int(uptime_sec)
         days, rem = divmod(sec, 86400)
         hours, rem = divmod(rem, 3600)
         uptime_h = f"{days}d {hours}h {rem // 60}m" if days else f"{hours}h {rem // 60}m"
-    except OSError:
-        pass
     mem_total = mem_avail = 0
     try:
         for ln in Path("/proc/meminfo").read_text().splitlines():
@@ -256,7 +331,8 @@ def process_telegram_update(cfg: HubConfig, update: dict[str, Any]) -> bool:
 
 
 def _guardian_loop() -> None:
-    last_health_check = float("-inf")
+    next_health_check = float("-inf")
+    health_initialized = False
     last_capacity_check = float("-inf")
     last_digest_date = ""
 
@@ -278,17 +354,17 @@ def _guardian_loop() -> None:
                 # alerts continue to report low headroom; never auto-resume.
                 pass
 
-        # 1. Periodic health monitoring (every 10 minutes)
-        if cfg.app.wizard_completed and (now - last_health_check) >= 600:
-            last_health_check = now
+        # 1. Periodic health monitoring (every 10 minutes, after host boot settles)
+        if cfg.app.wizard_completed and now >= next_health_check:
             try:
-                mounts = _collect_mounts(cfg)
-                smart = get_smart_disks()
-                containers = list_containers(cfg)
-                alerts = collect_system_alerts(cfg, mounts, smart, containers)
-                reconcile_health_transitions(cfg, alerts, dispatch_external=True)
+                completed, delay = _run_guardian_health_step(cfg, initial=not health_initialized)
+                if completed:
+                    health_initialized = True
+                next_health_check = now + delay
             except Exception:
-                pass
+                next_health_check = now + (
+                    _BOOT_STARTING_RETRY_SECONDS if not health_initialized else _HEALTH_CHECK_INTERVAL_SECONDS
+                )
 
         # 2. Daily digest check (once per day within a 15-minute window of target HH:MM)
         notif = cfg.notifications

@@ -241,3 +241,125 @@ def test_telegram_bot_chat_allowlist_and_commands(monkeypatch) -> None:
     assert len(sent_messages) == 1
     assert sent_messages[0][0] == "999888"
     assert "/run_backup" in sent_messages[0][1]
+
+
+def test_guardian_health_step_defers_during_host_boot_and_container_startup(monkeypatch) -> None:
+    from app.services import telegram_bot
+    from app.services.runner import CmdResult
+
+    cfg = HubConfig()
+    cfg.app.wizard_completed = True
+    cfg.modules.filebrowser.enabled = True
+    cfg.modules.immich.enabled = False
+
+    reconciled: list[list[dict]] = []
+    monkeypatch.setattr(telegram_bot, "uses_native_proxy", lambda: True)
+    monkeypatch.setattr(telegram_bot, "_collect_mounts", lambda _cfg: [])
+    monkeypatch.setattr(telegram_bot, "get_smart_disks", lambda: [])
+    monkeypatch.setattr(
+        telegram_bot,
+        "collect_system_alerts",
+        lambda _cfg, _m, _s, containers: [] if all(c.get("healthy") for c in containers) and containers else [{"code": "container_down_filebrowser"}],
+    )
+    monkeypatch.setattr(
+        telegram_bot,
+        "reconcile_health_transitions",
+        lambda _cfg, alerts, dispatch_external=True: reconciled.append(alerts) or [],
+    )
+
+    # 1. Early host boot (uptime < 180s): skip check without inspecting Docker or emitting alerts
+    docker_called = []
+    monkeypatch.setattr(telegram_bot, "_read_host_uptime_seconds", lambda: 55.0)
+    monkeypatch.setattr(telegram_bot, "list_containers", lambda _cfg: docker_called.append(True) or [])
+    completed, delay = telegram_bot._run_guardian_health_step(cfg, initial=True)
+    assert completed is False
+    assert 1.0 <= delay <= telegram_bot._BOOT_STARTING_RETRY_SECONDS
+    assert docker_called == []
+    assert reconciled == []
+
+    # 2. Past 180s grace, but docker.service is still activating: defer retry
+    monkeypatch.setattr(telegram_bot, "_read_host_uptime_seconds", lambda: 190.0)
+    monkeypatch.setattr(telegram_bot, "list_containers", lambda _cfg: [])
+    monkeypatch.setattr(telegram_bot, "run_cmd", lambda args, timeout=4: CmdResult(3, "activating\n", ""))
+    completed, delay = telegram_bot._run_guardian_health_step(cfg, initial=True)
+    assert completed is False
+    assert delay == telegram_bot._BOOT_STARTING_RETRY_SECONDS
+    assert reconciled == []
+
+    # 3. Past 180s grace and container is still in (health: starting) within 300s cap: defer retry
+    monkeypatch.setattr(
+        telegram_bot,
+        "list_containers",
+        lambda _cfg: [{"name": "filebrowser", "state": "running", "status": "Up 8 seconds (health: starting)", "healthy": False}],
+    )
+    completed, delay = telegram_bot._run_guardian_health_step(cfg, initial=True)
+    assert completed is False
+    assert delay == telegram_bot._BOOT_STARTING_RETRY_SECONDS
+    assert reconciled == []
+
+    # 4. Once healthy after boot, initial sweep reconciles cleanly with zero alerts
+    monkeypatch.setattr(
+        telegram_bot,
+        "list_containers",
+        lambda _cfg: [{"name": "filebrowser", "state": "running", "status": "Up 40 seconds (healthy)", "healthy": True}],
+    )
+    completed, delay = telegram_bot._run_guardian_health_step(cfg, initial=True)
+    assert completed is True
+    assert delay == telegram_bot._HEALTH_CHECK_INTERVAL_SECONDS
+    assert reconciled == [[]]
+
+
+def test_guardian_health_step_reports_real_failures_when_docker_inactive_or_past_cap(monkeypatch) -> None:
+    from app.services import telegram_bot
+    from app.services.runner import CmdResult
+
+    cfg = HubConfig()
+    cfg.app.wizard_completed = True
+    cfg.modules.filebrowser.enabled = True
+    cfg.modules.immich.enabled = False
+
+    reconciled: list[list[dict]] = []
+    monkeypatch.setattr(telegram_bot, "uses_native_proxy", lambda: True)
+    monkeypatch.setattr(telegram_bot, "_collect_mounts", lambda _cfg: [])
+    monkeypatch.setattr(telegram_bot, "get_smart_disks", lambda: [])
+    monkeypatch.setattr(
+        telegram_bot,
+        "collect_system_alerts",
+        lambda _cfg, _m, _s, containers: [{"code": "container_down_filebrowser"}],
+    )
+    monkeypatch.setattr(
+        telegram_bot,
+        "reconcile_health_transitions",
+        lambda _cfg, alerts, dispatch_external=True: reconciled.append(alerts) or [],
+    )
+
+    # 1. Past 180s grace and docker.service is genuinely inactive: must report immediately
+    monkeypatch.setattr(telegram_bot, "_read_host_uptime_seconds", lambda: 190.0)
+    monkeypatch.setattr(telegram_bot, "list_containers", lambda _cfg: [])
+    monkeypatch.setattr(telegram_bot, "run_cmd", lambda args, timeout=4: CmdResult(3, "inactive\n", ""))
+    completed, delay = telegram_bot._run_guardian_health_step(cfg, initial=True)
+    assert completed is True
+    assert delay == telegram_bot._HEALTH_CHECK_INTERVAL_SECONDS
+    assert reconciled == [[{"code": "container_down_filebrowser"}]]
+
+    # 2. Past 300s hard settling cap, even a stuck (health: starting) container is reported
+    reconciled.clear()
+    monkeypatch.setattr(telegram_bot, "_read_host_uptime_seconds", lambda: 305.0)
+    monkeypatch.setattr(
+        telegram_bot,
+        "list_containers",
+        lambda _cfg: [{"name": "filebrowser", "state": "running", "status": "Up 5 minutes (health: starting)", "healthy": False}],
+    )
+    completed, delay = telegram_bot._run_guardian_health_step(cfg, initial=True)
+    assert completed is True
+    assert delay == telegram_bot._HEALTH_CHECK_INTERVAL_SECONDS
+    assert reconciled == [[{"code": "container_down_filebrowser"}]]
+
+    # 3. On an already-running host (e.g. daemon restart after upgrade), runs immediately
+    reconciled.clear()
+    monkeypatch.setattr(telegram_bot, "_read_host_uptime_seconds", lambda: 86400.0)
+    monkeypatch.setattr(telegram_bot, "list_containers", lambda _cfg: [])
+    completed, delay = telegram_bot._run_guardian_health_step(cfg, initial=True)
+    assert completed is True
+    assert reconciled == [[{"code": "container_down_filebrowser"}]]
+
