@@ -1,250 +1,205 @@
-import {
-  Activity,
-  Bell,
-  CheckCheck,
-  HardDrive,
-  Info,
-  RefreshCw,
-  ShieldAlert,
-  ShieldCheck,
-  Trash2,
-} from "lucide-react";
-import { useEffect, useState, type KeyboardEvent } from "react";
+import { Activity, Bell, BellOff, Check, CheckCheck, HardDrive, RefreshCw, ShieldAlert, ShieldCheck, Trash2 } from "lucide-react";
+import { useEffect, useState } from "react";
 import { apiFetch } from "../api/client";
 import type { NotifCategory, NotificationFeedResponse, NotificationItem } from "../api/types";
+import { ConfirmModal } from "../components/ConfirmModal";
+import { ManagementHeader, ManagementNotice } from "../components/ManagementLayout";
 import { PageSkeleton } from "../components/Skeleton";
-import { StatusBadge } from "../components/StatusBadge";
+import { StatusBadge, type BadgeKind } from "../components/StatusBadge";
 import { useI18n } from "../i18n";
 
-type FilterTab = "all" | NotifCategory;
+type Category = "all" | NotifCategory;
 
-export function NotificationsPage({
-  onUnreadChange,
-  onNotify,
-}: {
+const categoryIcons = { backups: ShieldCheck, storage: HardDrive, services: Activity, security: ShieldAlert };
+const severityKinds: Record<NotificationItem["severity"], BadgeKind> = { error: "danger", warn: "warn", resolved: "ok", info: "info" };
+
+export function NotificationsPage({ onUnreadChange, onNotify }: {
   onUnreadChange?: (count: number) => void;
   onNotify: (msg: string) => void;
 }) {
   const { lang, t } = useI18n();
-  const [feed, setFeed] = useState<NotificationFeedResponse | null>(null);
+  const fa = lang === "fa";
+  const number = new Intl.NumberFormat(fa ? "fa-IR" : "en");
+  const date = new Intl.DateTimeFormat(fa ? "fa-IR" : "en", { dateStyle: "medium", timeStyle: "short", timeZone: "UTC" });
+  const [feed, setFeed] = useState<{ data: NotificationFeedResponse; category: Category; unreadOnly: boolean } | null>(null);
   const [loadError, setLoadError] = useState("");
-  const [cat, setCat] = useState<FilterTab>("all");
+  const [actionError, setActionError] = useState("");
+  const [category, setCategory] = useState<Category>("all");
   const [unreadOnly, setUnreadOnly] = useState(false);
-
-  const load = async (targetCat: FilterTab = cat, onlyUnread: boolean = unreadOnly) => {
-    try {
-      setLoadError("");
-      const qs = new URLSearchParams({
-        category: targetCat,
-        unread_only: onlyUnread ? "true" : "false",
-        limit: "120",
-      });
-      const res = await apiFetch<NotificationFeedResponse>(`/api/notifications?${qs}`);
-      setFeed(res);
-      onUnreadChange?.(res.unread_count);
-    } catch (e) {
-      setLoadError(e instanceof Error ? e.message : "Failed to load notifications");
-    }
-  };
+  const [refresh, setRefresh] = useState(0);
+  const [loading, setLoading] = useState(true);
+  const [pending, setPending] = useState(false);
+  const [clearTarget, setClearTarget] = useState<Category | null>(null);
+  const [clearError, setClearError] = useState("");
 
   useEffect(() => {
-    load(cat, unreadOnly);
-  }, [cat, unreadOnly]);
+    const request = new AbortController();
+    const query = new URLSearchParams({ category, unread_only: String(unreadOnly), limit: "120" });
+    setLoadError("");
+    setLoading(true);
+    apiFetch<NotificationFeedResponse>(`/api/notifications?${query}`, {
+      signal: AbortSignal.any([request.signal, AbortSignal.timeout(12000)]),
+    }).then(data => {
+      if (request.signal.aborted) return;
+      setFeed({ data, category, unreadOnly });
+      onUnreadChange?.(data.unread_count);
+    }).catch((error: unknown) => {
+      if (!request.signal.aborted) {
+        setLoadError(error instanceof Error ? error.message : (fa ? "دریافت اعلان‌ها ناموفق بود." : "Could not load notifications."));
+      }
+    }).finally(() => {
+      if (!request.signal.aborted) setLoading(false);
+    });
+    return () => request.abort();
+  }, [category, unreadOnly, refresh, onUnreadChange, fa]);
 
-  const markRead = async (ids?: string[]) => {
+  const reload = () => setRefresh(previous => previous + 1);
+  const markRead = async (item?: NotificationItem) => {
+    if (pending) return;
+    setPending(true);
+    setActionError("");
     try {
-      const res = await apiFetch<{ ok: boolean; unread_count: number }>("/api/notifications/read", {
+      const { unread_count } = await apiFetch<{ unread_count: number }>("/api/notifications/read", {
         method: "POST",
-        body: JSON.stringify({ ids: ids ?? null }),
+        body: JSON.stringify({ ids: item ? [item.id] : null }),
       });
-      onUnreadChange?.(res.unread_count);
-      await load(cat, unreadOnly);
-    } catch (e) {
-      onNotify(e instanceof Error ? e.message : "Failed to update notifications");
+      onUnreadChange?.(unread_count);
+      reload();
+    } catch (error) {
+      setActionError(error instanceof Error ? error.message : (fa ? "ثبت وضعیت خواندن ناموفق بود." : "Could not mark notifications as read."));
+    } finally {
+      setPending(false);
     }
   };
 
   const clearList = async () => {
+    if (!clearTarget || pending) return;
+    setPending(true);
+    setClearError("");
     try {
-      await apiFetch(`/api/notifications?category=${encodeURIComponent(cat)}`, { method: "DELETE" });
-      onNotify(t.notifications.clearAll);
-      await load(cat, unreadOnly);
-    } catch (e) {
-      onNotify(e instanceof Error ? e.message : "Failed to clear notifications");
+      await apiFetch(`/api/notifications?category=${encodeURIComponent(clearTarget)}`, { method: "DELETE" });
+      setClearTarget(null);
+      onNotify(fa ? "اعلان‌ها پاک شدند." : "Notifications cleared.");
+      reload();
+    } catch (error) {
+      setClearError(error instanceof Error ? error.message : (fa ? "پاک کردن اعلان‌ها ناموفق بود." : "Could not clear notifications."));
+    } finally {
+      setPending(false);
     }
   };
 
-  const tabs: { key: FilterTab; label: string; badge?: number }[] = [
-    { key: "all", label: t.notifications.tabAll, badge: feed?.unread_count ?? 0 },
-    { key: "backups", label: t.notifications.tabBackups, badge: feed?.unread_by_category?.backups ?? 0 },
-    { key: "storage", label: t.notifications.tabStorage, badge: feed?.unread_by_category?.storage ?? 0 },
-    { key: "services", label: t.notifications.tabServices, badge: feed?.unread_by_category?.services ?? 0 },
-    { key: "security", label: t.notifications.tabSecurity, badge: feed?.unread_by_category?.security ?? 0 },
-  ];
-
-  const onTabKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
-    const idx = tabs.findIndex((tb) => tb.key === cat);
-    if (idx < 0) return;
-    let nextIdx = -1;
-    if (e.key === "ArrowRight") nextIdx = (idx + 1) % tabs.length;
-    else if (e.key === "ArrowLeft") nextIdx = (idx - 1 + tabs.length) % tabs.length;
-    else if (e.key === "Home") nextIdx = 0;
-    else if (e.key === "End") nextIdx = tabs.length - 1;
-    if (nextIdx >= 0) {
-      e.preventDefault();
-      const targetKey = tabs[nextIdx].key;
-      setCat(targetKey);
-      const btn = e.currentTarget.querySelectorAll<HTMLButtonElement>('[role="tab"]')[nextIdx];
-      btn?.focus();
-      btn?.scrollIntoView({ block: "nearest", inline: "nearest" });
-    }
+  const labels: Record<Category, string> = {
+    all: t.notifications.tabAll,
+    backups: fa ? "بکاپ" : "Backups",
+    storage: fa ? "ذخیره‌سازی" : "Storage",
+    services: t.notifications.tabServices,
+    security: fa ? "امنیت" : "Security",
   };
-
-  if (!feed) {
-    return loadError ? (
-      <div role="alert" className="card">
-        <p>{loadError}</p>
-        <button type="button" className="btn btn-sm" onClick={() => void load(cat, unreadOnly)}>{t.common.refresh}</button>
-      </div>
-    ) : (
-      <PageSkeleton cards={0} rows={5} />
-    );
-  }
-
-  const sevKind = (sev: NotificationItem["severity"]) =>
-    sev === "error" ? "danger" : sev === "warn" ? "warn" : sev === "resolved" ? "ok" : "info";
-
-  const sevLabel = (sev: NotificationItem["severity"]) =>
-    sev === "error"
-      ? t.notifications.severityError
-      : sev === "warn"
-        ? t.notifications.severityWarn
-        : sev === "resolved"
-          ? t.notifications.severityResolved
-          : t.notifications.severityInfo;
-
-  const CatIcon = ({ category }: { category: NotifCategory }) => {
-    if (category === "backups") return <ShieldCheck size={16} aria-hidden="true" />;
-    if (category === "storage") return <HardDrive size={16} aria-hidden="true" />;
-    if (category === "security") return <ShieldAlert size={16} aria-hidden="true" />;
-    return <Activity size={16} aria-hidden="true" />;
+  const categories: Category[] = ["all", "backups", "storage", "services", "security"];
+  const severityLabels: Record<NotificationItem["severity"], string> = {
+    error: t.notifications.severityError,
+    warn: t.notifications.severityWarn,
+    resolved: t.notifications.severityResolved,
+    info: t.notifications.severityInfo,
   };
+  const activeFeed = feed?.category === category && feed.unreadOnly === unreadOnly ? feed.data : null;
+  const unreadTotal = feed?.data.unread_count ?? 0;
+  const hasNotifications = Boolean(activeFeed?.items.length || (category === "all" && activeFeed?.total));
+  const title = fa ? "مرکز اعلان‌ها" : "Notifications";
+  const refreshButton = <button type="button" className="btn" disabled={loading || pending} onClick={reload}>
+    <RefreshCw size={16} aria-hidden="true" />{t.common.refresh}
+  </button>;
 
   return (
-    <>
-      <div className="page-head">
-        <div>
-          <h1 className="page-title">{t.notifications.title}</h1>
-          <p className="page-sub">{t.notifications.sub}</p>
-        </div>
-        <div className="topbar-group">
-          <button
-            type="button"
-            className="btn btn-sm"
-            disabled={feed.unread_count === 0}
-            onClick={() => markRead()}
-          >
-            <CheckCheck size={14} aria-hidden="true" /> {t.notifications.markAllRead}
+    <div className="management-page notifications-page">
+      <ManagementHeader title={title} icon={Bell}
+        description={feed
+          ? <span className="notification-summary"><span className="unread-count">{number.format(unreadTotal)}</span>{t.notifications.badgeUnread}</span>
+          : undefined}
+        actions={<>
+          <button type="button" className="btn" disabled={loading || pending || unreadTotal === 0} onClick={() => void markRead()}>
+            <CheckCheck size={16} aria-hidden="true" /> {fa ? "خواندن همه" : t.notifications.markAllRead}
           </button>
-          <button
-            type="button"
-            className="btn btn-sm"
-            disabled={feed.items.length === 0}
-            onClick={clearList}
-          >
-            <Trash2 size={14} aria-hidden="true" /> {t.notifications.clearAll}
-          </button>
-          <button type="button" className="btn btn-sm" onClick={() => load(cat, unreadOnly)}>
-            <RefreshCw size={14} aria-hidden="true" /> {t.common.refresh}
-          </button>
-        </div>
-      </div>
+          {refreshButton}
+        </>}
+      />
 
-      <section className="card">
-        <div className="card-header notif-head-controls" style={{ flexWrap: "wrap" }}>
-          <div role="tablist" aria-label={t.notifications.title} className="tablist notif-tablist" onKeyDown={onTabKeyDown}>
-            {tabs.map((tb) => (
-              <button
-                key={tb.key}
-                type="button"
-                role="tab"
-                id={`notif-tab-${tb.key}`}
-                aria-selected={cat === tb.key}
-                onClick={(e) => {
-                  setCat(tb.key);
-                  e.currentTarget.scrollIntoView({ block: "nearest", inline: "nearest" });
-                }}
-              >
-                <span>{tb.label}</span>
-                {Boolean(tb.badge && tb.badge > 0) && (
-                  <span className="badge badge-danger" style={{ marginInlineStart: "0.4rem", padding: "0.08rem 0.42rem", fontSize: "0.7rem" }}>
-                    {tb.badge}
-                  </span>
-                )}
-              </button>
-            ))}
+      <section className="card notifications-feed" aria-label={title} aria-busy={loading}>
+        <div className="notification-controls">
+          <div className="notification-filters" role="group" aria-label={fa ? "دستهٔ اعلان" : "Notification category"}>
+            {categories.map(key => {
+              const unread = key === "all" ? unreadTotal : feed?.data.unread_by_category?.[key] ?? 0;
+              return (
+                <button key={key} type="button" className="btn notification-filter" aria-pressed={category === key}
+                  aria-label={unread ? `${labels[key]} · ${number.format(unread)} ${t.notifications.badgeUnread}` : labels[key]}
+                  onClick={() => setCategory(key)}>
+                  {labels[key]}
+                  {unread > 0 && <span className="unread-count" aria-hidden="true">{number.format(unread)}</span>}
+                </button>
+              );
+            })}
           </div>
-
-          <label className={`pill-check ${unreadOnly ? "active" : ""}`}>
-            <input type="checkbox" checked={unreadOnly} onChange={(e) => setUnreadOnly(e.target.checked)} />
-            <span>{t.notifications.unreadOnly}</span>
-          </label>
+          <div className="notification-options">
+            <label className="management-option">
+              <input type="checkbox" checked={unreadOnly} onChange={event => setUnreadOnly(event.target.checked)} />
+              {t.notifications.unreadOnly}
+            </label>
+            <button type="button" className="btn notification-clear" disabled={loading || pending || !hasNotifications} onClick={() => {
+              setClearError("");
+              setClearTarget(category);
+            }}>
+              <Trash2 size={16} aria-hidden="true" />{fa ? "پاک کردن اعلان‌ها" : t.notifications.clearAll}
+            </button>
+          </div>
         </div>
 
-        <div role="tabpanel" aria-labelledby={`notif-tab-${cat}`}>
-          {feed.items.length === 0 ? (
-            <div style={{ padding: "2rem 1rem", textAlign: "center", display: "flex", flexDirection: "column", alignItems: "center", gap: "0.5rem" }}>
-              <Bell size={28} style={{ color: "var(--text-muted)", opacity: 0.6 }} aria-hidden="true" />
-              <div className="stat-meta">{t.notifications.empty}</div>
-            </div>
-          ) : (
-            <div style={{ display: "flex", flexDirection: "column", gap: "0.55rem" }}>
-              {feed.items.map((n) => {
-                const title = lang === "fa" ? n.title_fa : n.title_en;
-                const detail = lang === "fa" ? n.detail_fa : n.detail_en;
-                const alertTone =
-                  n.severity === "error"
-                    ? "alert-error"
-                    : n.severity === "warn"
-                      ? "alert-warn"
-                      : n.severity === "resolved"
-                        ? "alert-ok"
-                        : "alert-info";
-                return (
-                  <article
-                    key={n.id}
-                    className={`alert-item ${alertTone}`}
-                    style={{
-                      opacity: n.read ? 0.78 : 1,
-                      cursor: n.read ? "default" : "pointer",
-                      borderInlineStartWidth: n.read ? "1px" : "3px",
-                    }}
-                    onClick={() => {
-                      if (!n.read) markRead([n.id]);
-                    }}
-                  >
-                    <div className="card-header" style={{ flexWrap: "wrap", gap: "0.5rem" }}>
-                      <div style={{ display: "flex", alignItems: "center", gap: "0.5rem", flexWrap: "wrap" }}>
-                        <CatIcon category={n.category} />
-                        <strong style={{ fontSize: "0.88rem" }}>{title}</strong>
-                        <StatusBadge kind={sevKind(n.severity)} label={sevLabel(n.severity)} />
-                        {!n.read && <span className="pulse-dot" title={t.notifications.badgeUnread} />}
-                      </div>
-                      <span className="stat-meta mono ltr" style={{ fontSize: "0.74rem" }}>{n.ts}</span>
-                    </div>
-                    {detail && (
-                      <div className="field-hint" style={{ color: "var(--text-primary)" }}>
-                        <Info size={12} style={{ verticalAlign: "middle", marginInlineEnd: "0.3rem", opacity: 0.7 }} aria-hidden="true" />
-                        {detail}
-                      </div>
-                    )}
-                  </article>
-                );
-              })}
-            </div>
-          )}
-        </div>
+        {loadError && <ManagementNotice title={fa ? "اعلان‌ها به‌روز نشدند" : "Could not refresh notifications"} detail={loadError} />}
+        {actionError && <ManagementNotice tone="error" title={fa ? "ثبت تغییر ناموفق بود" : "Could not save your change"} detail={actionError} />}
+        {!activeFeed && loading && <PageSkeleton cards={0} rows={4} />}
+        {activeFeed && !activeFeed.items.length && <div className="notification-empty">
+          <BellOff size={25} aria-hidden="true" />
+          <p>{unreadOnly ? (fa ? "اعلان خوانده‌نشده‌ای در این دسته نیست." : "There are no unread notifications in this category.") : t.notifications.empty}</p>
+        </div>}
+        {Boolean(activeFeed?.items.length) && <ul className="notification-list">
+          {activeFeed?.items.map(item => {
+            const Icon = categoryIcons[item.category] ?? Bell;
+            const headline = fa ? item.title_fa : item.title_en;
+            const detail = fa ? item.detail_fa : item.detail_en;
+            const machineTime = item.ts.replace(" ", "T");
+            const wallTime = new Date(machineTime + "Z");
+            return (
+              <li key={item.id} className="notification-row" data-unread={!item.read || undefined}>
+                <span className="notification-symbol" aria-hidden="true"><Icon size={17} /></span>
+                <article className="notification-copy">
+                  <div className="notification-meta">
+                    <StatusBadge kind={severityKinds[item.severity]} label={severityLabels[item.severity]} />
+                    <time dateTime={machineTime}>{Number.isNaN(wallTime.getTime()) ? item.ts : date.format(wallTime)}</time>
+                    {!item.read && <span className="notification-new">{t.notifications.badgeUnread}</span>}
+                  </div>
+                  <h2>{headline}</h2>
+                  {detail && <p>{detail}</p>}
+                </article>
+                {!item.read && (
+                  <button type="button" className="btn notification-mark" disabled={pending}
+                    title={fa ? "علامت‌گذاری به‌عنوان خوانده‌شده" : "Mark as read"}
+                    aria-label={fa ? `خوانده شد: ${headline}` : `Mark as read: ${headline}`}
+                    onClick={() => void markRead(item)}>
+                    <Check size={17} aria-hidden="true" />
+                  </button>
+                )}
+              </li>
+            );
+          })}
+        </ul>}
       </section>
-    </>
+
+      <ConfirmModal open={clearTarget !== null} requireSecondStep={false} busy={pending} error={clearError}
+        title={fa ? "پاک کردن اعلان‌ها" : "Clear notifications"}
+        message={clearTarget && clearTarget !== "all"
+          ? (fa ? `همهٔ اعلان‌های دستهٔ «${labels[clearTarget]}» پاک می‌شوند.` : `All notifications in ${labels[clearTarget]} will be removed.`)
+          : (fa ? "همهٔ اعلان‌ها در همهٔ دسته‌ها پاک می‌شوند." : "All notifications in every category will be removed.")}
+        confirmLabel={fa ? "پاک کردن" : "Clear notifications"} onConfirm={() => void clearList()} onCancel={() => setClearTarget(null)}
+      />
+    </div>
   );
 }

@@ -130,8 +130,8 @@ export function Shell({
                   <Icon size={17} aria-hidden="true" />
                   <span style={{ flex: 1 }}>{item.label}</span>
                   {Boolean(item.badge && item.badge > 0) && (
-                    <span className="badge badge-danger" style={{ padding: "0.08rem 0.42rem", fontSize: "0.7rem" }}>
-                      {item.badge}
+                    <span className="unread-count">
+                      {new Intl.NumberFormat(lang).format(item.badge ?? 0)}
                     </span>
                   )}
                 </button>
@@ -254,8 +254,8 @@ export function Shell({
             >
               <Bell size={18} aria-hidden="true" />
               {unreadNotifs > 0 && (
-                <span className="toolbar-count" aria-hidden="true">
-                  {unreadNotifs > 9 ? "9+" : unreadNotifs}
+                <span className="toolbar-count unread-count" aria-hidden="true">
+                  <bdi>{unreadNotifs > 9 ? `${new Intl.NumberFormat(lang).format(9)}+` : new Intl.NumberFormat(lang).format(unreadNotifs)}</bdi>
                 </span>
               )}
             </button>

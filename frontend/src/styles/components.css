@@ -224,6 +224,141 @@
     justify-content: space-between;
   }
 
+  .unread-count {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-inline-size: 1.4rem;
+    min-block-size: 1.35rem;
+    padding-inline: 0.35rem;
+    border-radius: var(--radius-pill);
+    background: light-dark(#dceaff, #203b5d);
+    color: light-dark(#134b91, #c0dcff);
+    font-size: 0.72rem;
+    font-weight: 700;
+    font-variant-numeric: tabular-nums;
+    line-height: 1;
+    flex-shrink: 0;
+  }
+
+  .notification-summary {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.4rem;
+  }
+
+  .notifications-feed {
+    gap: 1rem;
+  }
+
+  .notification-controls {
+    display: grid;
+    gap: 0.55rem;
+    padding-block-end: 0.7rem;
+    border-block-end: 1px solid var(--border-hairline);
+  }
+
+  .notification-filters, .notification-options {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 0.45rem;
+  }
+
+  .notification-options {
+    justify-content: space-between;
+  }
+
+  .btn.notification-filter[aria-pressed="true"] {
+    background: var(--accent-soft);
+    border-color: color-mix(in srgb, var(--accent) 45%, transparent);
+    font-weight: 700;
+  }
+
+  .btn.notification-clear {
+    color: var(--text-secondary);
+  }
+
+  .notification-list {
+    display: grid;
+    gap: 0.65rem;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+
+  .notification-row {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    align-items: start;
+    gap: 0.75rem;
+    min-inline-size: 0;
+    padding: 0.85rem;
+    border: 1px solid var(--border-hairline);
+    border-radius: var(--radius-md);
+    background: var(--bg-surface);
+  }
+
+  .notification-row[data-unread] {
+    border-inline-start: 3px solid light-dark(#387dd1, #75aff3);
+    background: color-mix(in srgb, var(--bg-surface) 94%, light-dark(#397ed4, #609edc));
+  }
+
+  .notification-symbol {
+    display: grid;
+    place-items: center;
+    inline-size: 36px;
+    block-size: 36px;
+    border-radius: var(--radius-sm);
+    background: var(--bg-subtle);
+    color: var(--text-secondary);
+  }
+
+  .notification-copy {
+    display: grid;
+    gap: 0.28rem;
+    min-inline-size: 0;
+    overflow-wrap: anywhere;
+  }
+
+  .notification-copy h2 {
+    font-size: 0.95rem;
+  }
+
+  .notification-copy p {
+    color: var(--text-secondary);
+    font-size: 0.86rem;
+    white-space: pre-line;
+  }
+
+  .notification-meta {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 0.35rem 0.55rem;
+    color: var(--text-muted);
+    font-size: 0.75rem;
+  }
+
+  .notification-new {
+    color: light-dark(#134b91, #c0dcff);
+  }
+
+  .management-page .notification-mark {
+    inline-size: 44px;
+    padding: 0;
+    color: var(--text-secondary);
+  }
+
+  .notification-empty {
+    display: grid;
+    justify-items: center;
+    gap: 0.55rem;
+    padding: 1.7rem 0.75rem;
+    color: var(--text-secondary);
+    text-align: center;
+  }
+
   .app-shell {
     display: grid;
     grid-template-columns: 254px minmax(0, 1fr);
@@ -397,14 +532,13 @@
 
   .toolbar-dot.is-warning { background: var(--warn); }
 
-  .toolbar-count {
-    min-inline-size: 0.9rem;
-    border-radius: 1rem;
-    padding-inline: 0.13rem;
-    background: var(--danger-soft);
-    color: var(--danger);
+  .toolbar-count.unread-count {
+    inset-block-start: 3px;
+    inset-inline-end: 3px;
+    min-inline-size: 1rem;
+    min-block-size: 1rem;
+    padding-inline: 0.2rem;
     font-size: 0.64rem;
-    line-height: 1rem;
   }
 
   .toolbar-preferences.btn { display: none; }
@@ -1816,12 +1950,13 @@
     .dialog-foot-sticky {
       margin-inline: -0.95rem;
     }
-    .notif-head-controls {
-      flex-direction: column;
-      align-items: stretch !important;
+    .notification-row {
+      padding: 0.65rem;
+      gap: 0.5rem;
     }
-    .notif-head-controls .pill-check {
-      align-self: flex-start;
+    .notification-symbol {
+      inline-size: 29px;
+      block-size: 29px;
     }
   }
 
@@ -1951,18 +2086,6 @@
     scroll-snap-type: inline proximity;
     border-block-end: 1px solid var(--border-hairline);
     padding-block-end: 0;
-  }
-
-  .notif-tablist {
-    flex: 0 0 auto;
-    inline-size: 100%;
-  }
-
-  @media (min-width: 641px) {
-    .notif-tablist {
-      flex: 1 1 380px;
-      inline-size: auto;
-    }
   }
 
   .tablist::-webkit-scrollbar {
