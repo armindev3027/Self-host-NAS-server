@@ -8,7 +8,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "backend"))
 from app.config import load_config
 from app.operations import CoordinationUnavailable, operation_history
 from app.services.capacity_guard import require_capacity
-from app.services.protected_storage import filesystem_location, storage_pool_available, unregistered_pool_roles
+from app.services.protected_storage import filesystem_location, registered_pool_roles, storage_pool_available, unregistered_pool_roles
 from app.services.storage_transaction import require_settled, StorageRecoveryError
 
 
@@ -29,7 +29,9 @@ def check_storage(cfg, role):
             return
         roles.append("backup")
     require_capacity(cfg, Path("/"))
-    for name in roles:
+    # A configured secondary pool may hold Samba shares or a container bind
+    # mount. If it is missing, a plain directory on the OS disk is unsafe.
+    for name in dict.fromkeys([*roles, *registered_pool_roles(cfg)]):
         raw = getattr(cfg.storage, f"{name}_path")
         if not raw or not storage_pool_available(raw, single_disk=name == "live" and cfg.storage.single_disk_mode):
             raise ValueError(f"Storage unavailable at startup: {name}. Reconnect and mount the original disk")

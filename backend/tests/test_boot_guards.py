@@ -112,6 +112,43 @@ def test_startup_dropins_quote_paths_and_clear_old_dependencies(cfg_env):
         assert path.read_text() == "[Unit]\nRequiresMountsFor=\n"
 
 
+def test_data_writers_require_registered_secondary_mounts(cfg_env):
+    cfg = HubConfig()
+    cfg.storage.pc_data_path = "/mnt/pc"
+    cfg.storage.pc_data_filesystem_uuid = "pc"
+    cfg.storage.backup_filesystem_uuid = "backup"
+    files = stack_generator.render_mount_guards(cfg)
+    for service in ("docker.service", "smbd.service", "nas-mirror.service"):
+        guard = files[stack_generator.get_systemd_dir() / f"{service}.d" / "mounts.conf"]
+        assert b'RequiresMountsFor="/mnt/disk1" "/mnt/pc" "/mnt/storage2"' in guard
+
+    cfg.modules.mirror_backup.enabled = False
+    files = stack_generator.render_mount_guards(cfg)
+    docker = stack_generator.get_systemd_dir() / "docker.service.d" / "mounts.conf"
+    assert b'"/mnt/storage2"' in files[docker]  # The registered disk can still hold shared data.
+    cfg.storage.backup_filesystem_uuid = ""
+    assert b'"/mnt/storage2"' not in stack_generator.render_mount_guards(cfg)[docker]
+
+
+@pytest.mark.parametrize("role", ["live", "samba"])
+def test_startup_rejects_missing_or_replaced_registered_backup(role, monkeypatch):
+    module = guard_module()
+    cfg = HubConfig()
+    cfg.app.wizard_completed = True
+    cfg.storage.live_filesystem_uuid = "live-original"
+    cfg.storage.backup_filesystem_uuid = "backup-original"
+    monkeypatch.setattr(module, "require_capacity", lambda *_: None)
+    monkeypatch.setattr(module, "storage_pool_available", lambda raw, **_: raw == cfg.storage.live_path)
+    monkeypatch.setattr(module, "filesystem_location", lambda raw: {"uuid": "live-original" if raw == cfg.storage.live_path else "other", "path": "/"})
+    with pytest.raises(ValueError, match="unavailable at startup: backup"):
+        module.check_storage(cfg, role)
+    monkeypatch.setattr(module, "storage_pool_available", lambda *_, **__: True)
+    with pytest.raises(ValueError, match="identity changed at startup: backup"):
+        module.check_storage(cfg, role)
+    monkeypatch.setattr(module, "filesystem_location", lambda raw: {"uuid": "live-original" if raw == cfg.storage.live_path else "backup-original", "path": "/"})
+    module.check_storage(cfg, role)
+
+
 def test_active_live_child_cannot_be_unmounted_through_parent(tmp_path):
     cfg = HubConfig()
     cfg.storage.live_path = "/mnt/test-active-pool/SelfHost-NAS"

@@ -26,6 +26,13 @@ class StorageIdentityReviewRequired(StorageIdentityError):
 POOL_ROLES = ("live", "pc_data", "backup")
 
 
+def registered_pool_roles(cfg: HubConfig) -> list[str]:
+    return [
+        role for role in POOL_ROLES
+        if getattr(cfg.storage, f"{role}_path") and getattr(cfg.storage, f"{role}_filesystem_uuid")
+    ]
+
+
 def unregistered_pool_roles(cfg: HubConfig) -> list[str]:
     if not cfg.app.wizard_completed and not any(getattr(cfg.storage, f"{role}_filesystem_uuid") for role in POOL_ROLES):
         return []
@@ -206,14 +213,13 @@ def verify_pool_identities(cfg: HubConfig) -> None:
     pending = unregistered_pool_roles(cfg)
     if pending:
         raise StorageIdentityReviewRequired(f"Confirm the original disks in Storage before writing data: {', '.join(pending)}")
-    for role in POOL_ROLES:
+    for role in registered_pool_roles(cfg):
         raw = getattr(cfg.storage, f"{role}_path")
         expected = getattr(cfg.storage, f"{role}_filesystem_uuid")
         expected_path = getattr(cfg.storage, f"{role}_filesystem_path")
-        if raw and expected:
-            location = filesystem_location(raw)
-            if not location or location["uuid"] != expected or (expected_path and location["path"] != expected_path):
-                raise StorageIdentityError(f"Storage identity changed or the original disk is missing: {role}. Reconnect it before writing data.")
+        location = filesystem_location(raw)
+        if not location or location["uuid"] != expected or (expected_path and location["path"] != expected_path):
+            raise StorageIdentityError(f"Storage identity changed or the original disk is missing: {role}. Reconnect it before writing data.")
 
 
 def protect_existing_path(cfg: HubConfig, label: str, raw: str) -> ProtectedPath:

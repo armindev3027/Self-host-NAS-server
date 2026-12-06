@@ -9,6 +9,7 @@ from pathlib import Path
 
 from ..config import HubConfig, get_config_path
 from .atomic_file import replace_bytes
+from .protected_storage import registered_pool_roles
 from .runner import run_cmd
 
 _PATH_SEG_RE = re.compile(r"^/[A-Za-z0-9_/-]+$")
@@ -176,15 +177,19 @@ def render_mount_guards(cfg: HubConfig) -> dict[Path, bytes]:
             raise ValueError("Invalid storage path for a startup guard")
         return '"' + raw.replace('\\', '\\\\').replace('"', '\\"').replace('%', '%%') + '"'
 
+    registered = [getattr(cfg.storage, f"{role}_path").strip() for role in registered_pool_roles(cfg)]
     groups = {
-        "docker.service": ("live", [live] if live else []),
-        "smbd.service": ("samba", [p for p in (live, pc) if p] if cfg.modules.samba.enabled else []),
-        cfg.modules.mirror_backup.service_unit: ("mirror", [p for p in (live, pc, bk) if p] if cfg.modules.mirror_backup.enabled else []),
+        "docker.service": ("live", [live, *registered]),
+        "smbd.service": ("samba", [live, pc, *registered] if cfg.modules.samba.enabled else []),
+        cfg.modules.mirror_backup.service_unit: ("mirror", [live, pc, bk] if cfg.modules.mirror_backup.enabled else []),
     }
     files = {}
     for unit, (role, paths) in groups.items():
         if not re.fullmatch(r"[A-Za-z0-9_.@-]+", unit):
             raise ValueError("Invalid guarded service unit")
+        # The runtime watchdog checks every registered pool. Ask systemd to
+        # mount those pools before starting writers that it would otherwise stop.
+        paths = list(dict.fromkeys(filter(None, paths)))
         directory = sys_dir / f"{unit}.d"
         # Reset our previous dependency when an old pool is reassigned. Check
         # actual mount identity as well: RequiresMountsFor alone cannot detect
