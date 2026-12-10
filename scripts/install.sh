@@ -232,7 +232,14 @@ if command -v python3 >/dev/null 2>&1 && python3 -c 'import sys; assert sys.vers
 fi
 
 step "[1/7] Installing core system packages and checking optional features..."
-apt_get update -qq
+# One refused source (for example download.docker.com answering 403 in Iran)
+# makes apt-get update fail although every other list refreshed. Keep going
+# with the lists on this machine; a package that truly cannot be installed
+# still stops the installer below with this step named.
+if ! apt_get update -qq; then
+  echo "Warning: some package sources could not be refreshed (see the E: lines above). Continuing with the package lists already on this machine." >&2
+  echo "If a package fails to install below, fix or disable that source in /etc/apt/sources.list.d/, or use a proxy (README: Filtered networks and proxies)." >&2
+fi
 if ! command -v python3 >/dev/null 2>&1; then
   DEBIAN_FRONTEND=noninteractive apt_get install -y -qq python3
   python3 -B "$CHECK_SCRIPT" || fail "Resolve the reported host conflicts before continuing installation."
