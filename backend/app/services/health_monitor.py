@@ -66,6 +66,20 @@ def collect_system_alerts(
             "detail_en": "Review the displayed disk identities in Storage before starting services or writing data.",
             "detail_fa": "پیش از راه‌اندازی سرویس‌ها یا نوشتن داده، شناسه‌های نمایش‌داده‌شده را در صفحهٔ ذخیره‌سازی بررسی و تأیید کنید.",
         })
+    try:
+        from .stack_orchestrator import stacks_needing_sync
+        stale_stacks = stacks_needing_sync(cfg)
+    except Exception:
+        stale_stacks = []  # A read-only hint must never hide the other alerts.
+    if stale_stacks:
+        names = ", ".join("Immich" if key == "immich" else "FileBrowser" for key in stale_stacks)
+        alerts.append({
+            "code": "stack_sync_available", "severity": "warn", "page": "services",
+            "title_en": f"App settings update ready: {names}",
+            "title_fa": f"به‌روزرسانی تنظیمات برنامه‌ها آماده است: {names}",
+            "detail_en": "An update improved these apps' settings. To apply them, open Services > More Options and select Deploy / Sync Managed Stacks. The apps restart for a few seconds; your photos and files are not changed.",
+            "detail_fa": "با آپدیت اخیر، تنظیمات این برنامه‌ها بهتر شده است. برای اعمال، به «سرویس‌ها» بروید، «گزینه‌های بیشتر» را باز کنید و «همگام‌سازی و استقرار استک‌ها» را بزنید. برنامه‌ها چند ثانیه ری‌استارت می‌شوند؛ عکس‌ها و فایل‌های شما تغییر نمی‌کنند.",
+        })
     if public_status()['needs_recovery']:
         alerts.append({'code': 'storage_configuration_recovery', 'severity': 'error', 'page': 'storage',
                        'title_en': 'Storage configuration recovery required', 'title_fa': 'تنظیمات فضای ذخیره‌سازی نیاز به بازیابی دارد',

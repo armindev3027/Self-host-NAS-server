@@ -196,15 +196,37 @@ def rollback(path):
             run(["docker", "start", legacy["id"]])
 
 
+def retire():
+    """Remove the stopped legacy proxy container once the native proxy runs.
+
+    Called only after a committed, health-checked installation. Its TLS state
+    was copied to the native proxy at handoff; the Docker volumes are kept.
+    """
+    if not UNIT.exists() or run(["systemctl", "is-active", "--quiet", UNIT.name], check=False).returncode:
+        return
+    ids = run(["docker", "ps", "-aq", "--filter", "name=^/" + NAME + "$"], check=False).stdout.split()
+    if len(ids) != 1:
+        return
+    legacy = validate_legacy(json.loads(run(["docker", "inspect", ids[0]]).stdout)[0])
+    if legacy["running"]:
+        return  # Someone started it deliberately; leave it alone.
+    run(["docker", "rm", legacy["id"]])
+    print("Removed the retired Docker proxy container (the native proxy serves the dashboard).")
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("action", choices=("snapshot", "handoff", "rollback"))
-    parser.add_argument("state", type=Path)
+    parser.add_argument("action", choices=("snapshot", "handoff", "rollback", "retire"))
+    parser.add_argument("state", type=Path, nargs="?")
     parser.add_argument("--policy", type=Path)
     args = parser.parse_args()
     if os.geteuid() != 0:
         raise SystemExit("Proxy migration requires the root installer")
-    if args.action == "snapshot":
+    if args.action == "retire":
+        retire()
+    elif args.state is None:
+        parser.error("this action needs the state file")
+    elif args.action == "snapshot":
         snapshot(args.state, args.policy)
     else:
         globals()[args.action](args.state)

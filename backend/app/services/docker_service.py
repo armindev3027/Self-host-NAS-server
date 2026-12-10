@@ -60,6 +60,7 @@ def list_containers(cfg: HubConfig) -> list[dict[str, Any]]:
     if cfg.modules.filebrowser.enabled:
         managed.add(cfg.modules.filebrowser.container)
 
+    native_proxy = uses_native_proxy()
     containers: list[dict[str, Any]] = []
     for line in ps.stdout.splitlines():
         if not line.strip():
@@ -72,6 +73,10 @@ def list_containers(cfg: HubConfig) -> list[dict[str, Any]]:
         stat = stats_map.get(name, {})
         status_txt = item.get("Status", "")
         state = item.get("State", "unknown")
+        if name == "selfhost-nas-caddy" and native_proxy and state != "running":
+            # The retired Docker proxy kept for rollback is not a failed service;
+            # the native selfhost-nas-proxy.service serves the dashboard now.
+            continue
         containers.append({
             "name": name,
             "id": item.get("ID", ""),

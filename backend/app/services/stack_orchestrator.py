@@ -14,7 +14,7 @@ import yaml
 from ..config import ConfigConflictError, HubConfig, load_config, save_config
 from ..operations import latest_operation, operation_history, progress, start_background
 from .backup_service import ensure_restore_readme
-from .hardware_profiler import get_hardware_profile
+from .hardware_profiler import get_hardware_profile, hardware_tier
 from .runner import run_cmd
 from .atomic_file import replace_bytes
 from .immich_profile import SERVER_IMAGE, ML_IMAGE, DATABASE_IMAGE, REDIS_IMAGE, require_compatible_immich
@@ -384,6 +384,30 @@ def write_stack_manifests(cfg: HubConfig, hw: dict[str, Any] | None = None, mana
         written["immich"] = compose_p
 
     return written
+
+
+def stacks_needing_sync(cfg: HubConfig) -> list[str]:
+    """Hub-managed stacks whose compose file differs from what this release generates.
+
+    Upgrades never restart applications on their own, so improved app settings
+    (for example image sources or published ports) only take effect after the
+    owner runs Deploy / Sync. Read-only: nothing is written or restarted here.
+    """
+    stacks_dir = get_stacks_dir()
+    candidates = []
+    if cfg.modules.immich.enabled and cfg.modules.immich.managed_by_hub and cfg.storage.live_path:
+        candidates.append(("immich", lambda: render_immich_compose(cfg, {"tier": hardware_tier()})))
+    if cfg.modules.filebrowser.enabled and cfg.modules.filebrowser.managed_by_hub and cfg.storage.live_path:
+        candidates.append(("filebrowser", lambda: render_filebrowser_compose(cfg)))
+    stale = []
+    for key, render in candidates:
+        try:
+            current = (stacks_dir / key / "docker-compose.yml").read_text(encoding="utf-8")
+        except OSError:
+            continue  # Not deployed by the Hub yet; setup handles first deployment.
+        if current != render():
+            stale.append(key)
+    return stale
 
 
 def _set_deploy_status(phase: str, message: str, error: str | None = None) -> None:

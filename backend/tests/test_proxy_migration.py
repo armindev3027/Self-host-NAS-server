@@ -135,3 +135,40 @@ def test_private_admin_migration_preserves_custom_rules(original):
 def test_unknown_admin_policy_is_refused_without_rewrite(original):
     with pytest.raises(ValueError,match='review'):
         module().secure_admin(original)
+
+
+def _retire_run(manager, monkeypatch, tmp_path, row, *, native_active=True, ids=("a" * 64,)):
+    unit = tmp_path / "selfhost-nas-proxy.service"
+    unit.write_text("[Unit]\nDescription=Self-Host NAS management proxy\n")
+    monkeypatch.setattr(manager, "UNIT", unit)
+    calls = []
+    def fake(args, *, check=True):
+        calls.append(args)
+        if args[:2] == ["systemctl", "is-active"]:
+            return subprocess.CompletedProcess(args, 0 if native_active else 3, "", "")
+        if args[:2] == ["docker", "ps"]:
+            return subprocess.CompletedProcess(args, 0, "\n".join(ids), "")
+        if args[:2] == ["docker", "inspect"]:
+            return subprocess.CompletedProcess(args, 0, json.dumps([row]), "")
+        return subprocess.CompletedProcess(args, 0, "", "")
+    monkeypatch.setattr(manager, "run", fake)
+    manager.retire()
+    return calls
+
+
+def test_retire_removes_only_a_stopped_owned_legacy_proxy_and_keeps_volumes(tmp_path, monkeypatch):
+    manager = module()
+    stopped = legacy()
+    stopped["State"]["Running"] = False
+    calls = _retire_run(manager, monkeypatch, tmp_path, stopped)
+    assert ["docker", "rm", "a" * 64] in calls  # no -v: TLS volumes stay
+
+    for row, kwargs in ((legacy(), {}), (stopped, {"native_active": False}), (stopped, {"ids": ()})):
+        calls = _retire_run(manager, monkeypatch, tmp_path, row, **kwargs)
+        assert not any(call[:2] == ["docker", "rm"] for call in calls)
+
+    unowned = legacy()
+    unowned["State"]["Running"] = False
+    unowned["Config"]["Labels"] = {}
+    with pytest.raises(ValueError, match="not owned"):
+        _retire_run(manager, monkeypatch, tmp_path, unowned)

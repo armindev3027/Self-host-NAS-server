@@ -123,6 +123,20 @@ def docker_deployment_ready() -> bool:
     return bool(compose.returncode == 0 and version and int(version[1]) >= 2)
 
 
+def hardware_tier(ram_gb: float | None = None) -> str:
+    """Host class used for recommendations and Immich worker counts.
+
+    Linux reports usable RAM after its reservation, slightly below the
+    installed 4/8 GiB figures. Keep the vendor default container limits.
+    """
+    if ram_gb is None:
+        total = read_mem_and_swap()["ram_total"]
+        ram_gb = round(total / (1024**3), 2) if total else 0.0
+    if ram_gb < 3.75:
+        return "minimal"
+    return "balanced" if ram_gb < 7.5 else "full"
+
+
 def get_hardware_profile() -> dict[str, Any]:
     """Inspect host CPU, RAM, swap, rootfs space, Docker presence, and port readiness."""
     mem = read_mem_and_swap()
@@ -139,20 +153,16 @@ def get_hardware_profile() -> dict[str, Any]:
     docker_ready = docker_deployment_ready()
     listeners = _check_listening_ports([80, 445, 2283, 8082, 8090])
 
-    # Linux reports usable RAM after its reservation, slightly below the
-    # installed 4/8 GiB figures. Keep the vendor default container limits.
-    immich_recommended = ram_gb >= 3.75
-    ml_recommended = ram_gb >= 7.5
-    if not immich_recommended:
-        tier = "minimal"
+    tier = hardware_tier(ram_gb)
+    immich_recommended = tier != "minimal"
+    ml_recommended = tier == "full"
+    if tier == "minimal":
         summary_en = f"Detected {mem['ram_total_h']} of usable RAM. FileBrowser and Samba are suggested for this host."
         summary_fa = f"{mem['ram_total_h']} رم قابل استفاده شناسایی شد. برای این میزبان FileBrowser و Samba پیشنهاد می‌شوند."
-    elif not ml_recommended:
-        tier = "balanced"
+    elif tier == "balanced":
         summary_en = f"Detected {mem['ram_total_h']} of usable RAM. Start Immich with local machine learning disabled."
         summary_fa = f"{mem['ram_total_h']} رم قابل استفاده شناسایی شد. برای شروع Immich، پردازش هوش مصنوعی محلی خاموش بماند."
     else:
-        tier = "full"
         summary_en = f"Detected {mem['ram_total_h']} of usable RAM. This host meets the recommendation for Immich with local machine learning."
         summary_fa = f"{mem['ram_total_h']} رم قابل استفاده شناسایی شد. این میزبان رم پیشنهادی برای Immich همراه پردازش هوش مصنوعی محلی را دارد."
 

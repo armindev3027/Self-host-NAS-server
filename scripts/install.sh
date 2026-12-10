@@ -497,6 +497,9 @@ prune_old_releases() {
   done
 }
 prune_old_releases || echo "Some old release copies in /opt could not be removed; they are safe to delete manually." >&2
+# After a committed, health-checked install the stopped legacy Docker proxy is
+# only clutter (it shows as an exited container). Never fatal.
+python3 "${REPO_DIR}/scripts/proxy_migration.py" retire 2>/dev/null || echo "The old Docker proxy container was left in place; it is safe to remove it manually." >&2
 
 # Offer every address a browser on the LAN might use. hostname -I has no
 # defined order and includes Docker bridges and VPN tunnels.
