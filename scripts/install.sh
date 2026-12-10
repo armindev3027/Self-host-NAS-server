@@ -311,11 +311,11 @@ NODE_IMAGE='node:22-alpine@sha256:1314fb30ec37592d5845e5a160d522c0e680972aa53454
 CADDY_IMAGE='caddy:2.11.9-alpine@sha256:003a97808e781aa9f7e75cc2f43d34d461099031faf5e20faefb9f61126836f0'
 if python3 "$CHECK_SCRIPT" --host-build; then
   run_bounded 10m sh -c 'cd "$1/frontend" && exec sh "$1/scripts/build_frontend.sh"' sh "$STAGING"
-elif docker image inspect "$NODE_IMAGE" >/dev/null 2>&1 || run_bounded 5m docker pull "$NODE_IMAGE"; then
+elif docker image inspect "$NODE_IMAGE" >/dev/null 2>&1 || run_bounded 5m docker pull -q "$NODE_IMAGE" >/dev/null 2>&1; then
   echo "Building the UI with the pinned Node 22 container."
   run_bounded 10m docker run --pull=never --rm -v "${STAGING}:/workspace" -w /workspace/frontend "$NODE_IMAGE" sh /workspace/scripts/build_frontend.sh
 else
-  echo "Node image unavailable. Building with a verified release from nodejs.org."
+  echo "Docker Hub did not provide the Node build image (blocked or offline). That is fine: building with a verified release from nodejs.org instead."
   run_bounded 10m python3 "$REPO_DIR/scripts/install_artifacts.py" node-build "$STAGING" ||
     fail "Could not prepare Node. Check access to nodejs.org and the npm registry, or install a compatible host Node.js and npm."
 fi
@@ -326,7 +326,7 @@ chmod -R a+rX "${STAGING}/frontend/dist"
 # Extract the official image's standalone binary without starting a second
 # listener. The management proxy then runs independently of Docker/data mounts.
 install -d -m 0755 "${STAGING}/bin"
-if docker image inspect "$CADDY_IMAGE" >/dev/null 2>&1 || run_bounded 5m docker pull "$CADDY_IMAGE"; then
+if docker image inspect "$CADDY_IMAGE" >/dev/null 2>&1 || run_bounded 5m docker pull -q "$CADDY_IMAGE" >/dev/null 2>&1; then
   PROXY_EXTRACT_FILE="${STAGING}/.proxy-extract-id"
   run_bounded 1m docker create --pull=never --network none --label selfhost-nas.role=proxy-extract "$CADDY_IMAGE" > "$PROXY_EXTRACT_FILE"
   read -r PROXY_EXTRACT_ID < "$PROXY_EXTRACT_FILE"
@@ -338,7 +338,7 @@ if docker image inspect "$CADDY_IMAGE" >/dev/null 2>&1 || run_bounded 5m docker 
   docker rm "$PROXY_EXTRACT_ID" >/dev/null
   PROXY_EXTRACT_ID=""
 else
-  echo "Caddy image unavailable. Preparing the verified upstream Caddy binary."
+  echo "Docker Hub did not provide the Caddy image (blocked or offline). That is fine: using the verified Caddy release from GitHub instead."
   run_bounded 5m python3 "$REPO_DIR/scripts/install_artifacts.py" caddy "$STAGING" ||
     fail "Could not prepare Caddy. Check access to the official Caddy GitHub release assets."
 fi

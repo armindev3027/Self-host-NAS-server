@@ -121,10 +121,12 @@ def inspect_disk_topology() -> dict[str, Any]:
         if dev.get("type") != "disk":
             continue
         dname = str(dev.get("name") or "")
-        if dname.startswith(("loop", "ram", "zram", "sr")):
+        if dname.startswith(("loop", "ram", "zram", "sr", "fd")):
             continue
         tran = (dev.get("tran") or "").strip().lower()
         size_b = int(dev.get("size") or 0)
+        if 0 < size_b < 1024**3:
+            continue  # Floppy/firmware/card-reader stubs are never NAS storage.
         seen_vols: dict[str, dict[str, Any]] = {}
 
         def collect(children: list[dict[str, Any]]) -> None:
@@ -358,9 +360,10 @@ def analyze_storage_preflight(
             "warn",
             f"{len(raw_disks)} unformatted raw disk(s) found ({d_first['dev_path']})",
             f"{len(raw_disks)} هارد خام بدون پارتیشن شناسایی شد ({d_first['dev_path']})",
-            "The Hub never formats drives automatically for data safety. Partition and format as ext4 via SSH if this drive is meant for NAS storage.",
-            "برای جلوگیری از پاک شدن اشتباهی اطلاعات، هاب هرگز هاردها را خودکار فرمت نمی‌کند. اگر این دیسک خالی است و قصد آماده‌سازی دارید از دستور زیر استفاده کنید:",
-            f"sudo parted -s {d_first['dev_path']} mklabel gpt mkpart primary ext4 0% 100% && sudo mkfs.ext4 -L NAS_DISK {d_first['dev_path']}1",
+            # No shell command here: a copy-pasted parted/mkfs line skips the
+            # typed-name and empty-disk checks of the guarded action below.
+            "The Hub never formats drives automatically. If this empty disk is meant for NAS storage, use Initialize Raw Disk (ext4) below; it asks you to type the disk name and refuses disks that hold data.",
+            "برای جلوگیری از پاک شدن اشتباهی اطلاعات، هاب هرگز هاردها را خودکار فرمت نمی‌کند. اگر این دیسک خالی برای NAS است، از دکمهٔ «آماده‌سازی و فرمت (ext4)» در همین صفحه استفاده کنید؛ این دکمه نام دیسک را از شما می‌پرسد و دیسکی را که اطلاعات دارد فرمت نمی‌کند.",
         )
 
     try:

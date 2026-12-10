@@ -465,13 +465,13 @@ def test_storage_preflight_ntfs_whole_disk_blkid_and_unmount(cfg_env, tmp_path, 
             storage_preflight.validate_storage_selection(str(ntfs_mp))
 
     # Whole-disk filesystem included in topology
-    blk = [{"name": "sdd", "type": "disk", "size": 1000, "tran": "sata", "fstype": "ext4", "uuid": "WHOLE-1", "mountpoint": None, "children": []}]
+    blk = [{"name": "sdd", "type": "disk", "size": 1000204886016, "tran": "sata", "fstype": "ext4", "uuid": "WHOLE-1", "mountpoint": None, "children": []}]
     with patch.object(storage_preflight, "list_block_devices", return_value=blk), patch.object(storage_preflight, "get_smart_disks", return_value=[]):
         topo = storage_preflight.inspect_disk_topology()
     assert len(topo["volumes"]) == 1 and topo["volumes"][0]["uuid"] == "WHOLE-1"
 
     # prepare_raw_disk_safely checks blkid before wipe
-    raw_blk = [{"name": "sde", "type": "disk", "size": 1000, "tran": "sata", "children": []}]
+    raw_blk = [{"name": "sde", "type": "disk", "size": 1000204886016, "tran": "sata", "children": []}]
     with (
         patch.object(storage_preflight, "list_block_devices", return_value=raw_blk),
         patch.object(storage_preflight, "get_smart_disks", return_value=[]),

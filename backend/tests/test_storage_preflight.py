@@ -71,6 +71,25 @@ def test_preflight_detects_os_disk_ntfs_unmounted_and_raw(tmp_path: Path) -> Non
     assert drives["sda"]["hosts_os"] is True
     assert drives["sdb"]["hosts_os"] is False
     assert drives["sdc"]["is_raw"] is True
+    # Beginners must use the guarded Initialize action, never a pasted mkfs line.
+    raw_alert = next(a for a in report["alerts"] if a["code"] == "raw_disks")
+    assert not raw_alert.get("command_hint")
+
+
+def test_floppy_and_tiny_devices_are_not_offered_as_nas_disks() -> None:
+    stubs = [
+        {"name": "fd0", "type": "disk", "size": 4096, "tran": None, "model": None, "children": []},
+        {"name": "sdd", "type": "disk", "size": 64 * 1024**2, "tran": "usb", "model": "Card reader", "children": []},
+    ]
+    with (
+        patch("app.services.storage_preflight.list_block_devices", return_value=SAMPLE_BLK + stubs),
+        patch("app.services.storage_preflight.get_smart_disks", return_value=[]),
+        patch("app.services.storage_preflight.check_backup_isolation",
+              return_value={"live_disks": [], "backup_disks": [], "isolated": True, "overlap": []}),
+    ):
+        report = analyze_storage_preflight(HubConfig(), live_path="", pc_data_path="", backup_path="")
+    names = {d["name"] for d in report["topology"]["drives"]}
+    assert "fd0" not in names and "sdd" not in names and "sdc" in names
 
 
 def test_mount_partition_safely_refuses_os_and_mounts_unmounted(tmp_path: Path, monkeypatch, same_host_mount_namespace) -> None:

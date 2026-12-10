@@ -39,7 +39,7 @@ def test_reset_wizard_cannot_bypass_migration_for_known_library(client):
     assert load_config().storage.live_filesystem_uuid=='known-library-uuid'
 
 
-@pytest.mark.parametrize("completed,expected", [(True, "already saved"), (False, "Compose is unavailable")])
+@pytest.mark.parametrize("completed,expected", [(True, "already saved"), (False, "Docker Compose did not respond")])
 def test_first_run_cannot_replay_setup_or_start_with_missing_compose(client, completed, expected):
     from app.config import load_config, save_config
 

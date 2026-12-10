@@ -113,9 +113,12 @@ def _check_listening_ports(ports: list[int]) -> dict[int, str]:
 
 
 def docker_deployment_ready() -> bool:
-    if run_cmd(["docker", "info"], timeout=4).returncode != 0:
+    # While Docker unpacks large images on a slow disk, even `docker info`
+    # can take tens of seconds. A short limit made setup report a missing
+    # Compose on hosts where it was installed and working.
+    if run_cmd(["docker", "info"], timeout=30).returncode != 0:
         return False
-    compose = run_cmd(["docker", "compose", "version", "--short"], timeout=4)
+    compose = run_cmd(["docker", "compose", "version", "--short"], timeout=30)
     version = re.match(r"v?(\d+)\.", compose.stdout.strip())
     return bool(compose.returncode == 0 and version and int(version[1]) >= 2)
 

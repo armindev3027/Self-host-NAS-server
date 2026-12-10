@@ -164,7 +164,7 @@ def apply_wizard(body: WizardApplyRequest, current_user: str = Depends(require_a
         if cfg.app.wizard_completed:
             raise HTTPException(status_code=409, detail="Setup was already saved. Check the dashboard before making changes.")
         if body.deploy_stacks and (body.enable_immich or body.enable_filebrowser) and not docker_deployment_ready():
-            raise HTTPException(status_code=409, detail="Docker Compose is unavailable. Review the dependencies or continue setup without Immich and FileBrowser.")
+            raise HTTPException(status_code=409, detail="Docker or Docker Compose did not respond. If Docker is busy, wait a minute and try again. Otherwise check About & updates > Installation readiness, or continue setup without Immich and FileBrowser.")
     if body.sync_admin_to_lan:
         if not body.enable_samba or not USERNAME_RE.fullmatch(current_user) or current_user in RESERVED_USERS:
             raise HTTPException(status_code=400,detail='Automatic LAN setup requires an enabled Samba module and a supported non-reserved account name. Set up a separate LAN account from Shares instead')
