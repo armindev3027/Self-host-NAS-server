@@ -111,7 +111,7 @@ operation_journal() {
   SELFHOST_NAS_STATE_DIR="${STATE_DIR}" PYTHONPATH="${REPO_DIR}/backend" python3 -m app.operations "$@" --fd 8
 }
 check_runtime_health() {
-  curl --noproxy "*" --fail --silent --show-error --retry 10 --retry-delay 1 --retry-connrefused --retry-all-errors --max-time 5 http://127.0.0.1:8090/api/health >/dev/null &&
+  curl --noproxy "*" --fail --silent --retry 10 --retry-delay 1 --retry-connrefused --retry-all-errors --max-time 5 http://127.0.0.1:8090/api/health >/dev/null &&
   systemctl is-active --quiet selfhost-nas.service &&
   { if [ -f /etc/systemd/system/selfhost-nas-proxy.service ]; then
       systemctl is-active --quiet selfhost-nas-proxy.service
