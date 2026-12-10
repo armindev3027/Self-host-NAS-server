@@ -510,7 +510,11 @@ if [ "$PROXY_HEALTH_MODE" = "https" ]; then
   HUB_URLS=("https://$(hostname -s).local/")
 fi
 echo
-echo "Done! Open ${HUB_URLS[0]} in a browser on the same network to run the Setup Wizard."
+if [ -n "$SETUP_TOKEN" ]; then
+  echo "Done! Open ${HUB_URLS[0]} in a browser on the same network to run the Setup Wizard."
+else
+  echo "Done! The dashboard is at ${HUB_URLS[0]} (your settings and data were kept)."
+fi
 [ "${#HUB_URLS[@]}" -le 1 ] || echo "If that address does not open, try: ${HUB_URLS[*]:1}"
 if [ -n "$SETUP_TOKEN" ]; then
   echo
