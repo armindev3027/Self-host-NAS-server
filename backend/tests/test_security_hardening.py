@@ -71,3 +71,31 @@ def test_api_responses_are_not_cacheable(client):
     response = client.get("/api/auth/state")
     assert response.headers["cache-control"] == "no-store"
     assert response.headers["x-content-type-options"] == "nosniff"
+
+
+def _session_cookie_headers(response):
+    return [value for value in response.headers.get_list("set-cookie") if value.startswith(security.SESSION_COOKIE + "=")]
+
+
+def test_session_cookie_is_scoped_to_the_api_and_not_sent_to_proxied_apps(client):
+    response = client.post("/api/auth/setup", headers=CSRF_HEADERS, json={"username": "owner", "password": "long test passphrase"})
+    cookies = _session_cookie_headers(response)
+    issued = [value for value in cookies if "Max-Age=0" not in value and 'expires=Thu, 01 Jan 1970' not in value]
+    assert len(issued) == 1 and "Path=/api;" in issued[0] + ";" and "HttpOnly" in issued[0]
+    # The pre-1.0.5 root-scoped cookie is expired so FileBrowser stops receiving it.
+    assert any("Path=/;" in value + ";" and value.startswith(security.SESSION_COOKIE + '="";') for value in cookies)
+    token = client.cookies.get(security.SESSION_COOKIE, path="/api")
+    assert token and not client.cookies.get(security.SESSION_COOKIE, path="/")
+
+
+def test_legacy_root_cookie_is_moved_to_the_api_path(client):
+    client.post("/api/auth/setup", headers=CSRF_HEADERS, json={"username": "owner", "password": "long test passphrase"})
+    token = client.cookies.get(security.SESSION_COOKIE, path="/api")
+    client.cookies.clear()
+    client.cookies.set(security.SESSION_COOKIE, token, domain="testserver.local", path="/")
+    response = client.get("/api/auth/state")
+    assert response.json()["authenticated"]
+    assert client.cookies.get(security.SESSION_COOKIE, path="/api") == token
+    assert not client.cookies.get(security.SESSION_COOKIE, path="/")
+    assert client.post("/api/auth/logout", headers=CSRF_HEADERS).status_code == 200
+    assert not client.cookies.get(security.SESSION_COOKIE, path="/api")

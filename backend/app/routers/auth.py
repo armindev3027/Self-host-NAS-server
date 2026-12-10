@@ -90,9 +90,15 @@ def _ensure_admins_list(cfg: HubConfig) -> None:
         ]
 
 
-def _set_session_cookie(response: Response, username: str, password_hash: str = "", *, secure: bool = False) -> None:
-    admin = find_admin(load_config(), username)
-    token = create_session_token(username, password_hash=password_hash, session_version=admin.session_version if admin else 0)
+# Only the API reads the session. A root-scoped cookie would also be sent to
+# FileBrowser and owner-defined apps proxied on the same origin, handing them
+# an owner (effectively root) session.
+SESSION_COOKIE_PATH = "/api"
+LEGACY_SESSION_COOKIE_PATH = "/"
+
+
+def _write_session_cookie(response: Response, token: str, *, secure: bool) -> None:
+    response.delete_cookie(key=SESSION_COOKIE, path=LEGACY_SESSION_COOKIE_PATH, secure=secure, httponly=True, samesite="lax")
     response.set_cookie(
         key=SESSION_COOKIE,
         value=token,
@@ -100,12 +106,18 @@ def _set_session_cookie(response: Response, username: str, password_hash: str = 
         httponly=True,
         secure=secure,
         samesite="lax",
-        path="/",
+        path=SESSION_COOKIE_PATH,
     )
 
 
+def _set_session_cookie(response: Response, username: str, password_hash: str = "", *, secure: bool = False) -> None:
+    admin = find_admin(load_config(), username)
+    token = create_session_token(username, password_hash=password_hash, session_version=admin.session_version if admin else 0)
+    _write_session_cookie(response, token, secure=secure)
+
+
 @router.get("/state")
-def get_auth_state(request: Request) -> dict:
+def get_auth_state(request: Request, response: Response) -> dict:
     cfg = load_config()
     admins = get_all_admins(cfg)
     initialized = bool(admins)
@@ -115,6 +127,10 @@ def get_auth_state(request: Request) -> dict:
     if matched and ((matched.session_version and not ph) or (ph and ph != password_fingerprint(matched.password_hash, matched.session_version))):
         matched = None
     authenticated = matched is not None
+    if authenticated:
+        # Move sessions issued before the cookie was scoped to /api. The token
+        # and its signed expiry are unchanged; only the cookie path moves.
+        _write_session_cookie(response, token, secure=cfg.modules.caddy_https)
     return {
         "initialized": initialized,
         "setup_token_required": not initialized and setup_pairing.required(),
@@ -255,7 +271,9 @@ def logout(request: Request, response: Response) -> dict:
             except ConfigConflictError:
                 if attempt == 2:
                     raise
-    response.delete_cookie(key=SESSION_COOKIE, path="/")
+    secure = load_config().modules.caddy_https
+    for path in (SESSION_COOKIE_PATH, LEGACY_SESSION_COOKIE_PATH):
+        response.delete_cookie(key=SESSION_COOKIE, path=path, secure=secure, httponly=True, samesite="lax")
     return {"ok": True}
 
 

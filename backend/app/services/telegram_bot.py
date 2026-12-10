@@ -334,6 +334,7 @@ def _guardian_loop() -> None:
     next_health_check = float("-inf")
     health_initialized = False
     last_capacity_check = float("-inf")
+    last_port_check = float("-inf")
     last_digest_date = ""
 
     while not _STOP_EVENT.is_set():
@@ -353,6 +354,10 @@ def _guardian_loop() -> None:
                 # The operation journal records guarded stop failures. Health
                 # alerts continue to report low headroom; never auto-resume.
                 pass
+        if cfg.app.wizard_completed and now - last_port_check >= 60:
+            last_port_check = now
+            from .published_port_guard import ensure_published_port_guard
+            ensure_published_port_guard(cfg)  # Never raises; logs state changes.
 
         # 1. Periodic health monitoring (every 10 minutes, after host boot settles)
         if cfg.app.wizard_completed and now >= next_health_check:

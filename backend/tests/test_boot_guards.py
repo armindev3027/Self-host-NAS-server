@@ -4,8 +4,8 @@ from unittest.mock import patch
 
 import pytest
 
-from app.config import HubConfig
-from app.services import disk_service, stack_generator, storage_preflight
+from app.config import HubConfig, SambaShareDef
+from app.services import disk_service, protected_storage, stack_generator, storage_preflight
 from app.services.runner import CmdResult
 
 
@@ -112,41 +112,79 @@ def test_startup_dropins_quote_paths_and_clear_old_dependencies(cfg_env):
         assert path.read_text() == "[Unit]\nRequiresMountsFor=\n"
 
 
-def test_data_writers_require_registered_secondary_mounts(cfg_env):
+def test_data_writers_require_only_the_pools_they_write(cfg_env):
     cfg = HubConfig()
     cfg.storage.pc_data_path = "/mnt/pc"
     cfg.storage.pc_data_filesystem_uuid = "pc"
     cfg.storage.backup_filesystem_uuid = "backup"
     files = stack_generator.render_mount_guards(cfg)
-    for service in ("docker.service", "smbd.service", "nas-mirror.service"):
-        guard = files[stack_generator.get_systemd_dir() / f"{service}.d" / "mounts.conf"]
-        assert b'RequiresMountsFor="/mnt/disk1" "/mnt/pc" "/mnt/storage2"' in guard
+    guard = lambda service: files[stack_generator.get_systemd_dir() / f"{service}.d" / "mounts.conf"]
+    # Docker also runs unrelated containers; the managed ones only view the
+    # backup disk read-only, so it must never wait for that disk.
+    assert b'RequiresMountsFor="/mnt/disk1" "/mnt/pc"\n' in guard("docker.service")
+    assert b'RequiresMountsFor="/mnt/disk1" "/mnt/pc"\n' in guard("smbd.service")
+    assert b'RequiresMountsFor="/mnt/disk1" "/mnt/pc" "/mnt/storage2"' in guard("nas-mirror.service")
 
-    cfg.modules.mirror_backup.enabled = False
+    # A Samba share stored on the backup disk makes Samba depend on it, but not Docker.
+    cfg.modules.samba.shares = [SambaShareDef(name="Archive", path="/mnt/storage2/Archive_Old")]
     files = stack_generator.render_mount_guards(cfg)
-    docker = stack_generator.get_systemd_dir() / "docker.service.d" / "mounts.conf"
-    assert b'"/mnt/storage2"' in files[docker]  # The registered disk can still hold shared data.
-    cfg.storage.backup_filesystem_uuid = ""
-    assert b'"/mnt/storage2"' not in stack_generator.render_mount_guards(cfg)[docker]
+    assert b'"/mnt/storage2"' in guard("smbd.service")
+    assert b'"/mnt/storage2"' not in guard("docker.service")
+
+    # FileBrowser writes to PC data; without it Docker does not need that disk.
+    cfg.modules.filebrowser.enabled = False
+    files = stack_generator.render_mount_guards(cfg)
+    assert b'RequiresMountsFor="/mnt/disk1"\n' in guard("docker.service")
 
 
-@pytest.mark.parametrize("role", ["live", "samba"])
-def test_startup_rejects_missing_or_replaced_registered_backup(role, monkeypatch):
-    module = guard_module()
+def test_share_pool_uses_the_longest_matching_mount():
     cfg = HubConfig()
+    cfg.storage.live_path = "/srv/nas"
+    cfg.storage.backup_path = "/srv/nas/backup"
+    assert protected_storage.pool_role_for_path(cfg, "/srv/nas/backup/Archive") == "backup"
+    assert protected_storage.pool_role_for_path(cfg, "/srv/nas/CloudData") == "live"
+    assert protected_storage.pool_role_for_path(cfg, "/srv/nasty") is None
+    assert protected_storage.pool_role_for_path(cfg, "") is None
+
+
+def _guard_with_missing_backup(module, monkeypatch, cfg):
     cfg.app.wizard_completed = True
     cfg.storage.live_filesystem_uuid = "live-original"
     cfg.storage.backup_filesystem_uuid = "backup-original"
     monkeypatch.setattr(module, "require_capacity", lambda *_: None)
     monkeypatch.setattr(module, "storage_pool_available", lambda raw, **_: raw == cfg.storage.live_path)
     monkeypatch.setattr(module, "filesystem_location", lambda raw: {"uuid": "live-original" if raw == cfg.storage.live_path else "other", "path": "/"})
+
+
+@pytest.mark.parametrize("role", ["live", "samba"])
+def test_missing_backup_disk_does_not_block_docker_or_unrelated_samba(role, monkeypatch):
+    module = guard_module()
+    cfg = HubConfig()
+    _guard_with_missing_backup(module, monkeypatch, cfg)
+    module.check_storage(cfg, role)
+
+
+def test_samba_startup_rejects_missing_or_replaced_backup_that_holds_a_share(monkeypatch):
+    module = guard_module()
+    cfg = HubConfig()
+    cfg.modules.samba.shares = [SambaShareDef(name="Archive", path="/mnt/storage2/Archive_Old")]
+    _guard_with_missing_backup(module, monkeypatch, cfg)
+    module.check_storage(cfg, "live")  # Docker never writes through the Samba share.
     with pytest.raises(ValueError, match="unavailable at startup: backup"):
-        module.check_storage(cfg, role)
+        module.check_storage(cfg, "samba")
     monkeypatch.setattr(module, "storage_pool_available", lambda *_, **__: True)
     with pytest.raises(ValueError, match="identity changed at startup: backup"):
-        module.check_storage(cfg, role)
+        module.check_storage(cfg, "samba")
     monkeypatch.setattr(module, "filesystem_location", lambda raw: {"uuid": "live-original" if raw == cfg.storage.live_path else "backup-original", "path": "/"})
-    module.check_storage(cfg, role)
+    module.check_storage(cfg, "samba")
+
+
+def test_mirror_startup_still_requires_the_backup_disk(monkeypatch):
+    module = guard_module()
+    cfg = HubConfig()
+    _guard_with_missing_backup(module, monkeypatch, cfg)
+    with pytest.raises(ValueError, match="unavailable at startup: backup"):
+        module.check_storage(cfg, "mirror")
 
 
 def test_active_live_child_cannot_be_unmounted_through_parent(tmp_path):

@@ -8,7 +8,7 @@ from pathlib import Path
 from ..config import HubConfig, load_config
 from ..operations import progress, serialized
 from .runner import run_cmd
-from .protected_storage import StorageIdentityError, verify_pool_identities
+from .protected_storage import POOL_ROLES, WRITERS, StorageIdentityError, verify_pool_identities, writer_pool_roles
 
 GIB = 1024**3
 
@@ -44,12 +44,15 @@ def require_capacity(cfg: HubConfig, path: str | Path, requested_bytes: int = 0)
         raise CapacityError("Insufficient free space including the safety reserve; clear space or choose another destination before writing")
 
 
-def configured_capacity(cfg: HubConfig) -> list[dict]:
-    return [inspect_capacity(cfg, path) for path in dict.fromkeys(["/", cfg.storage.live_path, cfg.storage.pc_data_path, cfg.storage.backup_path]) if path]
+def configured_capacity(cfg: HubConfig, roles: list[str] | None = None) -> list[dict]:
+    """Headroom of the OS disk plus every configured pool, or only ``roles``."""
+    pools = POOL_ROLES if roles is None else roles
+    paths = ["/", *(getattr(cfg.storage, f"{role}_path") for role in pools)]
+    return [inspect_capacity(cfg, path) for path in dict.fromkeys(paths) if path]
 
 
-def require_configured_capacity(cfg: HubConfig) -> None:
-    for item in configured_capacity(cfg):
+def require_configured_capacity(cfg: HubConfig, roles: list[str] | None = None) -> None:
+    for item in configured_capacity(cfg, roles):
         if item["critical"]:
             raise CapacityError(f"Storage headroom is exhausted: {item['path']}. Service start was blocked")
 
@@ -71,14 +74,14 @@ def _managed_container_names(cfg: HubConfig) -> list[str]:
     return list(dict.fromkeys(names))
 
 
-def _any_writer_active(cfg: HubConfig) -> bool:
-    if cfg.modules.samba.enabled:
+def _any_writer_active(cfg: HubConfig, writers: set[str] | frozenset[str] = frozenset(WRITERS)) -> bool:
+    if "samba" in writers and cfg.modules.samba.enabled:
         state = run_cmd(["systemctl", "is-active", "smbd.service"], timeout=5)
         if state.returncode == 0 and state.stdout.strip() == "active":
             return True
         if state.returncode not in (3, 4) or state.stdout.strip() not in ("inactive", "failed", "unknown"):
             return True
-    names = _managed_container_names(cfg)
+    names = _managed_container_names(cfg) if "containers" in writers else []
     if not names:
         return False
     docker_state = run_cmd(["systemctl", "is-active", "docker.service"], timeout=5)
@@ -93,19 +96,20 @@ def _any_writer_active(cfg: HubConfig) -> bool:
 
 @serialized("capacity_guard")
 def _stop_writers(cfg: HubConfig) -> dict:
-    if not _writers_at_risk(cfg):
+    at_risk = _writers_at_risk(cfg)
+    if not at_risk:
         return {"ok": True, "actions": []}
     progress("stopping_writers_storage_unavailable_or_low_space")
     actions = []
     errors = []
-    if cfg.modules.samba.enabled:
+    if "samba" in at_risk and cfg.modules.samba.enabled:
         state = run_cmd(["systemctl", "is-active", "smbd.service"], timeout=5)
         if state.returncode == 0 and state.stdout.strip() == "active":
             result = run_cmd(["systemctl", "stop", "smbd.service"], timeout=30)
             (errors if result.returncode else actions).append("smbd.service")
         elif state.returncode not in (3, 4) or state.stdout.strip() not in ("inactive", "failed", "unknown"):
             errors.append("smbd.service (state could not be inspected)")
-    for name in _managed_container_names(cfg):
+    for name in _managed_container_names(cfg) if "containers" in at_risk else []:
         state = run_cmd(["docker", "inspect", "-f", "{{.State.Running}}", name], timeout=5)
         if state.returncode == 0 and state.stdout.strip() == "true":
             result = run_cmd(["docker", "stop", "--time", "30", name], timeout=40)
@@ -118,14 +122,23 @@ def _stop_writers(cfg: HubConfig) -> dict:
 
 
 def enforce_capacity_guard(cfg: HubConfig) -> dict:
-    if not _writers_at_risk(cfg) or not _any_writer_active(cfg):
+    at_risk = _writers_at_risk(cfg)
+    if not at_risk or not _any_writer_active(cfg, at_risk):
         return {"ok": True, "actions": [], "automatic_resume": False}
     return _stop_writers(cfg)
 
 
-def _writers_at_risk(cfg: HubConfig) -> bool:
+def writer_at_risk(cfg: HubConfig, writer: str) -> bool:
+    """True when a pool this writer can modify is missing, replaced or out of headroom."""
+    roles = writer_pool_roles(cfg, writer)
     try:
-        verify_pool_identities(cfg)
+        verify_pool_identities(cfg, roles)
     except (StorageIdentityError, OSError):
         return True  # A missing data disk must not look like a roomy OS folder.
-    return cfg.storage.capacity_guard_enabled and any(item["critical"] for item in configured_capacity(cfg))
+    return cfg.storage.capacity_guard_enabled and any(item["critical"] for item in configured_capacity(cfg, roles))
+
+
+def _writers_at_risk(cfg: HubConfig) -> set[str]:
+    # Judge each writer by its own pools: a missing or full backup disk stops
+    # Samba only when a share lives on it, and never the managed containers.
+    return {writer for writer in WRITERS if writer_at_risk(cfg, writer)}

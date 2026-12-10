@@ -400,7 +400,7 @@ def test_capacity_guard_no_sqlite_spam_when_writers_stopped_and_ml_disabled(cfg_
     cfg = HubConfig()
     cfg.modules.immich.managed_by_hub = True
     cfg.modules.immich.ml_enabled = False
-    monkeypatch.setattr(capacity_guard, "_writers_at_risk", lambda _: True)
+    monkeypatch.setattr(capacity_guard, "_writers_at_risk", lambda _: {"samba", "containers"})
 
     def fake_cmd(argv, **kwargs):
         if argv[:2] == ["systemctl", "is-active"]:

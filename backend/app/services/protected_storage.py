@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import posixpath
 import uuid
 from pathlib import Path, PurePosixPath
 
@@ -31,6 +32,48 @@ def registered_pool_roles(cfg: HubConfig) -> list[str]:
         role for role in POOL_ROLES
         if getattr(cfg.storage, f"{role}_path") and getattr(cfg.storage, f"{role}_filesystem_uuid")
     ]
+
+
+WRITERS = ("containers", "samba")
+
+
+def pool_role_for_path(cfg: HubConfig, raw: str) -> str | None:
+    """Return the configured pool whose mount path contains ``raw`` (longest match)."""
+    target = posixpath.normpath(raw.strip()) if raw.strip() else ""
+    best: tuple[str, str] | None = None
+    for role in POOL_ROLES:
+        base = getattr(cfg.storage, f"{role}_path").strip()
+        if not base or not target:
+            continue
+        base = posixpath.normpath(base)
+        inside = target == base or target.startswith(base.rstrip("/") + "/")
+        if inside and (best is None or len(base) > len(best[1])):
+            best = (role, base)
+    return best[0] if best else None
+
+
+def writer_pool_roles(cfg: HubConfig, writer: str) -> list[str]:
+    """Pools a data writer can modify, so they must be present before it starts.
+
+    Managed containers write only to the live pool, plus PC data through
+    FileBrowser. Their backup-disk views (archive, Immich mirror) are read-only
+    bind mounts, so a missing or full backup disk must not stop Docker. Samba
+    needs every pool that holds one of its shares.
+    """
+    if writer not in WRITERS:
+        raise ValueError(f"Unknown data writer: {writer}")
+    roles = ["live"]
+    if writer == "containers":
+        if cfg.storage.pc_data_path and cfg.modules.filebrowser.enabled:
+            roles.append("pc_data")
+    else:
+        if cfg.storage.pc_data_path:
+            roles.append("pc_data")
+        for share in cfg.modules.samba.shares:
+            role = pool_role_for_path(cfg, share.path)
+            if role:
+                roles.append(role)
+    return list(dict.fromkeys(roles))
 
 
 def unregistered_pool_roles(cfg: HubConfig) -> list[str]:
@@ -209,11 +252,14 @@ def validate_managed_scopes(cfg: HubConfig) -> None:
             assert_writable(cfg, watch.path)
 
 
-def verify_pool_identities(cfg: HubConfig) -> None:
+def verify_pool_identities(cfg: HubConfig, roles: list[str] | None = None) -> None:
+    """Check registered pool identities; ``roles`` limits the check to those pools."""
     pending = unregistered_pool_roles(cfg)
     if pending:
         raise StorageIdentityReviewRequired(f"Confirm the original disks in Storage before writing data: {', '.join(pending)}")
     for role in registered_pool_roles(cfg):
+        if roles is not None and role not in roles:
+            continue
         raw = getattr(cfg.storage, f"{role}_path")
         expected = getattr(cfg.storage, f"{role}_filesystem_uuid")
         expected_path = getattr(cfg.storage, f"{role}_filesystem_path")

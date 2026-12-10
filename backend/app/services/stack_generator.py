@@ -9,7 +9,7 @@ from pathlib import Path
 
 from ..config import HubConfig, get_config_path
 from .atomic_file import replace_bytes
-from .protected_storage import registered_pool_roles
+from .protected_storage import writer_pool_roles
 from .runner import run_cmd
 
 _PATH_SEG_RE = re.compile(r"^/[A-Za-z0-9_/-]+$")
@@ -177,18 +177,22 @@ def render_mount_guards(cfg: HubConfig) -> dict[Path, bytes]:
             raise ValueError("Invalid storage path for a startup guard")
         return '"' + raw.replace('\\', '\\\\').replace('"', '\\"').replace('%', '%%') + '"'
 
-    registered = [getattr(cfg.storage, f"{role}_path").strip() for role in registered_pool_roles(cfg)]
+    def pool_paths(writer: str) -> list[str]:
+        return [getattr(cfg.storage, f"{role}_path").strip() for role in writer_pool_roles(cfg, writer)]
+
     groups = {
-        "docker.service": ("live", [live, *registered]),
-        "smbd.service": ("samba", [live, pc, *registered] if cfg.modules.samba.enabled else []),
+        # Docker hosts unrelated containers too: require only the pools the
+        # managed containers write to, never the backup disk they view read-only.
+        "docker.service": ("live", pool_paths("containers")),
+        "smbd.service": ("samba", pool_paths("samba") if cfg.modules.samba.enabled else []),
         cfg.modules.mirror_backup.service_unit: ("mirror", [live, pc, bk] if cfg.modules.mirror_backup.enabled else []),
     }
     files = {}
     for unit, (role, paths) in groups.items():
         if not re.fullmatch(r"[A-Za-z0-9_.@-]+", unit):
             raise ValueError("Invalid guarded service unit")
-        # The runtime watchdog checks every registered pool. Ask systemd to
-        # mount those pools before starting writers that it would otherwise stop.
+        # The runtime watchdog checks the same per-writer pools. Ask systemd to
+        # mount them before starting writers that it would otherwise stop.
         paths = list(dict.fromkeys(filter(None, paths)))
         directory = sys_dir / f"{unit}.d"
         # Reset our previous dependency when an old pool is reassigned. Check
@@ -199,6 +203,10 @@ def render_mount_guards(cfg: HubConfig) -> dict[Path, bytes]:
             text += "RequiresMountsFor=" + " ".join(quoted(path) for path in paths) + "\n"
             text += "[Service]\nEnvironmentFile=-/etc/selfhost-nas/.env\nEnvironment=" + quoted("SELFHOST_NAS_CONFIG=" + str(get_config_path())) + "\n"
             text += f"ExecStartPre=/opt/selfhost-nas/.venv/bin/python /opt/selfhost-nas/scripts/storage_guard.py --role {role}\n"
+            if unit == "docker.service" and cfg.modules.immich.enabled:
+                # Docker bypasses UFW: limit published app ports to trusted
+                # networks right after start. "-": never block Docker on it.
+                text += "ExecStartPost=-/opt/selfhost-nas/.venv/bin/python /opt/selfhost-nas/scripts/port_guard.py\n"
         files[directory / "mounts.conf"] = text.encode("utf-8")
     return files
 

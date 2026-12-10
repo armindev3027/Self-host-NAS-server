@@ -85,7 +85,7 @@ The native Caddy proxy runs as its own systemd service. The internal FastAPI gat
 
 ## Network and data safety
 
-- Use the Hub on a trusted LAN or through a VPN. Keep HTTP, SMB, and published container ports off the public internet. The generated Caddy policy restricts the dashboard and proxied FileBrowser to trusted networks. Direct application ports need their own network filtering.
+- Use the Hub on a trusted LAN or through a VPN. Keep HTTP, SMB, and published container ports off the public internet. The generated Caddy policy restricts the dashboard and proxied FileBrowser to trusted networks. Docker-published ports bypass UFW, so the Hub also keeps an iptables chain (`SELFHOST-NAS-PORTS`, first in `DOCKER-USER`) that limits Immich's port to the same trusted networks. Check it with `sudo iptables -S SELFHOST-NAS-PORTS`. The dashboard session cookie is scoped to `/api`, so FileBrowser and other proxied apps never receive it.
 - Keep host-specific configuration, secrets, and setup codes private. Local HTTPS requires the NAS hostname to resolve and the local Caddy CA to be trusted by clients. Retrieve the public CA certificate at `/var/lib/selfhost-nas-proxy/data/caddy/pki/authorities/local/root.crt` over a trusted connection.
 - Confirm the disk identity before formatting. Raw disk initialization requires explicit wipe consent. The proxy and HTTP gateway are unprivileged, while the administrative worker has root access. [Privilege boundary](docs/PRIVILEGE_BOUNDARY.md)
 

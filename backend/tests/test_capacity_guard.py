@@ -23,7 +23,7 @@ def test_emergency_stops_managed_writers_and_never_restarts(tmp_path, monkeypatc
     cfg = HubConfig()
     cfg.modules.immich.managed_by_hub = True
     cfg.modules.filebrowser.managed_by_hub = False
-    monkeypatch.setattr(capacity, "configured_capacity", lambda _: [{"path": str(tmp_path), "critical": True}])
+    monkeypatch.setattr(capacity, "configured_capacity", lambda *_: [{"path": str(tmp_path), "critical": True}])
     commands = []
     def command(argv, **kwargs):
         commands.append(argv)
@@ -71,7 +71,7 @@ def test_streaming_dump_stops_on_lost_headroom_and_retains_previous(tmp_path, mo
 
 def test_failure_to_stop_writers_is_visible(monkeypatch):
     cfg = HubConfig()
-    monkeypatch.setattr(capacity, "configured_capacity", lambda _: [{"critical": True}])
+    monkeypatch.setattr(capacity, "configured_capacity", lambda *_: [{"critical": True}])
     def command(argv, **kwargs):
         return CmdResult(0, "active", "") if "is-active" in argv else CmdResult(1, "", "denied")
     monkeypatch.setattr(capacity, "run_cmd", command)
@@ -82,8 +82,8 @@ def test_failure_to_stop_writers_is_visible(monkeypatch):
 def test_missing_storage_stops_writers_even_when_space_guard_is_disabled(monkeypatch):
     cfg = HubConfig()
     cfg.storage.capacity_guard_enabled = False
-    monkeypatch.setattr(capacity, "verify_pool_identities", lambda _: (_ for _ in ()).throw(capacity.StorageIdentityError("disk missing")))
-    monkeypatch.setattr(capacity, "configured_capacity", lambda _: [{"critical": False}])
+    monkeypatch.setattr(capacity, "verify_pool_identities", lambda *_: (_ for _ in ()).throw(capacity.StorageIdentityError("disk missing")))
+    monkeypatch.setattr(capacity, "configured_capacity", lambda *_: [{"critical": False}])
     commands = []
     def command(argv, **kwargs):
         commands.append(argv)
@@ -119,7 +119,7 @@ def test_watchdog_keeps_checking_when_wall_clock_moves_backwards(monkeypatch):
 
 
 def test_changed_disk_blocks_direct_container_and_service_start_but_not_stop(monkeypatch):
-    def missing(_):
+    def missing(*_):
         raise capacity.StorageIdentityError("wrong disk")
     monkeypatch.setattr(docker_service, "verify_pool_identities", missing)
     with patch.object(docker_service, "run_cmd", return_value=CmdResult(0, "", "")) as command:
@@ -131,3 +131,34 @@ def test_changed_disk_blocks_direct_container_and_service_start_but_not_stop(mon
         assert docker_service.control_container("immich-server", "stop")[0]
         command.assert_called_once_with(["docker", "stop", "--time", "30", "immich-server"], timeout=45)
         assert docker_service.control_systemd_unit("smbd.service", "stop", ["smbd.service"])[0]
+
+
+def test_missing_backup_disk_keeps_containers_running(monkeypatch):
+    from app.config import SambaShareDef
+    from app.services import protected_storage
+
+    cfg = HubConfig()
+    cfg.app.wizard_completed = True
+    cfg.storage.live_filesystem_uuid = "live"
+    cfg.storage.backup_filesystem_uuid = "backup"
+    cfg.modules.immich.managed_by_hub = True
+    monkeypatch.setattr(protected_storage, "filesystem_location",
+                        lambda raw: {"uuid": "live", "path": "/"} if raw == cfg.storage.live_path else None)
+    monkeypatch.setattr(capacity, "configured_capacity", lambda *_: [{"critical": False}])
+    assert capacity._writers_at_risk(cfg) == set()
+
+    # Only Samba depends on the backup disk, and only through a share stored there.
+    cfg.modules.samba.shares = [SambaShareDef(name="Archive", path="/mnt/storage2/Archive_Old")]
+    assert capacity._writers_at_risk(cfg) == {"samba"}
+    commands = []
+    def command(argv, **kwargs):
+        commands.append(argv)
+        if argv[:2] == ["systemctl", "is-active"]:
+            return CmdResult(0, "active", "")
+        if argv[:2] == ["docker", "inspect"]:
+            return CmdResult(0, "true", "")
+        return CmdResult(0, "", "")
+    monkeypatch.setattr(capacity, "run_cmd", command)
+    result = capacity.enforce_capacity_guard(cfg)
+    assert result["actions"] == ["smbd.service"]
+    assert not any(argv[:2] == ["docker", "stop"] for argv in commands)

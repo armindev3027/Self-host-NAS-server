@@ -9,7 +9,7 @@ from pathlib import Path
 from typing import Any
 
 from ..config import HubConfig, load_config
-from .protected_storage import assert_container_runtime_writable, verify_pool_identities
+from .protected_storage import assert_container_runtime_writable, verify_pool_identities, writer_pool_roles
 from .runner import run_cmd
 from .capacity_guard import require_configured_capacity
 
@@ -95,9 +95,10 @@ def control_container(name: str, action: str) -> tuple[bool, str]:
     if name not in allowed:
         return False, "Container is not registered with this NAS"
     if action in ("start", "restart"):
-        verify_pool_identities(cfg)
+        roles = writer_pool_roles(cfg, "containers")
+        verify_pool_identities(cfg, roles)
         assert_container_runtime_writable(cfg)
-        require_configured_capacity(cfg)
+        require_configured_capacity(cfg, roles)
     stop_options = ["--time", "30"] if action == "stop" and name == cfg.modules.immich.server_container else []
     res = run_cmd(["docker", action, *stop_options, name], timeout=45)
     if res.returncode == 0:
@@ -134,8 +135,9 @@ def control_systemd_unit(unit: str, action: str, allowlist: list[str]) -> tuple[
         return False, "Unit not allowlisted or invalid action"
     if action in ("start", "restart"):
         cfg = load_config()
-        verify_pool_identities(cfg)
-        require_configured_capacity(cfg)
+        roles = writer_pool_roles(cfg, "samba") if unit == "smbd.service" else None
+        verify_pool_identities(cfg, roles)
+        require_configured_capacity(cfg, roles)
     res = run_cmd(["systemctl", action, unit], timeout=25)
     if res.returncode == 0:
         return True, f"Unit '{unit}' {action} succeeded"

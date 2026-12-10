@@ -21,6 +21,7 @@ from .immich_profile import SERVER_IMAGE, ML_IMAGE, DATABASE_IMAGE, REDIS_IMAGE,
 from .filebrowser_profile import FILEBROWSER_IMAGE, data_directory as filebrowser_data_directory, require_compatible_filebrowser
 from .storage_preflight import validate_storage_selection
 from .capacity_guard import require_configured_capacity
+from .published_port_guard import ensure_published_port_guard
 from .protected_storage import assert_container_runtime_writable, assert_writable, storage_pool_available, validate_managed_scopes
 
 _LOGGING_LINES = [
@@ -260,7 +261,9 @@ def render_immich_compose(cfg: HubConfig, hw: dict[str, Any]) -> str:
         f"    image: {SERVER_IMAGE}",
         "    restart: unless-stopped",
         "    ports:",
-        f'      - "{im.port}:2283"',
+        # IPv4 only: the published-port policy (iptables DOCKER-USER) limits
+        # it to trusted networks, because Docker bypasses UFW.
+        f'      - "0.0.0.0:{im.port}:2283"',
         "    volumes:",
         f"      - {live}/{im.upload_subpath}:/data",
         "      - /etc/localtime:/etc/localtime:ro",
@@ -462,6 +465,8 @@ def _reconcile_worker(cfg: HubConfig, force_hub_manage: bool) -> None:
                 container = cfg.modules.immich.server_container if key == "immich" else cfg.modules.filebrowser.container
                 _wait_for_app_health(container)
                 getattr(cfg.modules, key).managed_by_hub = True
+                if key == "immich":
+                    ensure_published_port_guard(cfg)
                 results[key] = "deployed"
 
         deployed_keys = [k for k, v in results.items() if v == "deployed"]
