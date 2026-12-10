@@ -234,6 +234,10 @@ def collect_checks():
     daemon = _probe("docker", "info", "--format", "{{.ServerVersion}}") if local_docker else None
     if not docker:
         docker_status, docker_detail = "installable", "The installer can provision the local Docker Engine used to prepare the NAS release."
+    elif os.path.realpath(docker).startswith("/snap/"):
+        # Ubuntu Server's installer offers Docker as a snap; it has no
+        # docker.service and cannot be managed or guarded by this NAS.
+        docker_status, docker_detail = "blocked", "Docker from Snap is not supported. Remove it with: sudo snap remove docker   then run this check again; the installer sets up Docker itself."
     elif not local_docker:
         docker_status, docker_detail = "blocked", "Select the local system Docker Engine. A remote or unverified context is not suitable for NAS installation."
     elif daemon:
@@ -244,12 +248,15 @@ def collect_checks():
         docker_detail = "The local Docker service is installed and stopped." if state == "inactive" else "Check the local Docker service and permissions. Run CLI diagnostics with sudo."
     check("docker_daemon", "Docker Engine", docker_status, docker_detail, version=daemon)
     compose = compose_version() if local_docker else None
+    compose_hint = ("Needed for Immich and FileBrowser. On Debian 12, add Docker's official APT repository first (see README); the installer then installs docker-compose-plugin."
+                    if _os_release().get("ID") == "debian" else
+                    "Needed for Immich and FileBrowser. The installer installs it automatically (docker-compose-v2).")
     compose_needed = configured and any(
         features.get(module, {}).get("enabled", True) and features.get(module, {}).get("managed_by_hub")
         for module in ("immich", "filebrowser")
     )
     check("docker_compose", "Docker Compose", "ready" if compose else "blocked" if compose_needed else "optional",
-          "Required for the Immich and FileBrowser deployment actions." if compose else "Install a compatible Docker Compose plugin to deploy Immich or FileBrowser.",
+          "Required for the Immich and FileBrowser deployment actions." if compose else compose_hint,
           scope="configured" if compose_needed else "feature", version=compose)
     host_node, node = host_build()
     check("web_build", "Web build", "ready" if host_node else "optional",
@@ -271,14 +278,15 @@ def collect_checks():
             processes = sorted(set(re.findall(r'\("([A-Za-z0-9_.+-]{1,48})",pid=', output)))
             owner = " Listener: " + ", ".join(processes[:4]) + "." if processes else ""
             check(f"port_{port}", label, "blocked",
-                  f"{label} is occupied and ownership by this NAS could not be established.{owner} Check the listener with sudo.")
+                  f"{label} is used by another program.{owner} The NAS dashboard needs this port. If you do not need that program, stop it "
+                  f"(for example: sudo systemctl disable --now apache2) and run this check again. Run the check with sudo to see the program name.")
         else:
             check(f"port_{port}", label, "ready", f"{label} belongs to this installation.")
 
     samba = all(shutil.which(tool) for tool in ("smbd", "testparm", "smbpasswd", "pdbedit"))
     samba_required = configured and features.get("samba", {}).get("enabled", True)
     check("samba", "Samba", "ready" if samba else "blocked" if samba_required else "optional",
-          "Samba and its account tools are available." if samba else "Install the Samba server and account tools to use LAN file sharing.",
+          "Samba and its account tools are available." if samba else "Needed for LAN file sharing. The installer installs it automatically.",
           scope="configured" if samba_required else "feature")
     restic = _probe("restic", "version")
     restic_match = re.match(r"restic (\d+\.\d+\.\d+)", restic or "")
@@ -419,6 +427,7 @@ def main():
     action.add_argument("--host-build", action="store_true")
     action.add_argument("--compose", action="store_true")
     action.add_argument("--upgrade-ready", action="store_true")
+    parser.add_argument("--summary", action="store_true", help="End the text report with a ready/not-ready verdict")
     args = parser.parse_args()
     if args.packages:
         print(" ".join(CORE_PACKAGES if args.packages == "base" else OPTIONAL_PROFILES[args.packages]))
@@ -434,8 +443,15 @@ def main():
         for item in result["checks"]:
             print(f"{item['status'].upper()}: {item['label']}: {item['detail']}")
         for route in result["network_paths"]:
-            policy = "Caddy policy" if route["access"] == "proxy" else "direct, host network and firewall policy"
+            policy = ("Caddy policy" if route["access"] == "proxy" else
+                      "direct, limited to trusted networks by the NAS firewall rule" if route["service"] == "immich" else
+                      "direct, host network and firewall policy")
             print(f"ACCESS: {route['service']} on TCP {route['port']} ({policy})")
+        if args.summary:
+            if result["can_install"]:
+                print("RESULT: Ready. OPTIONAL lines are not problems; the installer adds what it can. Next: sudo ./scripts/install.sh")
+            else:
+                print("RESULT: Not ready. Fix the BLOCKED or INCOMPATIBLE lines above, then run this check again.")
     return 0 if result["upgrade_ready" if args.upgrade_ready else "can_install"] else 1
 
 

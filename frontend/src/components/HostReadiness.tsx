@@ -113,7 +113,9 @@ export function HostReadiness({ compact = false }: { compact?: boolean }) {
               <strong>{serviceLabels[route.service]}</strong>{" · "}<span className="mono ltr">TCP {route.port}</span>
               {" · "}{route.access === "proxy"
                 ? (fa ? "از طریق پروکسی؛ دسترسی تابع تنظیمات Caddy است" : "Proxied; Caddy access policy applies")
-                : (fa ? "مستقیم؛ دسترسی تابع شبکه و فایروال میزبان است" : "Direct; host network and firewall policy apply")}
+                : route.service === "immich"
+                  ? (fa ? "مستقیم؛ قانون فایروال NAS آن را به شبکه‌های مورد اعتماد محدود می‌کند" : "Direct; the NAS firewall rule limits it to trusted networks")
+                  : (fa ? "مستقیم؛ دسترسی تابع شبکه و فایروال میزبان است" : "Direct; host network and firewall policy apply")}
             </li>)}
           </ul>
         </>}

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import datetime
+import re
 import threading
 import time
 
@@ -156,7 +157,9 @@ def setup_admin(body: SetupAccountRequest, request: Request, response: Response)
         )
     if setup_pairing.required():
         try:
-            valid=setup_pairing.verify_token(body.setup_token.get_secret_value().strip())
+            # Accept the code as typed from the installer output: grouped with
+            # spaces or dashes, any letter case.
+            valid=setup_pairing.verify_token(re.sub(r"[\s-]", "", body.setup_token.get_secret_value()).lower())
         except RuntimeError as error:
             raise HTTPException(status_code=503,detail=str(error)) from error
         if not valid:

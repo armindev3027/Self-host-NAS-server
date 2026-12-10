@@ -9,7 +9,9 @@ IMMICH_VERSION = "v3.4.2"
 SERVER_IMAGE = "ghcr.io/immich-app/immich-server:v3.4.2@sha256:fc880c1bf665b4aab1e74c15e56ab871225989cd546536e6b77e771869af06bd"
 ML_IMAGE = "ghcr.io/immich-app/immich-machine-learning:v3.4.2@sha256:739405742a79bd7447227c553bb62ed5491aa36acf00bc667af7f9c93b6fae91"
 DATABASE_IMAGE = "ghcr.io/immich-app/postgres:14-vectorchord0.4.3-pgvectors0.2.0@sha256:bcf63357191b76a916ae5eb93464d65c07511da41e3bf7a8416db519b40b1c23"
-REDIS_IMAGE = "docker.io/valkey/valkey:9@sha256:418652cfb58ef879d4978c33553735d7147016032d5aefaa14c828e611eb9dfd"
+# Same digest as docker.io/valkey/valkey:9, served from GitHub's registry,
+# which stays reachable where Docker Hub answers 403 (for example Iran).
+REDIS_IMAGE = "ghcr.io/valkey-io/valkey:9@sha256:418652cfb58ef879d4978c33553735d7147016032d5aefaa14c828e611eb9dfd"
 
 
 def require_compatible_immich(cfg, manifest=None):

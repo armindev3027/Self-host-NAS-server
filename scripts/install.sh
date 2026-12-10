@@ -22,7 +22,7 @@ if [ "${1:-}" = "--check" ] || [ "${1:-}" = "--diagnose" ]; then
   if [ "$1" = "--diagnose" ]; then
     exec python3 -B "$CHECK_SCRIPT" --json
   fi
-  exec python3 -B "$CHECK_SCRIPT"
+  exec python3 -B "$CHECK_SCRIPT" --summary
 fi
 
 if [ "$(uname -s)" != "Linux" ] || [ ! -f /etc/os-release ]; then
@@ -111,7 +111,7 @@ operation_journal() {
   SELFHOST_NAS_STATE_DIR="${STATE_DIR}" PYTHONPATH="${REPO_DIR}/backend" python3 -m app.operations "$@" --fd 8
 }
 check_runtime_health() {
-  curl --fail --silent --show-error --retry 10 --retry-delay 1 --retry-connrefused --retry-all-errors --max-time 5 http://127.0.0.1:8090/api/health >/dev/null &&
+  curl --noproxy "*" --fail --silent --show-error --retry 10 --retry-delay 1 --retry-connrefused --retry-all-errors --max-time 5 http://127.0.0.1:8090/api/health >/dev/null &&
   systemctl is-active --quiet selfhost-nas.service &&
   { if [ -f /etc/systemd/system/selfhost-nas-proxy.service ]; then
       systemctl is-active --quiet selfhost-nas-proxy.service
@@ -155,6 +155,14 @@ rollback() {
       124) echo "An installation step reached its time limit. Check network and package availability before retrying." >&2 ;;
       *) echo "Installation failed. Runtime configuration and NAS data have not been removed." >&2 ;;
     esac
+    if [ -n "${STEP:-}" ]; then
+      echo "Failed during: ${STEP}" >&2
+      case "$STEP" in
+        "[1/7]"*|"[2/7]"*|"[5/7]"*|"[6/7]"*)
+          echo "This step downloads packages (Ubuntu/Debian mirrors, Docker, PyPI, npm). Check the internet connection and DNS, then run the installer again. On a filtered network, see 'Filtered networks and proxies' in the README." >&2 ;;
+      esac
+      echo "It is safe to run sudo ./scripts/install.sh again after fixing the cause." >&2
+    fi
     if [ "$SWAPPED" -eq 1 ]; then
       recovery_ok=1
       systemctl stop selfhost-nas-proxy.service || true
@@ -195,6 +203,12 @@ trap 'exit 130' INT
 trap 'exit 143' TERM
 trap 'exit 129' HUP
 
+STEP=""
+step() {
+  STEP="$1"
+  echo "$1"
+}
+
 apt_get() {
   apt-get "$@" -o Acquire::Retries=1 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30
 }
@@ -217,7 +231,7 @@ if command -v python3 >/dev/null 2>&1 && python3 -c 'import sys; assert sys.vers
   INSTALL_OPERATION_ID=$(operation_journal external-start --kind upgrade "${UPGRADE_JOB_ARGS[@]}")
 fi
 
-echo "[1/7] Installing core system packages and checking optional features..."
+step "[1/7] Installing core system packages and checking optional features..."
 apt_get update -qq
 if ! command -v python3 >/dev/null 2>&1; then
   DEBIAN_FRONTEND=noninteractive apt_get install -y -qq python3
@@ -246,7 +260,7 @@ IdleAction=ignore
 EOF
 systemctl reload-or-restart systemd-logind >/dev/null 2>&1 || true
 
-echo "[2/7] Ensuring Docker Engine & Compose plugin..."
+step "[2/7] Ensuring Docker Engine & Compose plugin..."
 if ! command -v docker >/dev/null 2>&1; then
   DEBIAN_FRONTEND=noninteractive apt_get install -y -qq docker.io || fail "Install a supported local Docker Engine and retry."
 fi
@@ -255,21 +269,28 @@ if ! systemctl is-active --quiet docker; then
   systemctl start docker
 fi
 if ! python3 "$CHECK_SCRIPT" --compose; then
-  DEBIAN_FRONTEND=noninteractive apt_get install -y -qq docker-compose-plugin ||
-    DEBIAN_FRONTEND=noninteractive apt_get install -y -qq docker-compose-v2 ||
-    echo "Optional Docker Compose plugin is unavailable. Immich and FileBrowser deployment requires Compose." >&2
+  # Ubuntu ships Compose as docker-compose-v2; Docker's own APT repository
+  # (needed on Debian 12) calls it docker-compose-plugin. Try the likely name
+  # first and hide the expected "Unable to locate package" from the other.
+  if [ "${ID:-}" = ubuntu ]; then COMPOSE_PACKAGES=(docker-compose-v2 docker-compose-plugin); else COMPOSE_PACKAGES=(docker-compose-plugin docker-compose-v2); fi
+  COMPOSE_INSTALLED=0
+  for package in "${COMPOSE_PACKAGES[@]}"; do
+    if DEBIAN_FRONTEND=noninteractive apt_get install -y -qq "$package" >/dev/null 2>&1; then COMPOSE_INSTALLED=1; break; fi
+  done
+  [ "$COMPOSE_INSTALLED" -eq 1 ] ||
+    echo "Docker Compose could not be installed, so Immich and FileBrowser cannot be deployed yet. The rest of the NAS still installs. On Debian 12, add Docker's official APT repository (see README), install docker-compose-plugin, then use Check Docker again in Settings." >&2
 fi
-docker info >/dev/null 2>&1 || fail "Docker daemon is unavailable."
+docker info >/dev/null 2>&1 || fail "Docker daemon is unavailable. Check it with: sudo systemctl status docker"
 python3 -c 'import sys; assert sys.version_info >= (3, 11), "Python 3.11+ is required"'
 [ -n "$INSTALL_OPERATION_ID" ] || INSTALL_OPERATION_ID=$(operation_journal external-start --kind upgrade "${UPGRADE_JOB_ARGS[@]}")
 
-echo "[3/7] Preparing LAN discovery and Samba group..."
+step "[3/7] Preparing LAN discovery and Samba group..."
 getent group sambashare >/dev/null 2>&1 || groupadd --system sambashare
 # An upgrade must preserve a deliberately stopped data service while staging.
 # Samba activation belongs to confirmed setup/share operations, after guards.
 systemctl enable --now avahi-daemon || true
 
-echo "[4/7] Staging application files; keeping the installed release running..."
+step "[4/7] Staging application files; keeping the installed release running..."
 mkdir -p "${CFG_DIR}/stacks"
 STAGING=$(mktemp -d /opt/selfhost-nas-stage.XXXXXX)
 rsync -a --include='.env.example' --exclude='.env*' --exclude='*.local.yaml' --exclude='.nas-release-id' --exclude='.git' --exclude='.nas-lab' --exclude='node_modules' --exclude='.venv' --exclude='frontend/dist' --exclude='__pycache__' --exclude='.pytest_cache' --exclude='config.yaml' --exclude='data' --exclude='logs' "${REPO_DIR}/" "${STAGING}/"
@@ -278,14 +299,14 @@ find "${STAGING}" -type d -exec chmod 0755 {} +
 find "${STAGING}" -type f -exec chmod 0644 {} +
 chmod 0755 "${STAGING}/scripts/install.sh" "${STAGING}/scripts/backup_mirror.py"
 
-echo "[5/7] Setting up Python virtual environment..."
+step "[5/7] Setting up Python virtual environment..."
 python3 -m venv "${STAGING}/.venv"
 "${STAGING}/.venv/bin/python" -m pip install --quiet --timeout 20 --retries 2 -r "${STAGING}/backend/requirements.lock"
 # This environment contains public runtime code only. The HTTP gateway must
 # be able to execute/import it without access to private NAS configuration.
 chmod -R a+rX "${STAGING}/.venv"
 
-echo "[6/7] Building Web UI if needed & preserving existing configs..."
+step "[6/7] Building Web UI if needed & preserving existing configs..."
 NODE_IMAGE='node:22-alpine@sha256:1314fb30ec37592d5845e5a160d522c0e680972aa534549940b8d73bde88481a'
 CADDY_IMAGE='caddy:2.11.9-alpine@sha256:003a97808e781aa9f7e75cc2f43d34d461099031faf5e20faefb9f61126836f0'
 if python3 "$CHECK_SCRIPT" --host-build; then
@@ -409,7 +430,7 @@ systemctl daemon-reload
 systemctl enable selfhost-nas-install-recovery.service selfhost-nas-storage-recovery.service
 TIMER_WAS_ACTIVE=$(systemctl is-active nas-mirror.timer || true)
 TIMER_STOP_REQUESTED=1
-systemctl stop nas-mirror.timer || true
+systemctl stop nas-mirror.timer 2>/dev/null || true
 if systemctl is-active --quiet nas-mirror.service; then
   [ "$TIMER_WAS_ACTIVE" != "active" ] || systemctl start nas-mirror.timer
   fail "A backup is running. Wait for completion and retry the upgrade."
@@ -418,12 +439,12 @@ PREVIOUS="${APP_DIR}.previous.$(date +%Y%m%d%H%M%S).$$"
 [ ! -d "$APP_DIR" ] || HAD_PREVIOUS=1
 activation prepare --staging "$STAGING" --previous "$PREVIOUS" --new-units "$NEW_UNITS" --old-units "$UNITS_SNAPSHOT" --proxy-state "$PROXY_SNAPSHOT" --operation-id "$INSTALL_OPERATION_ID" --proxy-helper "${REPO_DIR}/scripts/proxy_migration.py"
 SWAPPED=1
-systemctl stop selfhost-nas.service || true
-systemctl stop selfhost-nas-core.service || true
+systemctl stop selfhost-nas.service 2>/dev/null || true
+systemctl stop selfhost-nas-core.service 2>/dev/null || true
 activation activate
 STAGING=""
 
-echo "[7/7] Installing systemd units & starting the Caddy proxy..."
+step "[7/7] Installing systemd units & starting the Caddy proxy..."
 if ! grep -q '^selfhost-nas-proxy:' /etc/passwd; then
   systemctl stop selfhost-nas-proxy.service || true
   ensure_proxy_account
@@ -456,13 +477,39 @@ operation_journal external-finish --id "$INSTALL_OPERATION_ID"
 INSTALL_OPERATION_ID=""
 [ "$HAD_PREVIOUS" -eq 0 ] || echo "Previous release retained for rollback: $PREVIOUS"
 
-LAN_IP=$(hostname -I | awk '{print $1}')
-HUB_URL="http://${LAN_IP:-$(hostname -s).local}/"
+# Keep only this run's rollback copy and unit snapshots. Older copies are no
+# longer referenced by the committed activation journal and would otherwise
+# fill /opt until the 2 GiB staging check blocks future upgrades.
+prune_old_releases() {
+  local path
+  for path in /opt/selfhost-nas.previous.* /opt/selfhost-nas-units.* /opt/selfhost-nas-new-units.*; do
+    [ -d "$path" ] && [ ! -L "$path" ] || continue
+    case "$path" in "$PREVIOUS"|"$UNITS_SNAPSHOT"|"$NEW_UNITS") continue ;; esac
+    if mountpoint -q "$path"; then continue; fi
+    rm -rf --one-file-system -- "$path"
+  done
+}
+prune_old_releases || echo "Some old release copies in /opt could not be removed; they are safe to delete manually." >&2
+
+# Offer every address a browser on the LAN might use. hostname -I has no
+# defined order and includes Docker bridges and VPN tunnels.
+LAN_IPS=$(ip -4 -o addr show scope global 2>/dev/null |
+  awk '$2 !~ /^(docker|br-|veth|virbr|lxc|tun|tap|wg|zt|tailscale)/ {split($4, a, "/"); print a[1]}' | head -n 3 || true)
+[ -n "$LAN_IPS" ] || LAN_IPS=$(hostname -I 2>/dev/null | awk '{print $1}' || true)
+HUB_URLS=()
+for ip in $LAN_IPS; do HUB_URLS+=("http://${ip}/"); done
+[ "${#HUB_URLS[@]}" -gt 0 ] || HUB_URLS=("http://$(hostname -s).local/")
 if [ "$PROXY_HEALTH_MODE" = "https" ]; then
-  HUB_URL="https://$(hostname -s).local/"
+  HUB_URLS=("https://$(hostname -s).local/")
 fi
-echo "Done! Open ${HUB_URL} to run the Setup Wizard."
+echo
+echo "Done! Open ${HUB_URLS[0]} in a browser on the same network to run the Setup Wizard."
+[ "${#HUB_URLS[@]}" -le 1 ] || echo "If that address does not open, try: ${HUB_URLS[*]:1}"
 if [ -n "$SETUP_TOKEN" ]; then
-  echo "First-owner setup link (keep private): ${HUB_URL}#setup=${SETUP_TOKEN}"
-  echo "Only this installation code can create the first owner. Keep the link private until setup is complete."
+  echo
+  echo "First-owner setup link (keep private):"
+  for url in "${HUB_URLS[@]}"; do echo "  ${url}#setup=${SETUP_TOKEN}"; done
+  echo "Installation code, if you type it by hand: $(echo "$SETUP_TOKEN" | sed -E 's/(.{8})/\1-/g; s/-$//')"
+  echo "Only this code can create the first owner. Keep it private until setup is complete."
+  echo "Show it again later with: sudo cat ${CFG_DIR}/setup-token"
 fi

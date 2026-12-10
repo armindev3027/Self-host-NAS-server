@@ -35,7 +35,7 @@ cd Self-host-NAS-server
 sudo ./scripts/install.sh --check
 ~~~
 
-Resolve any blocking checks, then install from the same directory.
+The last line says `RESULT: Ready` or lists what to fix. `OPTIONAL` lines are not problems; the installer adds those packages itself. If the check reports something, see [Before you install](#before-you-install). When it is ready, install from the same directory.
 
 ~~~bash
 sudo ./scripts/install.sh
@@ -43,13 +43,48 @@ sudo ./scripts/install.sh
 
 The installer prepares the base packages and Docker Engine, builds the dashboard, and registers the systemd services. Application files live in `/opt/selfhost-nas` and host settings in `/etc/selfhost-nas`. The installer uses a compatible local Node.js when available, with a pinned build image and a checksum-verified download as fallbacks. It also configures logind to ignore lid closure and idle actions.
 
-1. Open the private first-owner setup link printed by the installer. If the printed address is unreachable, use a reachable address for the NAS and enter the code after `#setup=` in the setup form. Keep this code private.
+1. Open the private first-owner setup link printed by the installer, from a computer or phone on the same network. If the first address does not open, try the other addresses it printed, or open `http://<NAS-IP>/` and type the installation code (spaces and dashes are ignored). To show the code again, run `sudo cat /etc/selfhost-nas/setup-token` on the server. Keep this code private.
 2. Create the owner account. New passwords require at least 12 characters and at most 72 UTF-8 bytes.
 3. Review the disk and application plan before confirming, then follow deployment under **Services**. If the browser loses the setup response, use **Check setup status** before submitting again.
 
+### Before you install
+
+- **Docker from Snap.** If you selected Docker while installing Ubuntu Server, remove it first with `sudo snap remove docker`. The installer sets up Docker itself.
+- **Debian 12.** If `sudo` is missing, run `su -`, then `apt-get install -y sudo && usermod -aG sudo YOUR_USER`, and log out and back in. Debian does not ship Docker Compose v2: to use Immich or FileBrowser, add [Docker's official APT repository](https://docs.docker.com/engine/install/debian/) before running the installer.
+- **Port 80 in use.** The dashboard needs TCP 80. `--check` names the program that uses it. If you do not need that program, stop it (for example `sudo systemctl disable --now apache2`) and run the check again.
+
+### Filtered networks and proxies
+
+The installer downloads from the Ubuntu or Debian mirrors, PyPI, npm, nodejs.org, GitHub and container registries. Docker Hub answers `403 Forbidden` in some countries, including Iran. The installer does not depend on it: it falls back to verified downloads from nodejs.org and GitHub, and every application image (Immich, its database and cache, FileBrowser) comes from ghcr.io. If one of these sources is blocked or very slow on your network, use a proxy.
+
+Replace `PROXY:PORT` with your HTTP proxy, then run the installer again. It is safe to rerun.
+
+~~~bash
+# APT packages
+sudo tee /etc/apt/apt.conf.d/95proxy <<'EOF'
+Acquire::http::Proxy "http://PROXY:PORT";
+Acquire::https::Proxy "http://PROXY:PORT";
+EOF
+
+# Docker image downloads (Docker ignores shell proxy variables)
+sudo apt-get install -y docker.io
+sudo mkdir -p /etc/systemd/system/docker.service.d
+sudo tee /etc/systemd/system/docker.service.d/http-proxy.conf <<'EOF'
+[Service]
+Environment="HTTP_PROXY=http://PROXY:PORT" "HTTPS_PROXY=http://PROXY:PORT" "NO_PROXY=127.0.0.1,localhost"
+EOF
+sudo systemctl daemon-reload && sudo systemctl restart docker
+
+# Python and Node packages: -E keeps the proxy variables through sudo
+export HTTP_PROXY=http://PROXY:PORT HTTPS_PROXY=http://PROXY:PORT NO_PROXY=127.0.0.1,localhost
+sudo -E ./scripts/install.sh
+~~~
+
+A registry mirror in `/etc/docker/daemon.json` (`"registry-mirrors"`) only covers Docker Hub, so it does not help with ghcr.io.
+
 ### Enable Immich or FileBrowser later
 
-Compose v2 is required to deploy these applications. You can finish basic setup first if Compose is unavailable.
+Compose v2 is required to deploy these applications. On Ubuntu the installer installs it automatically, so you only need these steps if **Services** reports that Compose is missing, for example on Debian 12. You can finish basic setup first if Compose is unavailable.
 
 1. Install the system-wide [Compose v2 plugin](https://docs.docker.com/compose/install/linux/) for your Docker Engine. Ubuntu's `docker.io` package uses `docker-compose-v2` on Ubuntu 24.04. Docker's official APT repository uses `docker-compose-plugin`.
 2. Run `sudo docker compose version --short`. In **About & updates → Installation and upgrade readiness**, select **Check host** and verify that Docker Compose shows **Ready**.
@@ -80,7 +115,7 @@ The native Caddy proxy runs as its own systemd service. The internal FastAPI gat
 ## Updates and troubleshooting
 
 - **Check the host.** Run `sudo ./scripts/install.sh --diagnose` or use **About & updates → Installation and upgrade readiness**. The report covers dependencies, ports, and upgrade checks, including storage and APT metadata on installed hosts.
-- **Upgrade.** Run the installer from a separate source checkout after active backups have finished. It stages the build, preserves `/etc/selfhost-nas/config.yaml` and `.env`, and attempts to roll back the application if startup checks fail. System package changes are outside that rollback. Dashboard upgrades require an administrator-configured release verification key and a signed release. [Dashboard upgrade setup](docs/DASHBOARD_UPGRADE.md)
+- **Upgrade.** When no backup is running, update the folder you installed from and run the installer again: `cd ~/Self-host-NAS-server && git pull && sudo ./scripts/install.sh`. Your settings and data are kept. Do not run it from `/opt/selfhost-nas`. It stages the build, preserves `/etc/selfhost-nas/config.yaml` and `.env`, and attempts to roll back the application if startup checks fail. System package changes are outside that rollback. Dashboard upgrades require an administrator-configured release verification key and a signed release. [Dashboard upgrade setup](docs/DASHBOARD_UPGRADE.md)
 - **Recover an interrupted installation.** If the installer asks for recovery review, run `sudo bash ./scripts/install.sh --recover` from that source checkout. If an older installation is missing disk identities after upgrading, use **Storage → Confirm existing disks** and match the original UUIDs before confirming. [Installer recovery](docs/INSTALL_RECOVERY.md) · [Storage recovery](docs/STORAGE_RECOVERY.md)
 
 ## Network and data safety
