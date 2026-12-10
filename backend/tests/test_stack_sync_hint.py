@@ -17,6 +17,12 @@ def _managed_cfg(tmp_path):
 def test_stacks_needing_sync_compares_deployed_compose_with_this_release(tmp_path, monkeypatch):
     monkeypatch.setenv("SELFHOST_NAS_STACKS_DIR", str(tmp_path / "stacks"))
     monkeypatch.setattr(stack_orchestrator, "hardware_tier", lambda: "balanced")
+    running = {"want": "redis abc\nimmich-server def\n", "have": "redis abc\nimmich-server def\n"}
+    def docker(argv, **kwargs):
+        if argv[:2] == ["docker", "compose"]:
+            return CmdResult(0, running["want"], "")
+        return CmdResult(0, running["have"], "")
+    monkeypatch.setattr(stack_orchestrator, "run_cmd", docker)
     cfg = _managed_cfg(tmp_path)
     assert stack_orchestrator.stacks_needing_sync(cfg) == []  # nothing deployed yet
 
@@ -29,6 +35,15 @@ def test_stacks_needing_sync_compares_deployed_compose_with_this_release(tmp_pat
     old = (tmp_path / "stacks/immich/docker-compose.yml")
     old.write_text(old.read_text().replace('"0.0.0.0:2283:2283"', '"2283:2283"'), encoding="utf-8")
     assert stack_orchestrator.stacks_needing_sync(cfg) == ["immich"]
+
+    old.write_text(stack_orchestrator.render_immich_compose(cfg, {"tier": "balanced"}), encoding="utf-8")
+    assert stack_orchestrator.stacks_needing_sync(cfg) == []
+    # File already rewritten, but a failed sync left an old container running.
+    running["have"] = "redis OLD\nimmich-server def\n"
+    assert set(stack_orchestrator.stacks_needing_sync(cfg)) == {"immich", "filebrowser"}
+    running["have"] = "redis abc\n"  # a service whose container is missing also needs a sync
+    assert "immich" in stack_orchestrator.stacks_needing_sync(cfg)
+    running["have"] = "redis abc\nimmich-server def\n"
 
     cfg.modules.immich.managed_by_hub = False  # adopted/external stacks are the owner's
     assert stack_orchestrator.stacks_needing_sync(cfg) == []

@@ -401,13 +401,30 @@ def stacks_needing_sync(cfg: HubConfig) -> list[str]:
         candidates.append(("filebrowser", lambda: render_filebrowser_compose(cfg)))
     stale = []
     for key, render in candidates:
+        compose_path = stacks_dir / key / "docker-compose.yml"
         try:
-            current = (stacks_dir / key / "docker-compose.yml").read_text(encoding="utf-8")
+            current = compose_path.read_text(encoding="utf-8")
         except OSError:
             continue  # Not deployed by the Hub yet; setup handles first deployment.
-        if current != render():
+        # A sync that rewrote the file but failed to recreate containers (for
+        # example an image download error) leaves old containers running.
+        if current != render() or _running_containers_differ(compose_path, key):
             stale.append(key)
     return stale
+
+
+def _running_containers_differ(compose_path: Path, project: str) -> bool:
+    """Compare Compose's per-service config hash with the running containers' labels."""
+    expected = run_cmd(["docker", "compose", "-f", str(compose_path), "config", "--hash", "*"], timeout=30)
+    if expected.returncode != 0:
+        return False  # Cannot tell; never nag on a Docker hiccup.
+    want = dict(line.split(None, 1) for line in expected.stdout.splitlines() if len(line.split()) == 2)
+    listed = run_cmd(["docker", "ps", "-a", "--filter", f"label=com.docker.compose.project={project}", "--format",
+                      '{{.Label "com.docker.compose.service"}} {{.Label "com.docker.compose.config-hash"}}'], timeout=15)
+    if listed.returncode != 0 or not want:
+        return False
+    have = dict(line.split(None, 1) for line in listed.stdout.splitlines() if len(line.split()) == 2)
+    return any(have.get(service, "").strip() != digest.strip() for service, digest in want.items())
 
 
 def _set_deploy_status(phase: str, message: str, error: str | None = None) -> None:
